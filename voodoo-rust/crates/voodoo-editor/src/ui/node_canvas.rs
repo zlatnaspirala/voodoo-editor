@@ -618,6 +618,7 @@ impl NodeCanvasState {
             match self.active_tab {
                 GraphEditorTab::ShaderNodes => {
                     let catalog = shader_node_catalog();
+                    self.add_shader_idx = self.add_shader_idx.min(catalog.len().saturating_sub(1));
                     let cur_name = shader_node_spec(catalog[self.add_shader_idx]).0;
                     egui::ComboBox::from_id_salt("add_shader_node_cb")
                         .selected_text(cur_name)
