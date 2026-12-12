@@ -77,6 +77,10 @@ pub struct NodeCanvasState {
     context_menu_search: String,
     context_menu_graph_pos: Option<[f32; 2]>,
     pub modified: bool,
+    /// Active material asset being edited in the shader canvas, if any.
+    pub editing_material_asset: Option<String>,
+    /// Keeps the project-level graph untouched while a material graph is open.
+    project_shader_graph_backup: Option<NodeGraph<ShaderNodeKind>>,
 }
 
 impl Default for NodeCanvasState {
@@ -109,11 +113,46 @@ impl Default for NodeCanvasState {
             context_menu_search: String::new(),
             context_menu_graph_pos: None,
             modified: false,
+            editing_material_asset: None,
+            project_shader_graph_backup: None,
         }
     }
 }
 
 impl NodeCanvasState {
+    pub fn begin_material_graph_edit(
+        &mut self,
+        asset_path: String,
+        graph: Option<NodeGraph<ShaderNodeKind>>,
+    ) {
+        if self.editing_material_asset.is_none() {
+            self.project_shader_graph_backup = Some(self.shader_graph.clone());
+        }
+        self.editing_material_asset = Some(asset_path);
+        self.shader_graph = graph.unwrap_or_else(demo_shader_graph);
+        self.active_tab = GraphEditorTab::ShaderNodes;
+        self.selected_node = None;
+        self.pending_output_pin = None;
+        self.recompile_shader();
+        self.modified = false;
+    }
+
+    pub fn end_material_graph_edit(&mut self) {
+        if self.editing_material_asset.take().is_some() {
+            if let Some(project_graph) = self.project_shader_graph_backup.take() {
+                self.shader_graph = project_graph;
+            }
+            self.selected_node = None;
+            self.pending_output_pin = None;
+            self.recompile_shader();
+            self.modified = false;
+        }
+    }
+
+    pub fn project_shader_graph(&self) -> &NodeGraph<ShaderNodeKind> {
+        self.project_shader_graph_backup.as_ref().unwrap_or(&self.shader_graph)
+    }
+
     pub fn set_script_graph(&mut self, graph: NodeGraph<ScriptNodeKind>) {
         self.script_graph = graph;
         self.selected_node = None;
@@ -122,6 +161,7 @@ impl NodeCanvasState {
     }
 
     pub fn set_shader_graph(&mut self, graph: NodeGraph<ShaderNodeKind>) {
+        self.end_material_graph_edit();
         self.shader_graph = graph;
         self.selected_node = None;
         self.pending_output_pin = None;
@@ -470,6 +510,13 @@ impl NodeCanvasState {
     pub fn draw(&mut self, ui: &mut egui::Ui, assets: &mut AssetRegistry) {
         let mut rescan_assets = false;
         ui.horizontal_wrapped(|ui| {
+            if let Some(path) = self.editing_material_asset.clone() {
+                ui.label(format!("Material Asset: {path}"));
+                if ui.button("Close Material Graph").clicked() {
+                    self.end_material_graph_edit();
+                }
+                ui.separator();
+            }
             if ui
                 .selectable_value(
                     &mut self.active_tab,
