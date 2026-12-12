@@ -86,7 +86,10 @@ fn cs_ssr_hiz(@builtin(global_invocation_id) gid: vec3<u32>) {
     let v = normalize(cam.position_time.xyz - world_pos);
     let refl = reflect(-v, n);
 
-    var ssr_col = eval_parallax_probe(world_pos, refl, roughness);
+    // Evaluate the parallax-corrected probe once and reuse it as the SSR fallback.
+    // The previous shader evaluated this identical function twice for every pixel.
+    let probe_col = eval_parallax_probe(world_pos, refl, roughness);
+    var ssr_col = probe_col;
     var hit_conf = 0.0;
 
     if (roughness < 0.65) {
@@ -98,7 +101,10 @@ fn cs_ssr_hiz(@builtin(global_invocation_id) gid: vec3<u32>) {
         // Hierarchical screen-space ray march. The existing min/max Hi-Z pyramid
         // represents 2x2 full-resolution pixels at mip 0, so mip coordinates
         // are shifted by mip + 1 relative to the full-resolution depth buffer.
-        for (var i = 0; i < 48; i = i + 1) {
+        // Bound the worst-case cost while allowing the hierarchical step size to
+        // cover the screen more quickly. Hi-Z performs coarse rejection before
+        // descending to full-resolution depth, so a larger growth factor is safe.
+        for (var i = 0; i < 32; i = i + 1) {
             ray_pos += refl * ray_step;
             let clip = cam.view_proj * vec4<f32>(ray_pos, 1.0);
             if (clip.w <= 0.001) { break; }
@@ -146,13 +152,12 @@ fn cs_ssr_hiz(@builtin(global_invocation_id) gid: vec3<u32>) {
             }
 
             previous_uv = r_uv;
-            ray_step = min(ray_step * select(1.25, 1.05, possible_hit), 0.9);
+            ray_step = min(ray_step * select(1.25, 1.12, possible_hit), 0.9);
         }
     }
 
     let fresnel = pow(clamp(1.0 - max(dot(n, v), 0.0), 0.0, 1.0), 5.0);
     let refl_weight = mix(0.04, 0.85, metallic) + (1.0 - roughness) * fresnel * 0.6;
-    let probe_col = eval_parallax_probe(world_pos, refl, roughness);
     let current_refl = mix(probe_col, ssr_col, hit_conf);
 
     // Temporal Reprojection with Motion Vectors
