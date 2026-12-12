@@ -1,6 +1,6 @@
 use crate::node::{GraphError, NodeGraph, NodeId, PinDef, PinDefault, PinType};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -202,6 +202,18 @@ pub fn demo_shader_graph() -> NodeGraph<ShaderNodeKind> {
     // Note: mix.a, mix.b, wave.scale, fresnel.power, and out.roughness intentionally stay
     // unconnected to demonstrate editable per-pin default values in the canvas!
     g
+}
+
+/// Minimal material graph used when an asset has no saved shader graph.
+pub fn default_material_shader_graph() -> NodeGraph<ShaderNodeKind> {
+    let mut graph = NodeGraph::new();
+    let output = add_shader_node(&mut graph, ShaderNodeKind::PbrOutput, [420.0, 120.0]);
+    if let Some(node) = graph.node_mut(output) {
+        if let Some(pin) = node.inputs.get_mut(2) {
+            pin.default_value = PinDefault::Float(0.0);
+        }
+    }
+    graph
 }
 
 pub fn compile_shader_graph_wgsl(graph: &NodeGraph<ShaderNodeKind>) -> Result<String, GraphError> {
@@ -421,11 +433,32 @@ fn static_default(pin: &PinDef) -> Option<StaticShaderValue> {
 pub fn evaluate_static_pbr_graph(
     graph: &NodeGraph<ShaderNodeKind>,
 ) -> Result<StaticPbrSurface, String> {
+    let output_ids: Vec<NodeId> = graph.nodes.iter()
+        .filter(|node| matches!(node.kind, ShaderNodeKind::PbrOutput))
+        .map(|node| node.id)
+        .collect();
+    if output_ids.is_empty() {
+        return Err("Material graph has no PBR Surface Output".into());
+    }
+    let mut required = HashSet::new();
+    let mut pending = output_ids;
+    while let Some(id) = pending.pop() {
+        if !required.insert(id) {
+            continue;
+        }
+        for edge in graph.edges.iter().filter(|edge| edge.to_node == id) {
+            pending.push(edge.from_node);
+        }
+    }
+
     let order = graph.topological_order().map_err(|error| error.to_string())?;
     let mut values: HashMap<NodeId, StaticShaderValue> = HashMap::new();
     let mut output = None;
 
     for id in order {
+        if !required.contains(&id) {
+            continue;
+        }
         let node = graph.node(id).ok_or_else(|| format!("Missing shader node {id}"))?;
         let resolve = |pin_index: usize| -> Result<StaticShaderValue, String> {
             if let Some(edge) = graph.input_source(id, pin_index) {
@@ -552,6 +585,24 @@ mod static_material_graph_tests {
         graph.node_mut(output).unwrap().inputs.pop();
         let surface = evaluate_static_pbr_graph(&graph).unwrap();
         assert_eq!(surface.metallic, 0.0);
+    }
+
+    #[test]
+    fn ignores_unconnected_dynamic_nodes() {
+        let mut graph = NodeGraph::new();
+        add_shader_node(&mut graph, ShaderNodeKind::Time, [0.0, 0.0]);
+        add_shader_node(&mut graph, ShaderNodeKind::WorldPos, [0.0, 0.0]);
+        add_shader_node(&mut graph, ShaderNodeKind::PbrOutput, [0.0, 0.0]);
+        let surface = evaluate_static_pbr_graph(&graph).unwrap();
+        assert_eq!(surface.albedo, [0.8, 0.8, 0.8]);
+    }
+
+    #[test]
+    fn default_material_graph_is_static_and_evaluable() {
+        let graph = default_material_shader_graph();
+        let surface = evaluate_static_pbr_graph(&graph).unwrap();
+        assert_eq!(surface.albedo, [0.8, 0.8, 0.8]);
+        assert_eq!(surface.emissive, 0.0);
     }
 
     #[test]

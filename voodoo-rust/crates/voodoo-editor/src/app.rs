@@ -5664,35 +5664,35 @@ impl VoodooEditorApp {
                                         (path == &asset_path).then_some(*material_id)
                                     })
                                     .collect();
-                                match voodoo_graph::evaluate_static_pbr_graph(&self.node_canvas.shader_graph) {
-                                    Ok(surface) => {
-                                        for material_id in material_ids {
-                                            if let Some((base_color, _, _, _)) =
-                                                self.renderer.material_snapshot(material_id)
-                                            {
-                                                self.renderer.update_material(
-                                                    rhi,
-                                                    material_id,
-                                                    [surface.albedo[0], surface.albedo[1], surface.albedo[2], base_color[3]],
-                                                    surface.metallic,
-                                                    surface.roughness,
-                                                    [
-                                                        surface.albedo[0] * surface.emissive,
-                                                        surface.albedo[1] * surface.emissive,
-                                                        surface.albedo[2] * surface.emissive,
-                                                    ],
-                                                );
+                                if material_ids.is_empty() {
+                                    self.project.status_message = format!(
+                                        "Saved shader graph, but no live renderer material is linked to {asset_path}"
+                                    );
+                                } else {
+                                    let mut applied = 0usize;
+                                    let mut first_error = None;
+                                    for material_id in material_ids.iter().copied() {
+                                        match apply_static_material_graph(
+                                            &mut self.renderer, rhi, material_id,
+                                            &self.node_canvas.shader_graph,
+                                        ) {
+                                            Ok(()) => applied += 1,
+                                            Err(error) => {
+                                                if first_error.is_none() {
+                                                    first_error = Some(error);
+                                                }
                                             }
                                         }
-                                        self.project.status_message = format!(
-                                            "Saved and applied material graph: {asset_path}"
-                                        );
                                     }
-                                    Err(error) => {
-                                        self.project.status_message = format!(
-                                            "Saved graph; standard PBR remains active until GPU graph execution: {error}"
-                                        );
-                                    }
+                                    self.project.status_message = if let Some(error) = first_error {
+                                        if applied == 0 {
+                                            format!("Saved graph, but it is not active on the scene object: {error}")
+                                        } else {
+                                            format!("Applied graph to {applied} material slot(s); some slots were skipped: {error}")
+                                        }
+                                    } else {
+                                        format!("Saved and applied shader graph to {applied} material slot(s): {asset_path}")
+                                    };
                                 }
                             }
                             Err(error) => self.project.status_message = error,

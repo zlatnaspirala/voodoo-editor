@@ -139,7 +139,7 @@ impl NodeCanvasState {
             self.project_shader_graph_backup = Some(self.shader_graph.clone());
         }
         self.editing_material_asset = Some(asset_path);
-        self.shader_graph = graph.unwrap_or_else(demo_shader_graph);
+        self.shader_graph = graph.unwrap_or_else(default_material_shader_graph);
         self.active_tab = GraphEditorTab::ShaderNodes;
         self.selected_node = None;
         self.pending_output_pin = None;
