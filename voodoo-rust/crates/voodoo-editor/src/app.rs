@@ -4811,7 +4811,6 @@ impl VoodooEditorApp {
                                         }
                                     }
                                     let edited_materials = std::mem::take(&mut self.hierarchy.pending_material_edits);
-                                    material_atlas_dirty |= !edited_materials.is_empty();
                                     for material_id in edited_materials {
                                         let Some(asset_path) = self.hierarchy.material_assets.iter()
                                             .find_map(|((_, id), path)| (*id == material_id).then(|| path.clone()))
