@@ -2976,10 +2976,10 @@ fn apply_static_material_graph(
     graph: &voodoo_graph::NodeGraph<voodoo_graph::ShaderNodeKind>,
 ) -> Result<(), String> {
     let surface = voodoo_graph::evaluate_static_pbr_graph(graph)?;
-    let Some((_, _, _, _)) = renderer.material_snapshot(material_id) else {
+    let Some((base_color, _, _, _)) = renderer.material_snapshot(material_id) else {
         return Err("Renderer material slot is unavailable".into());
     };
-    let alpha = renderer.material_snapshot(material_id).map(|snapshot| snapshot.0[3]).unwrap_or(1.0);
+    let alpha = base_color[3];
     renderer.update_material(
         rhi,
         material_id,
