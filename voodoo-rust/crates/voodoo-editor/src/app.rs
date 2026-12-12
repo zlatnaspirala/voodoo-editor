@@ -3,7 +3,7 @@ use crate::egui_rhi::EguiRhiRenderer;
 use crate::input::{ControllerKind, ControllerRuntime, KeyboardState};
 use crate::project::{
     ProjectState, SavedEntity, SavedMaterial, SavedPhysics, SavedPrimitiveKind, SavedProjectFile,
-    SavedRenderSettings, SavedMeshMaterial, SubScriptData,
+    SavedRenderSettings, SavedMeshGeometry, SavedMeshMaterial, SavedMeshSlot, SubScriptData,
 };
 use crate::ui::assets_panel::{AssetsPanelAction, AssetsPanelState};
 use crate::ui::game_ui::UiCanvasEditorExt;
@@ -6257,6 +6257,31 @@ impl VoodooEditorApp {
                     }
                 })
                 .collect();
+            let mesh_slots: Vec<SavedMeshSlot> = self.scene.instances.iter()
+                .filter(|instance| instance.entity == eid)
+                .enumerate()
+                .filter_map(|(slot_index, instance)| {
+                    let geometry = self.mesh_buckets.get(&instance.mesh)?;
+                    let material = self.renderer.material_snapshot(instance.material)
+                        .map(|(base_color, metallic, roughness, emissive)| SavedMaterial {
+                            textures: self.hierarchy.material_textures.get(&instance.material).cloned().unwrap_or_default(),
+                            base_color,
+                            metallic,
+                            roughness,
+                            emissive,
+                        });
+                    Some(SavedMeshSlot {
+                        slot_index,
+                        geometry: SavedMeshGeometry::from_bucket(geometry),
+                        material,
+                        material_asset: self.hierarchy.material_assets.get(&(eid, instance.material)).cloned(),
+                        vertex_anim: Some(instance.vertex_anim),
+                        sprite: Some(instance.sprite),
+                        cast_shadows: instance.cast_shadows,
+                        visible: instance.visible,
+                    })
+                })
+                .collect();
             // Keep the original single-material fields populated for older readers and projects.
             let material = material_slots.first().and_then(|slot| slot.material.clone());
             let material_asset = material_slots.first().and_then(|slot| slot.material_asset.clone());
@@ -6295,6 +6320,7 @@ impl VoodooEditorApp {
                 material,
                 material_asset,
                 material_slots,
+                mesh_slots,
                 physics,
                 vertex_anim: inst_opt.map(|i| i.vertex_anim),
                 sprite: inst_opt.map(|i| i.sprite),
@@ -6365,6 +6391,69 @@ impl VoodooEditorApp {
                 self.project.status_message = format!("Serialize error: {err}");
             }
         }
+    }
+
+    fn restore_mesh_material(
+        &mut self,
+        rhi: &mut dyn RhiDevice,
+        entity: EntityId,
+        saved_material: Option<&SavedMaterial>,
+        material_asset: Option<&str>,
+        restored_material_ids: &mut HashMap<String, MaterialId>,
+    ) -> MaterialId {
+        let asset_material = material_asset.and_then(|path| {
+            self.assets.load_material_document(path).ok().flatten()
+                .map(|document| (path.to_string(), document))
+        });
+        let fallback = SavedMaterial {
+            textures: Default::default(),
+            base_color: [0.8, 0.84, 0.9, 1.0],
+            metallic: 0.3,
+            roughness: 0.35,
+            emissive: [0.0; 3],
+        };
+        let inline = saved_material.cloned().unwrap_or(fallback);
+        let textures = asset_material.as_ref()
+            .map(|(_, document)| document.textures.clone())
+            .unwrap_or_else(|| inline.textures.clone());
+        let material_id = if let Some((asset_path, document)) = asset_material.as_ref() {
+            if let Some(existing) = restored_material_ids.get(asset_path) {
+                *existing
+            } else {
+                let id = self.renderer.push_material(
+                    rhi,
+                    &PbrMaterialAsset {
+                        name: document.name.clone(),
+                        base_color: document.base_color_factor,
+                        metallic: document.metallic_factor,
+                        roughness: document.roughness_factor,
+                        emissive: document.emissive_factor,
+                        ior: 1.5,
+                        transmission: 0.0,
+                    },
+                );
+                restored_material_ids.insert(asset_path.clone(), id);
+                id
+            }
+        } else {
+            self.renderer.push_material(
+                rhi,
+                &PbrMaterialAsset {
+                    name: format!("Entity_{entity:?}_Mat"),
+                    base_color: inline.base_color,
+                    metallic: inline.metallic,
+                    roughness: inline.roughness,
+                    emissive: inline.emissive,
+                    ior: 1.5,
+                    transmission: 0.0,
+                },
+            )
+        };
+        self.hierarchy.material_textures.entry(material_id).or_insert(textures);
+        if let Some((asset_path, _)) = asset_material {
+            self.hierarchy.material_assets.insert((entity, material_id), asset_path);
+        }
+        material_id
     }
 
     fn restore_snapshot(
@@ -6471,84 +6560,74 @@ impl VoodooEditorApp {
                 }
             }
 
-            let geom = match se.primitive {
-                SavedPrimitiveKind::Sphere => Some(create_pbr_sphere(1.25, 32, 48)),
-                SavedPrimitiveKind::Box => Some(create_box(Vec3::splat(0.75))),
-                SavedPrimitiveKind::Plane => Some(create_plane(28.0, 16)),
-                SavedPrimitiveKind::Empty
-                | SavedPrimitiveKind::PlanarWater
-                | SavedPrimitiveKind::Light => None,
-            };
-            if let Some(b) = geom {
-                let mesh = self.renderer.geometry.push_geometry(&b);
-                self.mesh_hull_points
-                    .insert(mesh, b.vertices.iter().map(|v| v.position).collect());
-                self.mesh_buckets.insert(mesh, b.clone());
-                // The reconstructed primitive currently has one mesh slot. Prefer its
-                // indexed record, while retaining the legacy single-material fallback.
-                let primary_slot = se.material_slots.iter().find(|slot| slot.slot_index == 0);
-                let asset_path = primary_slot.and_then(|slot| slot.material_asset.as_deref())
-                    .or(se.material_asset.as_deref());
-                let asset_material = asset_path.and_then(|path| {
-                    self.assets.load_material_document(path).ok().flatten()
-                        .map(|document| (path.to_string(), document))
-                });
-                let saved_material = primary_slot.and_then(|slot| slot.material.clone())
-                    .or_else(|| se.material.clone());
-                let m = saved_material.unwrap_or(SavedMaterial {
-                    textures: Default::default(),
-                    base_color: [0.8, 0.84, 0.9, 1.0],
-                    metallic: 0.3,
-                    roughness: 0.35,
-                    emissive: [0.0; 3],
-                });
-                let material_textures = asset_material.as_ref()
-                    .map(|(_, document)| document.textures.clone())
-                    .unwrap_or_else(|| m.textures.clone());
-                let mat = if let Some((asset_path, document)) = asset_material.as_ref() {
-                    if let Some(existing) = restored_material_ids.get(asset_path) {
-                        *existing
-                    } else {
-                        let material_id = self.renderer.push_material(
-                            rhi,
-                            &PbrMaterialAsset {
-                                name: document.name.clone(),
-                                base_color: document.base_color_factor,
-                                metallic: document.metallic_factor,
-                                roughness: document.roughness_factor,
-                                emissive: document.emissive_factor,
-                                ior: 1.5,
-                                transmission: 0.0,
-                            },
-                        );
-                        restored_material_ids.insert(asset_path.clone(), material_id);
-                        material_id
-                    }
-                } else {
-                    self.renderer.push_material(
+            if !se.mesh_slots.is_empty() {
+                let mut mesh_slots = se.mesh_slots.clone();
+                mesh_slots.sort_by_key(|slot| slot.slot_index);
+                for slot in mesh_slots {
+                    let bucket = slot.geometry.into_bucket();
+                    let mesh = self.renderer.geometry.push_geometry(&bucket);
+                    self.mesh_hull_points.insert(
+                        mesh,
+                        bucket.vertices.iter().map(|vertex| vertex.position).collect(),
+                    );
+                    self.mesh_buckets.insert(mesh, bucket.clone());
+                    let material = self.restore_mesh_material(
                         rhi,
-                        &PbrMaterialAsset {
-                            name: format!("{}_Mat", se.name),
-                            base_color: m.base_color,
-                            metallic: m.metallic,
-                            roughness: m.roughness,
-                            emissive: m.emissive,
-                            ior: 1.5,
-                            transmission: 0.0,
-                        },
-                    )
-                };
-                self.scene.attach_mesh(eid, mesh, mat, b.bounds);
-                self.hierarchy.material_textures.entry(mat).or_insert(material_textures);
-                if let Some((asset_path, _)) = asset_material {
-                    self.hierarchy.material_assets.insert((eid, mat), asset_path);
-                }
-                if let Some(inst) = self.scene.instances.iter_mut().find(|i| i.entity == eid) {
-                    if let Some(va) = se.vertex_anim {
-                        inst.vertex_anim = va;
+                        eid,
+                        slot.material.as_ref(),
+                        slot.material_asset.as_deref(),
+                        &mut restored_material_ids,
+                    );
+                    self.scene.attach_mesh(eid, mesh, material, bucket.bounds);
+                    if let Some(instance) = self.scene.instances.last_mut() {
+                        if let Some(vertex_anim) = slot.vertex_anim {
+                            instance.vertex_anim = vertex_anim;
+                        }
+                        if let Some(sprite) = slot.sprite {
+                            instance.sprite = sprite;
+                        }
+                        instance.cast_shadows = slot.cast_shadows;
+                        instance.visible = slot.visible;
                     }
-                    if let Some(sp) = se.sprite {
-                        inst.sprite = sp;
+                }
+            } else {
+                // Legacy projects have no serialized geometry; reconstruct their known primitive.
+                let geom = match se.primitive {
+                    SavedPrimitiveKind::Sphere => Some(create_pbr_sphere(1.25, 32, 48)),
+                    SavedPrimitiveKind::Box => Some(create_box(Vec3::splat(0.75))),
+                    SavedPrimitiveKind::Plane => Some(create_plane(28.0, 16)),
+                    SavedPrimitiveKind::Empty
+                    | SavedPrimitiveKind::PlanarWater
+                    | SavedPrimitiveKind::Light => None,
+                };
+                if let Some(bucket) = geom {
+                    let mesh = self.renderer.geometry.push_geometry(&bucket);
+                    self.mesh_hull_points.insert(
+                        mesh,
+                        bucket.vertices.iter().map(|vertex| vertex.position).collect(),
+                    );
+                    self.mesh_buckets.insert(mesh, bucket.clone());
+                    let primary_slot = se.material_slots.iter()
+                        .find(|slot| slot.slot_index == 0);
+                    let material_asset = primary_slot.and_then(|slot| slot.material_asset.as_deref())
+                        .or(se.material_asset.as_deref());
+                    let saved_material = primary_slot.and_then(|slot| slot.material.as_ref())
+                        .or(se.material.as_ref());
+                    let material = self.restore_mesh_material(
+                        rhi,
+                        eid,
+                        saved_material,
+                        material_asset,
+                        &mut restored_material_ids,
+                    );
+                    self.scene.attach_mesh(eid, mesh, material, bucket.bounds);
+                    if let Some(instance) = self.scene.instances.last_mut() {
+                        if let Some(vertex_anim) = se.vertex_anim {
+                            instance.vertex_anim = vertex_anim;
+                        }
+                        if let Some(sprite) = se.sprite {
+                            instance.sprite = sprite;
+                        }
                     }
                 }
             }
