@@ -4678,6 +4678,26 @@ impl VoodooEditorApp {
                                         &self.signaling_log,
                                     );
 
+                                    if let Some(asset_path) = self.hierarchy.pending_open_material_graph.take() {
+                                        match self.assets.load_material_document(&asset_path) {
+                                            Ok(Some(document)) => {
+                                                self.node_canvas.begin_material_graph_edit(
+                                                    asset_path.clone(),
+                                                    document.shader_graph,
+                                                );
+                                                self.show_panels = true;
+                                                self.show_node_canvas = true;
+                                                self.project.status_message = format!("Editing material shader graph: {asset_path}");
+                                            }
+                                            Ok(None) => {
+                                                self.project.status_message = format!("Material asset not found: {asset_path}");
+                                            }
+                                            Err(error) => {
+                                                self.project.status_message = error;
+                                            }
+                                        }
+                                    }
+
                                     let pending = std::mem::take(&mut self.hierarchy.pending_material_assignments);
                                     for (entity, previous_id, asset_path) in pending {
                                         if asset_path.is_empty() {
@@ -5503,7 +5523,25 @@ impl VoodooEditorApp {
         }
         if self.node_canvas.modified {
             self.node_canvas.modified = false;
-            self.project.dirty = true;
+            if let Some(asset_path) = self.node_canvas.editing_material_asset.clone() {
+                match self.assets.load_material_document(&asset_path) {
+                    Ok(Some(mut document)) => {
+                        document.shader_graph = Some(self.node_canvas.shader_graph.clone());
+                        match self.assets.save_material_document(&asset_path, &document) {
+                            Ok(()) => {
+                                self.project.status_message = format!("Saved material shader graph: {asset_path}");
+                            }
+                            Err(error) => self.project.status_message = error,
+                        }
+                    }
+                    Ok(None) => {
+                        self.project.status_message = format!("Material asset not found: {asset_path}");
+                    }
+                    Err(error) => self.project.status_message = error,
+                }
+            } else {
+                self.project.dirty = true;
+            }
             self.has_uncommitted_edit = true;
         }
 
@@ -6390,7 +6428,7 @@ impl VoodooEditorApp {
             mesh_geometries: saved_mesh_geometries,
             lights: unlinked_lights,
             probes: self.scene.probes.values().copied().collect(),
-            shader_graph: self.node_canvas.shader_graph.clone(),
+            shader_graph: self.node_canvas.project_shader_graph().clone(),
             script_graph: self.node_canvas.script_graph.clone(),
             ui_canvas: Some(self.ui_canvas.clone()),
         }
