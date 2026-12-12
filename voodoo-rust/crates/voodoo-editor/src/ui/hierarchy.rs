@@ -179,6 +179,8 @@ pub struct HierarchyUiState {
     pub pending_material_edits: Vec<MaterialId>,
     /// Material asset requested for opening in the shader graph editor.
     pub pending_open_material_graph: Option<String>,
+    /// Inline material handles queued for conversion into reusable .material assets.
+    pub pending_create_material_assets: Vec<(EntityId, MaterialId)>,
 }
 
 impl Default for HierarchyUiState {
@@ -209,6 +211,7 @@ impl Default for HierarchyUiState {
             pending_material_assignments: Vec::new(),
             pending_material_edits: Vec::new(),
             pending_open_material_graph: None,
+            pending_create_material_assets: Vec::new(),
         }
     }
 }
@@ -777,6 +780,10 @@ impl HierarchyUiState {
                                     if ui.small_button("Edit Shader Graph").clicked() {
                                         self.pending_open_material_graph = Some(asset_path.to_owned());
                                     }
+                                } else if ui.small_button("Create Material Asset").clicked()
+                                    && !self.pending_create_material_assets.contains(&(eid, material_id))
+                                {
+                                    self.pending_create_material_assets.push((eid, material_id));
                                 }
                                 if material_count > 1 && index + 1 < material_count {
                                     ui.separator();

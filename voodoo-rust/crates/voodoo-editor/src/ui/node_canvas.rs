@@ -81,6 +81,12 @@ pub struct NodeCanvasState {
     pub editing_material_asset: Option<String>,
     /// Keeps the project-level graph untouched while a material graph is open.
     project_shader_graph_backup: Option<NodeGraph<ShaderNodeKind>>,
+    /// A material selected in the hierarchy-aware shader toolbar; applied by the app
+    /// only after the currently edited graph has been saved.
+    pub pending_material_graph_switch: Option<String>,
+    pub pending_close_material_graph: bool,
+    pub material_graph_auto_follow_paused: bool,
+    material_context_entity: Option<String>,
 }
 
 impl Default for NodeCanvasState {
@@ -115,6 +121,10 @@ impl Default for NodeCanvasState {
             modified: false,
             editing_material_asset: None,
             project_shader_graph_backup: None,
+            pending_material_graph_switch: None,
+            pending_close_material_graph: false,
+            material_graph_auto_follow_paused: false,
+            material_context_entity: None,
         }
     }
 }
@@ -508,13 +518,81 @@ impl NodeCanvasState {
     }
 
     pub fn draw(&mut self, ui: &mut egui::Ui, assets: &mut AssetRegistry) {
+        self.draw_with_material_context(ui, assets, None, &[]);
+    }
+
+    /// Main editor shader canvas. Material choices are derived from the currently
+    /// selected hierarchy entity and are intentionally not used by sub-editors.
+    pub fn draw_with_material_context(
+        &mut self,
+        ui: &mut egui::Ui,
+        assets: &mut AssetRegistry,
+        selected_object: Option<&str>,
+        material_choices: &[(String, String)],
+    ) {
+        let context_entity = selected_object.map(str::to_owned);
+        if self.material_context_entity != context_entity {
+            self.material_context_entity = context_entity;
+            self.material_graph_auto_follow_paused = false;
+        }
+
+        if !self.material_graph_auto_follow_paused && self.active_tab == GraphEditorTab::ShaderNodes {
+            let active_is_available = self.editing_material_asset.as_ref()
+                .map(|active| material_choices.iter().any(|(_, path)| path == active))
+                .unwrap_or(false);
+            if !active_is_available {
+                if let Some((_, path)) = material_choices.first() {
+                    self.pending_material_graph_switch = Some(path.clone());
+                    self.pending_close_material_graph = false;
+                } else if self.editing_material_asset.is_some() {
+                    self.pending_close_material_graph = true;
+                    self.pending_material_graph_switch = None;
+                }
+            }
+        }
+
         let mut rescan_assets = false;
         ui.horizontal_wrapped(|ui| {
+            if self.active_tab == GraphEditorTab::ShaderNodes {
+                ui.label(format!(
+                    "Selected Object: {}",
+                    selected_object.unwrap_or("None")
+                ));
+                if !material_choices.is_empty() {
+                    let selected_label = self.editing_material_asset.as_ref()
+                        .and_then(|active| material_choices.iter()
+                            .find(|(_, path)| path == active)
+                            .map(|(label, _)| label.as_str()))
+                        .unwrap_or("Choose mesh material...");
+                    egui::ComboBox::from_id_salt("selected_object_material_graph")
+                        .selected_text(selected_label)
+                        .width(230.0)
+                        .show_ui(ui, |ui| {
+                            for (label, path) in material_choices {
+                                if ui.selectable_label(
+                                    self.editing_material_asset.as_deref() == Some(path.as_str()),
+                                    label,
+                                ).clicked() {
+                                    self.pending_material_graph_switch = Some(path.clone());
+                                    self.pending_close_material_graph = false;
+                                    self.material_graph_auto_follow_paused = false;
+                                }
+                            }
+                        });
+                } else if selected_object.is_some() {
+                    ui.weak("No material assets on this object yet.");
+                }
+                if self.editing_material_asset.is_some()
+                    && ui.button("Project Shader Lab").clicked()
+                {
+                    self.pending_close_material_graph = true;
+                    self.pending_material_graph_switch = None;
+                    self.material_graph_auto_follow_paused = true;
+                }
+                ui.separator();
+            }
             if let Some(path) = self.editing_material_asset.clone() {
                 ui.label(format!("Material Asset: {path}"));
-                if ui.button("Close Material Graph").clicked() {
-                    self.end_material_graph_edit();
-                }
                 ui.separator();
             }
             if ui

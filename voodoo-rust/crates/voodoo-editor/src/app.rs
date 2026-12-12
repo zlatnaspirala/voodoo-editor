@@ -1,4 +1,4 @@
-use crate::assets::{AssetKind, AssetRegistry};
+use crate::assets::{AssetKind, AssetRegistry, PbrMaterialDocument};
 use crate::egui_rhi::EguiRhiRenderer;
 use crate::input::{ControllerKind, ControllerRuntime, KeyboardState};
 use crate::project::{
@@ -4829,6 +4829,53 @@ impl VoodooEditorApp {
                                             self.hierarchy.scene_modified = true;
                                         }
                                     }
+                                    let pending_material_creations =
+                                        std::mem::take(&mut self.hierarchy.pending_create_material_assets);
+                                    for (entity, material_id) in pending_material_creations {
+                                        let Some((base_color, metallic, roughness, emissive)) =
+                                            self.renderer.material_snapshot(material_id)
+                                        else {
+                                            continue;
+                                        };
+                                        let object_name = self.scene.entities.get(entity)
+                                            .map(|meta| meta.name.clone())
+                                            .unwrap_or_else(|| "SceneObject".into());
+                                        let asset_path = match self.assets.create_pbr_material(
+                                            &format!("{object_name}_Material")
+                                        ) {
+                                            Ok(path) => path,
+                                            Err(error) => {
+                                                self.project.status_message = error;
+                                                continue;
+                                            }
+                                        };
+                                        let mut document = PbrMaterialDocument::new_pbr(
+                                            format!("{object_name}_Material")
+                                        );
+                                        document.base_color_factor = base_color;
+                                        document.metallic_factor = metallic;
+                                        document.roughness_factor = roughness;
+                                        document.emissive_factor = emissive;
+                                        document.textures = self.hierarchy.material_textures
+                                            .get(&material_id).cloned().unwrap_or_default();
+                                        match self.assets.save_material_document(&asset_path, &document) {
+                                            Ok(()) => {
+                                                self.hierarchy.material_assets.insert(
+                                                    (entity, material_id),
+                                                    asset_path.clone(),
+                                                );
+                                                self.project.dirty = true;
+                                                self.hierarchy.scene_modified = true;
+                                                self.project.status_message = format!(
+                                                    "Created material asset: {asset_path}"
+                                                );
+                                            }
+                                            Err(error) => {
+                                                self.project.status_message = error;
+                                            }
+                                        }
+                                    }
+
                                     let edited_materials = std::mem::take(&mut self.hierarchy.pending_material_edits);
                                     for material_id in edited_materials {
                                         let Some(asset_path) = self.hierarchy.material_assets.iter()
@@ -4928,7 +4975,32 @@ impl VoodooEditorApp {
                         .default_height(285.0)
                         .resizable(true)
                         .show(ctx, |ui| {
-                            self.node_canvas.draw(ui, &mut self.assets);
+                            let selected_entity = self.hierarchy.selected_entity;
+                            let selected_object_name = selected_entity
+                                .and_then(|entity| self.scene.entities.get(entity))
+                                .map(|meta| meta.name.clone());
+                            let material_choices: Vec<(String, String)> = selected_entity
+                                .map(|entity| {
+                                    self.scene.instances.iter()
+                                        .filter(|instance| instance.entity == entity)
+                                        .enumerate()
+                                        .filter_map(|(slot, instance)| {
+                                            self.hierarchy.material_assets
+                                                .get(&(entity, instance.material))
+                                                .map(|path| (
+                                                    format!("Mesh {} — {}", slot + 1, path),
+                                                    path.clone(),
+                                                ))
+                                        })
+                                        .collect()
+                                })
+                                .unwrap_or_default();
+                            self.node_canvas.draw_with_material_context(
+                                ui,
+                                &mut self.assets,
+                                selected_object_name.as_deref(),
+                                &material_choices,
+                            );
                         });
                 }
             }
@@ -5635,6 +5707,32 @@ impl VoodooEditorApp {
                 self.project.dirty = true;
             }
             self.has_uncommitted_edit = true;
+        }
+
+        // Apply graph context changes only after the dirty graph above has been persisted.
+        if self.node_canvas.pending_close_material_graph {
+            self.node_canvas.pending_close_material_graph = false;
+            self.node_canvas.end_material_graph_edit();
+        } else if let Some(asset_path) = self.node_canvas.pending_material_graph_switch.take() {
+            if self.node_canvas.editing_material_asset.as_deref() != Some(asset_path.as_str()) {
+                match self.assets.load_material_document(&asset_path) {
+                    Ok(Some(document)) => {
+                        self.node_canvas.begin_material_graph_edit(
+                            asset_path.clone(),
+                            document.shader_graph,
+                        );
+                        self.show_panels = true;
+                        self.show_node_canvas = true;
+                        self.project.status_message =
+                            format!("Editing selected object material: {asset_path}");
+                    }
+                    Ok(None) => {
+                        self.project.status_message =
+                            format!("Material asset not found: {asset_path}");
+                    }
+                    Err(error) => self.project.status_message = error,
+                }
+            }
         }
 
         if let Some(kind) = self.hierarchy.pending_spawn_object.take() {
