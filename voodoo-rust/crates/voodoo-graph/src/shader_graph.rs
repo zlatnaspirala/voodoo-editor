@@ -481,7 +481,15 @@ pub fn evaluate_static_pbr_graph(
                 let albedo = vec3(0)?;
                 let roughness = float(1)?.clamp(0.04, 1.0);
                 let emissive = float(2)?.max(0.0);
-                let metallic = float(3)?.clamp(0.0, 1.0);
+                // Older serialized PbrOutput nodes have only three input pins.
+                // Their missing metallic input retains the standard dielectric default.
+                let metallic = if node.inputs.get(3).is_some()
+                    || graph.input_source(id, 3).is_some()
+                {
+                    float(3)?.clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
                 output = Some(StaticPbrSurface { albedo, metallic, roughness, emissive });
             }
             ShaderNodeKind::Time
@@ -535,6 +543,15 @@ mod static_material_graph_tests {
         assert_eq!(surface.metallic, 0.8);
         assert_eq!(surface.roughness, 0.5);
         assert_eq!(surface.emissive, 0.2);
+    }
+
+    #[test]
+    fn legacy_pbr_output_without_metallic_pin_defaults_to_dielectric() {
+        let mut graph = NodeGraph::new();
+        let output = add_shader_node(&mut graph, ShaderNodeKind::PbrOutput, [0.0, 0.0]);
+        graph.node_mut(output).unwrap().inputs.pop();
+        let surface = evaluate_static_pbr_graph(&graph).unwrap();
+        assert_eq!(surface.metallic, 0.0);
     }
 
     #[test]
