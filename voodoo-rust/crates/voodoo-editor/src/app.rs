@@ -1621,6 +1621,7 @@ impl<'a> EngineScriptHost for AppScriptHost<'a> {
             self.scene,
             self.physics,
             self.mesh_hull_points,
+            self.mesh_buckets,
             &doc,
         )
     }
@@ -2734,6 +2735,7 @@ fn spawn_blocking_volumes_document(
     scene: &mut Scene,
     physics: &mut PhysicsWorld,
     mesh_hull_points: &mut HashMap<MeshId, Vec<[f32; 3]>>,
+    mesh_buckets: &mut HashMap<MeshId, GeometryBucket>,
     doc: &BlockingVolumesDocument,
 ) -> usize {
     let mut first_slot = 0usize;
@@ -2749,6 +2751,7 @@ fn spawn_blocking_volumes_document(
         let pts: Vec<[f32; 3]> = bucket.vertices.iter().map(|v| v.position).collect();
         let mesh = renderer.geometry.push_geometry(&bucket);
         mesh_hull_points.insert(mesh, pts);
+        mesh_buckets.insert(mesh, bucket);
 
         let mat = renderer.push_material(
             rhi,
@@ -2796,6 +2799,7 @@ fn spawn_blocking_volumes_document(
         let pts: Vec<[f32; 3]> = bucket.vertices.iter().map(|v| v.position).collect();
         let mesh = renderer.geometry.push_geometry(&bucket);
         mesh_hull_points.insert(mesh, pts);
+        mesh_buckets.insert(mesh, bucket);
 
         let alpha = if vol.is_blend { vol.blend_alpha } else { 1.0 };
         let mat = renderer.push_material(
@@ -5811,6 +5815,7 @@ impl VoodooEditorApp {
                 &mut self.scene,
                 &mut self.physics,
                 &mut self.mesh_hull_points,
+                &mut self.mesh_buckets,
                 &doc,
             );
         }
@@ -5995,6 +6000,7 @@ impl VoodooEditorApp {
                 &mut self.scene,
                 &mut self.physics,
                 &mut self.mesh_hull_points,
+                &mut self.mesh_buckets,
                 &doc,
             );
             if slot < self.scene.transforms.len() {
