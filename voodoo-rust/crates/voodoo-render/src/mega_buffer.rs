@@ -250,9 +250,8 @@ impl MegaGeometryPool {
 
         let blended = &mut self.cpu_morph_scratch;
         blended.clear();
-        let extra = count.saturating_sub(blended.capacity());
-        if extra > 0 {
-            blended.reserve(extra);
+        if count > blended.capacity() {
+            blended.reserve(count);
         }
         let morph_slice = &self.vertices[morph_base..morph_base + count];
         for i in 0..count {

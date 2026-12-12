@@ -81,6 +81,7 @@ pub struct NodeCanvasState {
     pub editing_material_asset: Option<String>,
     /// Keeps the project-level graph untouched while a material graph is open.
     project_shader_graph_backup: Option<NodeGraph<ShaderNodeKind>>,
+    connected_inputs_scratch: Vec<bool>,
     /// A material selected in the hierarchy-aware shader toolbar; applied by the app
     /// only after the currently edited graph has been saved.
     pub pending_material_graph_switch: Option<String>,
@@ -121,6 +122,7 @@ impl Default for NodeCanvasState {
             modified: false,
             editing_material_asset: None,
             project_shader_graph_backup: None,
+            connected_inputs_scratch: Vec::new(),
             pending_material_graph_switch: None,
             pending_close_material_graph: false,
             material_graph_auto_follow_paused: false,
@@ -265,40 +267,33 @@ impl NodeCanvasState {
         }
 
         ui.separator();
-        let spawnable: Vec<&AssetEntry> = assets
-            .entries
-            .iter()
-            .filter(|e| {
-                matches!(
-                    e.kind,
-                    AssetKind::ModelGlb
-                        | AssetKind::ModelObj
-                        | AssetKind::ModelPly
-                        | AssetKind::TerrainJson
-                        | AssetKind::Texture
-                        | AssetKind::AnimBvh
-                )
-            })
-            .collect();
-        if !spawnable.is_empty() {
-            if self.selected_asset_idx >= spawnable.len() {
+        let is_spawnable = |entry: &&AssetEntry| matches!(
+            entry.kind,
+            AssetKind::ModelGlb | AssetKind::ModelObj | AssetKind::ModelPly
+                | AssetKind::TerrainJson | AssetKind::Texture | AssetKind::AnimBvh
+        );
+        let spawnable_count = assets.entries.iter().filter(is_spawnable).count();
+        if spawnable_count > 0 {
+            if self.selected_asset_idx >= spawnable_count {
                 self.selected_asset_idx = 0;
             }
-            let sel_label = &spawnable[self.selected_asset_idx].rel_path;
+            let sel_label = assets.entries.iter().filter(is_spawnable)
+                .nth(self.selected_asset_idx).map(|entry| entry.rel_path.as_str()).unwrap_or("");
             egui::ComboBox::from_id_salt(if allow_vm_controls {
                 "assets_folder_cb"
             } else {
                 "subscript_assets_folder_cb"
             })
-            .selected_text(format!("assets/{sel_label}"))
+            .selected_text(sel_label)
             .show_ui(ui, |ui| {
-                for (idx, entry) in spawnable.iter().enumerate() {
+                for (idx, entry) in assets.entries.iter().filter(is_spawnable).enumerate() {
                     let text = format!("[{}] {}", entry.kind.label(), entry.rel_path);
                     ui.selectable_value(&mut self.selected_asset_idx, idx, text);
                 }
             });
             if ui.button("+ Asset Node").clicked() {
-                let entry = spawnable[self.selected_asset_idx];
+                let entry = assets.entries.iter().filter(is_spawnable).nth(self.selected_asset_idx)
+                    .expect("selected spawnable asset index is valid");
                 let offset = self.script_graph.nodes.len() as f32 * 26.0;
                 let pos = [240.0 + (offset % 300.0), 80.0 + (offset % 160.0)];
                 let (kind, path_pin_idx) = match entry.kind {
@@ -414,6 +409,7 @@ impl NodeCanvasState {
                     &mut self.shader_graph,
                     &mut self.pending_output_pin,
                     &mut self.selected_node,
+                    &mut self.connected_inputs_scratch,
                     assets,
                     |kind| shader_node_color(*kind),
                 );
@@ -433,6 +429,7 @@ impl NodeCanvasState {
                     &mut self.script_graph,
                     &mut self.pending_output_pin,
                     &mut self.selected_node,
+                    &mut self.connected_inputs_scratch,
                     assets,
                     |kind| script_node_color(*kind),
                 );
@@ -826,6 +823,7 @@ fn draw_graph_nodes<K>(
     graph: &mut NodeGraph<K>,
     pending_output_pin: &mut Option<(NodeId, usize)>,
     selected_node: &mut Option<NodeId>,
+    connected_inputs_scratch: &mut Vec<bool>,
     assets: Option<&AssetRegistry>,
     node_color: impl Fn(&K) -> Color32,
 ) -> (bool, bool) {
@@ -866,19 +864,21 @@ fn draw_graph_nodes<K>(
     }
 
     // Snapshot connected input status before mutable iteration
-    let mut connected_inputs = Vec::with_capacity(graph.nodes.len());
+    connected_inputs_scratch.clear();
     for node in &graph.nodes {
-        let flags: Vec<bool> = (0..node.inputs.len())
-            .map(|i| graph.input_source(node.id, i).is_some())
-            .collect();
-        connected_inputs.push((node.id, flags));
+        for i in 0..node.inputs.len() {
+            connected_inputs_scratch.push(graph.input_source(node.id, i).is_some());
+        }
     }
 
     let mut connect_request: Option<(NodeId, usize, NodeId, usize)> = None;
     let mut disconnect_request: Option<(NodeId, usize)> = None;
 
     // 2. Draw draggable nodes + pin sockets + inline default-value editors
-    for (node_idx, node) in graph.nodes.iter_mut().enumerate() {
+    let mut connected_offset = 0;
+    for node in graph.nodes.iter_mut() {
+        let connected_start = connected_offset;
+        connected_offset += node.inputs.len();
         let pin_rows = node.inputs.len().max(node.outputs.len()).max(1);
         let node_h = HEADER_H + 8.0 + pin_rows as f32 * ROW_H + 6.0;
         let top_left = Pos2::new(origin.x + node.pos[0], origin.y + node.pos[1]);
@@ -944,7 +944,7 @@ fn draw_graph_nodes<K>(
             Color32::from_rgb(235, 240, 250),
         );
 
-        let conn_flags = &connected_inputs[node_idx].1;
+        let conn_flags = &connected_inputs_scratch[connected_start..connected_offset];
 
         for (i, pin) in node.inputs.iter_mut().enumerate() {
             let py = pin_y(top_left.y, i);

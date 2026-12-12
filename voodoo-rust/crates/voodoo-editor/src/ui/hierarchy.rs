@@ -340,15 +340,8 @@ impl HierarchyUiState {
                 self.selected_entity = None;
             }
 
-            let panels: Vec<u32> = ui_canvas
-                .elements
-                .iter()
-                .filter(|e| e.kind == UiElementKind::Panel)
-                .map(|e| e.id)
-                .collect();
-
-            for pid in panels {
-                if let Some(panel) = ui_canvas.find_by_id(pid) {
+            for panel in ui_canvas.elements.iter().filter(|element| element.kind == UiElementKind::Panel) {
+                    let pid = panel.id;
                     let sel = self.selected_ui_element == Some(pid);
                     let label = format!("  🖼️ {} [Panel: {}x{}]", panel.name, panel.w as i32, panel.h as i32);
                     let row = ui.add_sized(
@@ -360,15 +353,8 @@ impl HierarchyUiState {
                         self.selected_entity = None;
                     }
 
-                    let child_ids: Vec<u32> = ui_canvas
-                        .elements
-                        .iter()
-                        .filter(|e| e.parent_id == Some(pid))
-                        .map(|e| e.id)
-                        .collect();
-
-                    for cid in child_ids {
-                        if let Some(child) = ui_canvas.find_by_id(cid) {
+                    for child in ui_canvas.elements.iter().filter(|element| element.parent_id == Some(pid)) {
+                            let cid = child.id;
                             let c_sel = self.selected_ui_element == Some(cid);
                             let c_label = format!("    ↳ {} {} [{}]", child.kind.icon(), child.name, child.kind.label());
                             let c_row = ui.add_sized(
@@ -379,20 +365,11 @@ impl HierarchyUiState {
                                 self.selected_ui_element = Some(cid);
                                 self.selected_entity = None;
                             }
-                        }
                     }
-                }
             }
 
-            let root_elements: Vec<u32> = ui_canvas
-                .elements
-                .iter()
-                .filter(|e| e.parent_id.is_none() && e.kind != UiElementKind::Panel)
-                .map(|e| e.id)
-                .collect();
-
-            for eid in root_elements {
-                if let Some(elem) = ui_canvas.find_by_id(eid) {
+            for elem in ui_canvas.elements.iter().filter(|element| element.parent_id.is_none() && element.kind != UiElementKind::Panel) {
+                    let eid = elem.id;
                     let sel = self.selected_ui_element == Some(eid);
                     let label = format!("  {} {} [{}]", elem.kind.icon(), elem.name, elem.kind.label());
                     let row = ui.add_sized(
@@ -403,7 +380,6 @@ impl HierarchyUiState {
                         self.selected_ui_element = Some(eid);
                         self.selected_entity = None;
                     }
-                }
             }
         });
 

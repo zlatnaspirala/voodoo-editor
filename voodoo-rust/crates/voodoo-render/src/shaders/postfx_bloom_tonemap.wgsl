@@ -48,17 +48,7 @@ fn fs_postfx(in: VsOut) -> @location(0) vec4<f32> {
         let dims_i = vec2<i32>(post.screen_bloom_exposure_gamma.xy);
         let max_coord = max(dims_i - vec2<i32>(1), vec2<i32>(0));
         let tc = clamp(vec2<i32>(in.pos.xy), vec2<i32>(0), max_coord);
-        var vel = textureLoad(motion_tex, tc, 0).xy;
-
-        let dilate = 3;
-        let v0 = textureLoad(motion_tex, clamp(tc + vec2<i32>(-dilate, -dilate), vec2<i32>(0), max_coord), 0).xy;
-        let v1 = textureLoad(motion_tex, clamp(tc + vec2<i32>( dilate, -dilate), vec2<i32>(0), max_coord), 0).xy;
-        let v2 = textureLoad(motion_tex, clamp(tc + vec2<i32>(-dilate,  dilate), vec2<i32>(0), max_coord), 0).xy;
-        let v3 = textureLoad(motion_tex, clamp(tc + vec2<i32>( dilate,  dilate), vec2<i32>(0), max_coord), 0).xy;
-        if (dot(v0, v0) > dot(vel, vel)) { vel = v0; }
-        if (dot(v1, v1) > dot(vel, vel)) { vel = v1; }
-        if (dot(v2, v2) > dot(vel, vel)) { vel = v2; }
-        if (dot(v3, v3) > dot(vel, vel)) { vel = v3; }
+        let vel = textureLoad(motion_tex, tc, 0).xy;
 
         vel *= post.motion_params.x;
         let speed = length(vel);
@@ -68,7 +58,7 @@ fn fs_postfx(in: VsOut) -> @location(0) vec4<f32> {
                 vel = vel * (max_blur / speed);
             }
             var accum = hdr;
-            let taps = 8;
+            let taps = 4;
             for (var i = 1; i < taps; i = i + 1) {
                 let t = f32(i) / f32(taps - 1) - 0.5;
                 let sample_uv = clamp(in.uv + vel * t, vec2<f32>(0.001), vec2<f32>(0.999));

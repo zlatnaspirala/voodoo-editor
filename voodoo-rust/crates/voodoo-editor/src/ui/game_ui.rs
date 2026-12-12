@@ -9,6 +9,7 @@ pub trait UiCanvasEditorExt {
         viewport_rect: Rect,
         is_interactive: bool,
         selected_id: Option<u32>,
+        abs_rects: &mut std::collections::HashMap<u32, Rect>,
     ) -> (Option<UiInteractionEvent>, Option<u32>);
 }
 
@@ -19,6 +20,7 @@ impl UiCanvasEditorExt for UiCanvas {
         viewport_rect: Rect,
         is_interactive: bool,
         selected_id: Option<u32>,
+        abs_rects: &mut std::collections::HashMap<u32, Rect>,
     ) -> (Option<UiInteractionEvent>, Option<u32>) {
         if !self.enabled || self.elements.is_empty() {
             return (None, None);
@@ -29,7 +31,7 @@ impl UiCanvasEditorExt for UiCanvas {
 
         // Calculate absolute screen rect for each element
         // Panels first so they form containers for their children
-        let mut abs_rects: std::collections::HashMap<u32, Rect> = std::collections::HashMap::new();
+        abs_rects.clear();
 
         // 1. Compute rects for root elements (no parent)
         for elem in &self.elements {
@@ -53,25 +55,11 @@ impl UiCanvasEditorExt for UiCanvas {
         let painter = ui.painter_at(viewport_rect);
 
         // Draw in two passes: Panels first, then interactive elements
-        let mut panel_indices = Vec::new();
-        let mut other_indices = Vec::new();
-        for (i, elem) in self.elements.iter().enumerate() {
-            if !elem.visible {
-                continue;
-            }
-            if elem.kind == UiElementKind::Panel {
-                panel_indices.push(i);
-            } else {
-                other_indices.push(i);
-            }
-        }
-
-        let mut process_element = |idx: usize,
+        let process_element = |elem: &mut UiElement,
                                    ui: &mut egui::Ui,
                                    painter: &egui::Painter,
                                    event_out: &mut Option<UiInteractionEvent>,
                                    selected_out: &mut Option<u32>| {
-            let elem = &mut self.elements[idx];
             let Some(&rect) = abs_rects.get(&elem.id) else { return; };
 
             let bg = Color32::from_rgba_unmultiplied(
@@ -271,11 +259,11 @@ impl UiCanvasEditorExt for UiCanvas {
             }
         };
 
-        for idx in panel_indices {
-            process_element(idx, ui, &painter, &mut event_out, &mut selected_out);
+        for elem in self.elements.iter_mut().filter(|elem| elem.visible && elem.kind == UiElementKind::Panel) {
+            process_element(elem, ui, &painter, &mut event_out, &mut selected_out);
         }
-        for idx in other_indices {
-            process_element(idx, ui, &painter, &mut event_out, &mut selected_out);
+        for elem in self.elements.iter_mut().filter(|elem| elem.visible && elem.kind != UiElementKind::Panel) {
+            process_element(elem, ui, &painter, &mut event_out, &mut selected_out);
         }
 
         (event_out, selected_out)

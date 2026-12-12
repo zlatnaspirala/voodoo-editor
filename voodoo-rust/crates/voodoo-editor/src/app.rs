@@ -36,7 +36,7 @@ use voodoo_gltf::{
 };
 use voodoo_graph::{EngineScriptHost, EventKind, ScriptVm};
 use voodoo_net::{NetEmitMask, NetTransport, NetworkSession, ReplicationPacket};
-use voodoo_physics::{BodyDesc, BodyShape, MotionType, PhysicsWorld};
+use voodoo_physics::{BodyDesc, BodyShape, CollisionEvent, MotionType, PhysicsWorld};
 use voodoo_render::{CullModeKind, VoodooRenderer};
 use voodoo_rhi::RhiDevice;
 use std::collections::{HashMap, HashSet};
@@ -1881,7 +1881,7 @@ impl<'a> EngineScriptHost for AppScriptHost<'a> {
         let Some(kid) = self.scene.kinematic.find_by_entity(eid) else {
             return (false, false);
         };
-        let res = self.scene.kinematic.move_and_slide(kid, delta);
+        let res = self.scene.kinematic.move_and_slide_fast(kid, delta);
         if let Some(mut tr) = self.scene.transforms.local(eid) {
             tr.translation = res.new_center;
             self.scene.transforms.set_local(eid, tr);
@@ -1912,8 +1912,8 @@ impl<'a> EngineScriptHost for AppScriptHost<'a> {
             half_extents.abs().max(Vec3::splat(0.01)),
         );
         let effective_mask = if mask == 0 { u32::MAX } else { mask };
-        let hits = self.scene.kinematic.overlap_aabb(query, effective_mask, None);
-        (!hits.is_empty(), hits.len())
+        let hit_count = self.scene.kinematic.overlap_aabb_count(query, effective_mask, None);
+        (hit_count > 0, hit_count)
     }
 
     fn set_material(
@@ -2945,6 +2945,7 @@ pub struct VoodooEditorApp {
     pointer_pos: Option<egui::Pos2>,
     last_hovered: Option<(EntityId, usize, Vec3, f32)>,
     pending_ui_events: Vec<UiInteractionEvent>,
+    ui_abs_rects_scratch: HashMap<u32, egui::Rect>,
     last_ui_event_name: String,
     last_ui_event_checked: bool,
     last_ui_event_value: f32,
@@ -2959,6 +2960,7 @@ pub struct VoodooEditorApp {
     pub entity_sub_script_vms: HashMap<EntityId, ScriptVm>,
     sub_scripts_dispatched_loaded: std::collections::HashSet<EntityId>,
     sub_script_id_scratch: Vec<EntityId>,
+    collision_events_scratch: Vec<CollisionEvent>,
     imported_asset_cache: HashMap<String, CachedModelAsset>,
     pub tick_hook: Option<AppTickHook>,
     pub gpu_tick_hook: Option<AppGpuTickHook>,
@@ -3476,6 +3478,7 @@ impl VoodooEditorApp {
             pointer_pos: None,
             last_hovered: None,
             pending_ui_events: Vec::new(),
+            ui_abs_rects_scratch: HashMap::with_capacity(16),
             last_ui_event_name: String::new(),
             last_ui_event_checked: false,
             last_ui_event_value: 0.0,
@@ -3490,6 +3493,7 @@ impl VoodooEditorApp {
             entity_sub_script_vms: HashMap::new(),
             sub_scripts_dispatched_loaded: std::collections::HashSet::new(),
             sub_script_id_scratch: Vec::with_capacity(16),
+            collision_events_scratch: Vec::with_capacity(64),
             imported_asset_cache: HashMap::new(),
             tick_hook: None,
             gpu_tick_hook: None,
@@ -3759,7 +3763,11 @@ impl VoodooEditorApp {
         }
 
         // 1. Physics & Visual Scripting VM tick
-        let collisions = self.physics.step_and_sync(dt, &mut self.scene.transforms);
+        self.physics.step_and_sync_into(
+            dt,
+            &mut self.scene.transforms,
+            &mut self.collision_events_scratch,
+        );
         let incoming_net = self.net.poll_packets();
         {
             let (scene, physics, renderer) =
@@ -3811,7 +3819,7 @@ impl VoodooEditorApp {
                 &mut self.script_vm,
                 &self.node_canvas.compiled_script,
                 &mut self.on_start_dispatched,
-                !collisions.is_empty(),
+                !self.collision_events_scratch.is_empty(),
                 !incoming_net.is_empty(),
                 &mut host,
             );
@@ -3829,7 +3837,7 @@ impl VoodooEditorApp {
                 &mut self.entity_sub_script_vms,
                 &mut self.sub_scripts_dispatched_loaded,
                 &self.sub_script_id_scratch,
-                !collisions.is_empty(),
+                !self.collision_events_scratch.is_empty(),
                 !incoming_net.is_empty(),
                 &mut host,
             );
@@ -4744,7 +4752,7 @@ impl VoodooEditorApp {
                                     }
 
                                     let pending = std::mem::take(&mut self.hierarchy.pending_material_assignments);
-                                    let mut material_atlas_dirty = !pending.is_empty();
+                                    let material_atlas_dirty = !pending.is_empty();
                                     for (entity, previous_id, asset_path) in pending {
                                         if asset_path.is_empty() {
                                             let Some((base_color, metallic, roughness, emissive)) = self.renderer.material_snapshot(previous_id) else {
@@ -5525,6 +5533,7 @@ impl VoodooEditorApp {
                             viewport_rect,
                             self.node_canvas.script_running,
                             self.hierarchy.selected_ui_element,
+                            &mut self.ui_abs_rects_scratch,
                         );
                         if let Some(id) = clicked_ui_id {
                             self.hierarchy.selected_ui_element = Some(id);
