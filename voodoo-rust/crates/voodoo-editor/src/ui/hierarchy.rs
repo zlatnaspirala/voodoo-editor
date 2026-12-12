@@ -766,7 +766,8 @@ impl HierarchyUiState {
                                 }
                                 let selected_asset = self.material_assets.get(&(eid, material_id)).cloned();
                                 let selected_label = selected_asset.as_deref().unwrap_or("Inline material");
-                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                ui.horizontal(|ui| {
+                                    ui.add_space((ui.available_width() - 190.0).max(0.0));
                                     egui::ComboBox::from_id_salt(("material_asset_picker", eid, index))
                                         .selected_text(selected_label)
                                         .width(190.0)
