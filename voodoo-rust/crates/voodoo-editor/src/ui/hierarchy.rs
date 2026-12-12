@@ -181,6 +181,8 @@ pub struct HierarchyUiState {
     /// Material asset assignments are applied by the app after the hierarchy UI pass.
     pub pending_material_assignments: Vec<(EntityId, MaterialId, String)>,
     pub pending_material_edits: Vec<MaterialId>,
+    /// Material asset requested for opening in the shader graph editor.
+    pub pending_open_material_graph: Option<String>,
 }
 
 impl Default for HierarchyUiState {
@@ -210,6 +212,7 @@ impl Default for HierarchyUiState {
             material_assets: HashMap::new(),
             pending_material_assignments: Vec::new(),
             pending_material_edits: Vec::new(),
+            pending_open_material_graph: None,
         }
     }
 }
@@ -782,6 +785,11 @@ impl HierarchyUiState {
                                         self.material_textures.entry(material_id).or_default(),
                                         assets,
                                     );
+                                if let Some(asset_path) = selected_asset.as_deref() {
+                                    if ui.small_button("Edit Shader Graph").clicked() {
+                                        self.pending_open_material_graph = Some(asset_path.to_owned());
+                                    }
+                                }
                                 if material_ids.len() > 1 && index + 1 < material_ids.len() {
                                     ui.separator();
                                 }
