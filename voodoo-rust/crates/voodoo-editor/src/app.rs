@@ -2969,6 +2969,32 @@ impl Drop for VoodooEditorApp {
     fn drop(&mut self) { self.stop_dedicated_server(); }
 }
 
+fn apply_static_material_graph(
+    renderer: &mut VoodooRenderer,
+    rhi: &mut dyn RhiDevice,
+    material_id: MaterialId,
+    graph: &voodoo_graph::NodeGraph<voodoo_graph::ShaderNodeKind>,
+) -> Result<(), String> {
+    let surface = voodoo_graph::evaluate_static_pbr_graph(graph)?;
+    let Some((_, _, _, _)) = renderer.material_snapshot(material_id) else {
+        return Err("Renderer material slot is unavailable".into());
+    };
+    let alpha = renderer.material_snapshot(material_id).map(|snapshot| snapshot.0[3]).unwrap_or(1.0);
+    renderer.update_material(
+        rhi,
+        material_id,
+        [surface.albedo[0], surface.albedo[1], surface.albedo[2], alpha],
+        surface.metallic,
+        surface.roughness,
+        [
+            surface.albedo[0] * surface.emissive,
+            surface.albedo[1] * surface.emissive,
+            surface.albedo[2] * surface.emissive,
+        ],
+    );
+    Ok(())
+}
+
 impl VoodooEditorApp {
     fn despawn_entity_full(&mut self, eid: EntityId) {
         self.physics.remove_entity(eid);
@@ -4748,6 +4774,15 @@ impl VoodooEditorApp {
                                                         },
                                                     );
                                                     self.hierarchy.material_textures.insert(material_id, document.textures);
+                                                    if let Some(graph) = document.shader_graph.as_ref() {
+                                                        if let Err(error) = apply_static_material_graph(
+                                                            &mut self.renderer, rhi, material_id, graph,
+                                                        ) {
+                                                            self.project.status_message = format!(
+                                                                "Material loaded with standard PBR values; graph not CPU-evaluable: {error}"
+                                                            );
+                                                        }
+                                                    }
                                                     material_id
                                                 }
                                                 Ok(None) => {
@@ -5529,7 +5564,42 @@ impl VoodooEditorApp {
                         document.shader_graph = Some(self.node_canvas.shader_graph.clone());
                         match self.assets.save_material_document(&asset_path, &document) {
                             Ok(()) => {
-                                self.project.status_message = format!("Saved material shader graph: {asset_path}");
+                                let material_ids: Vec<MaterialId> = self.hierarchy.material_assets
+                                    .iter()
+                                    .filter_map(|((_, material_id), path)| {
+                                        (path == &asset_path).then_some(*material_id)
+                                    })
+                                    .collect();
+                                match voodoo_graph::evaluate_static_pbr_graph(&self.node_canvas.shader_graph) {
+                                    Ok(surface) => {
+                                        for material_id in material_ids {
+                                            if let Some((base_color, _, _, _)) =
+                                                self.renderer.material_snapshot(material_id)
+                                            {
+                                                self.renderer.update_material(
+                                                    rhi,
+                                                    material_id,
+                                                    [surface.albedo[0], surface.albedo[1], surface.albedo[2], base_color[3]],
+                                                    surface.metallic,
+                                                    surface.roughness,
+                                                    [
+                                                        surface.albedo[0] * surface.emissive,
+                                                        surface.albedo[1] * surface.emissive,
+                                                        surface.albedo[2] * surface.emissive,
+                                                    ],
+                                                );
+                                            }
+                                        }
+                                        self.project.status_message = format!(
+                                            "Saved and applied material graph: {asset_path}"
+                                        );
+                                    }
+                                    Err(error) => {
+                                        self.project.status_message = format!(
+                                            "Saved graph; standard PBR remains active until GPU graph execution: {error}"
+                                        );
+                                    }
+                                }
                             }
                             Err(error) => self.project.status_message = error,
                         }
