@@ -84,7 +84,8 @@ fn cs_ssr_hiz(@builtin(global_invocation_id) gid: vec3<u32>) {
     let metallic = nr.w;
     // Most dielectric pixels contribute almost no reflection. Reject them before
     // world reconstruction, probe evaluation, motion/history reads, and ray marching.
-    let v = normalize(cam.position_time.xyz - reconstruct_world(uv, depth));
+    let world_pos = reconstruct_world(uv, depth);
+    let v = normalize(cam.position_time.xyz - world_pos);
     let fresnel = pow(clamp(1.0 - max(dot(n, v), 0.0), 0.0, 1.0), 5.0);
     let refl_weight = mix(0.04, 0.85, metallic) + (1.0 - roughness) * fresnel * 0.6;
     if (refl_weight <= 0.06) {
@@ -92,7 +93,6 @@ fn cs_ssr_hiz(@builtin(global_invocation_id) gid: vec3<u32>) {
         return;
     }
 
-    let world_pos = reconstruct_world(uv, depth);
     let refl = reflect(-v, n);
 
     // Evaluate the parallax-corrected probe once and reuse it as the SSR fallback.
