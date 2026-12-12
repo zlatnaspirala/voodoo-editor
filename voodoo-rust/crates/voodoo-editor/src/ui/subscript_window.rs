@@ -1163,7 +1163,7 @@ impl SubScriptWindowState {
 
         for face in faces {
             painter.add(Shape::convex_polygon(
-                face.points.clone(),
+                face.points,
                 face.fill,
                 if self.preview_wireframe {
                     face.stroke
