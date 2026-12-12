@@ -2997,6 +2997,25 @@ fn apply_static_material_graph(
 
 impl VoodooEditorApp {
     fn despawn_entity_full(&mut self, eid: EntityId) {
+        for instance in self.scene.instances.iter().filter(|instance| instance.entity == eid) {
+            let material_id = instance.material;
+            self.hierarchy.material_assets.remove(&(eid, material_id));
+            let material_still_used = self.scene.instances.iter().any(|other| {
+                other.entity != eid && other.material == material_id
+            });
+            if !material_still_used {
+                self.hierarchy.material_textures.remove(&material_id);
+            }
+
+            let mesh_id = instance.mesh;
+            let mesh_still_used = self.scene.instances.iter().any(|other| {
+                other.entity != eid && other.mesh == mesh_id
+            });
+            if !mesh_still_used {
+                self.mesh_hull_points.remove(&mesh_id);
+                self.mesh_buckets.remove(&mesh_id);
+            }
+        }
         self.physics.remove_entity(eid);
         self.hierarchy_hidden_entities.remove(&eid);
         self.entity_physics_desc.remove(&eid);

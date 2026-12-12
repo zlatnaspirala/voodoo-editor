@@ -951,8 +951,7 @@ impl VoodooRenderer {
                 gpu.gpu_instances_scratch.clear();
                 let inst_cap = scene.instances.len().min(MAX_GPU_INSTANCES);
                 if gpu.gpu_instances_scratch.capacity() < inst_cap {
-                    gpu.gpu_instances_scratch
-                        .reserve(inst_cap - gpu.gpu_instances_scratch.capacity());
+                    gpu.gpu_instances_scratch.reserve(inst_cap);
                 }
                 for inst in scene.instances.iter().take(MAX_GPU_INSTANCES) {
                     let mut world = scene.transforms.world(inst.entity).unwrap_or(Mat4::IDENTITY);

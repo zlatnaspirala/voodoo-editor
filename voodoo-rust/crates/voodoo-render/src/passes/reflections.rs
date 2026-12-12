@@ -103,8 +103,7 @@ impl ReflectionPass {
             BindGroupLayoutEntry { binding: 0, visibility: ShaderStages::COMPUTE, kind: BindingKind::SampledTexture { dimension: TextureDimension::D2, filterable: false } },
             BindGroupLayoutEntry { binding: 1, visibility: ShaderStages::COMPUTE, kind: BindingKind::DepthTexture { dimension: TextureDimension::D2 } },
             BindGroupLayoutEntry { binding: 2, visibility: ShaderStages::COMPUTE, kind: BindingKind::SampledTexture { dimension: TextureDimension::D2, filterable: false } },
-            BindGroupLayoutEntry { binding: 3, visibility: ShaderStages::COMPUTE, kind: BindingKind::SampledTexture { dimension: TextureDimension::D2, filterable: false } },
-            BindGroupLayoutEntry { binding: 4, visibility: ShaderStages::COMPUTE, kind: BindingKind::StorageTexture { format: TextureFormat::Rgba16Float, dimension: TextureDimension::D2 } },
+            BindGroupLayoutEntry { binding: 3, visibility: ShaderStages::COMPUTE, kind: BindingKind::StorageTexture { format: TextureFormat::Rgba16Float, dimension: TextureDimension::D2 } },
         ]);
         let ssr_upsample_shader = rhi.create_shader_wgsl("ssr_upsample", include_str!("../shaders/ssr_upsample.wgsl")).expect("ssr_upsample.wgsl");
         let ssr_upsample_pipe = rhi.create_compute_pipeline(&ComputePipelineDescriptor {
@@ -332,9 +331,8 @@ impl ReflectionPass {
         let upsample_bg = rhi.create_bind_group("SsrUpsampleBG", self.ssr_upsample_bgl, &[
             BindGroupEntry { binding: 0, resource: BindingResource::TextureView(scene_hdr_view) },
             BindGroupEntry { binding: 1, resource: BindingResource::TextureView(depth_view) },
-            BindGroupEntry { binding: 2, resource: BindingResource::TextureView(normal_rough_view) },
-            BindGroupEntry { binding: 3, resource: BindingResource::TextureView(ssr_out_view) },
-            BindGroupEntry { binding: 4, resource: BindingResource::TextureView(composite_out_view) },
+            BindGroupEntry { binding: 2, resource: BindingResource::TextureView(ssr_out_view) },
+            BindGroupEntry { binding: 3, resource: BindingResource::TextureView(composite_out_view) },
         ]);
         {
             let mut cp = encoder.begin_compute_pass("HiZStochasticSSRUpsample");
