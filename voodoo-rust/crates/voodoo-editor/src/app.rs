@@ -6463,6 +6463,9 @@ impl VoodooEditorApp {
         preserve_project_meta: bool,
     ) {
         self.scene = Scene::new();
+        self.mesh_hull_points.clear();
+        self.mesh_buckets.clear();
+        self.imported_asset_cache.clear();
         self.hierarchy.material_textures.clear();
         self.hierarchy.material_assets.clear();
         self.hierarchy.pending_material_assignments.clear();
