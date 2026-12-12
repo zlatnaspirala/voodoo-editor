@@ -3,7 +3,7 @@ use voodoo_core::{
     LightData, ReflectionProbeData, SpriteSheetAnim, Transform, VertexAnimParams, WaterPlaneData,
 };
 use voodoo_graph::{NodeGraph, ScriptNodeKind, ShaderNodeKind};
-use voodoo_gltf::{build_meshlets, compute_bounds, GeometryBucket, PackedVertex};
+use voodoo_gltf::{compute_bounds, GeometryBucket, Meshlet64, PackedVertex};
 use crate::input::CinematicCameraPath;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -43,6 +43,17 @@ pub struct SavedMeshGeometry {
     pub vertices: Vec<SavedMeshVertex>,
     pub lod_indices: [Vec<u32>; 4],
     pub lod_thresholds: [f32; 4],
+    pub meshlets: Vec<SavedMeshlet64>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct SavedMeshlet64 {
+    pub index_offset: u32,
+    pub index_count: u32,
+    pub base_vertex: i32,
+    pub _pad: u32,
+    pub bounding_sphere: [f32; 4],
+    pub cone_axis_cutoff: [f32; 4],
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
@@ -64,6 +75,14 @@ impl SavedMeshGeometry {
             }).collect(),
             lod_indices: bucket.lod_indices.clone(),
             lod_thresholds: bucket.lod_thresholds,
+            meshlets: bucket.meshlets.iter().map(|meshlet| SavedMeshlet64 {
+                index_offset: meshlet.index_offset,
+                index_count: meshlet.index_count,
+                base_vertex: meshlet.base_vertex,
+                _pad: meshlet._pad,
+                bounding_sphere: meshlet.bounding_sphere,
+                cone_axis_cutoff: meshlet.cone_axis_cutoff,
+            }).collect(),
         }
     }
 
@@ -74,15 +93,18 @@ impl SavedMeshGeometry {
             tangent: vertex.tangent,
             uv: vertex.uv,
         }).collect();
-        let mut lod_indices = self.lod_indices;
-        let (meshlets, meshlet_indices) = build_meshlets(&vertices, &lod_indices[0]);
-        if !meshlets.is_empty() {
-            lod_indices[0] = meshlet_indices;
-        }
+        let meshlets: Vec<Meshlet64> = self.meshlets.into_iter().map(|meshlet| Meshlet64 {
+            index_offset: meshlet.index_offset,
+            index_count: meshlet.index_count,
+            base_vertex: meshlet.base_vertex,
+            _pad: meshlet._pad,
+            bounding_sphere: meshlet.bounding_sphere,
+            cone_axis_cutoff: meshlet.cone_axis_cutoff,
+        }).collect();
         let bounds = compute_bounds(&vertices);
         GeometryBucket {
             vertices,
-            lod_indices,
+            lod_indices: self.lod_indices,
             lod_thresholds: self.lod_thresholds,
             meshlets,
             bounds,
@@ -434,6 +456,7 @@ mod material_reference_tests {
 
         assert_eq!(restored.vertices.len(), source.vertices.len());
         assert_eq!(restored.lod_indices, source.lod_indices);
+        assert_eq!(restored.meshlets.len(), source.meshlets.len());
         assert_eq!(restored.vertices[0].position, source.vertices[0].position);
         assert_eq!(restored.vertices[0].normal, source.vertices[0].normal);
         assert_eq!(restored.vertices[0].uv, source.vertices[0].uv);
