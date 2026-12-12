@@ -4725,6 +4725,7 @@ impl VoodooEditorApp {
                                     }
 
                                     let pending = std::mem::take(&mut self.hierarchy.pending_material_assignments);
+                                    let mut material_atlas_dirty = !pending.is_empty();
                                     for (entity, previous_id, asset_path) in pending {
                                         if asset_path.is_empty() {
                                             let Some((base_color, metallic, roughness, emissive)) = self.renderer.material_snapshot(previous_id) else {
@@ -4810,6 +4811,7 @@ impl VoodooEditorApp {
                                         }
                                     }
                                     let edited_materials = std::mem::take(&mut self.hierarchy.pending_material_edits);
+                                    material_atlas_dirty |= !edited_materials.is_empty();
                                     for material_id in edited_materials {
                                         let Some(asset_path) = self.hierarchy.material_assets.iter()
                                             .find_map(|((_, id), path)| (*id == material_id).then(|| path.clone()))
@@ -4832,12 +4834,14 @@ impl VoodooEditorApp {
                                             }
                                         }
                                     }
-                                    crate::ui::hierarchy::sync_material_texture_atlas(
-                                        &mut self.renderer,
-                                        rhi,
-                                        &self.hierarchy.material_textures,
-                                        &self.assets,
-                                    );
+                                    if material_atlas_dirty {
+                                        crate::ui::hierarchy::sync_material_texture_atlas(
+                                            &mut self.renderer,
+                                            rhi,
+                                            &self.hierarchy.material_textures,
+                                            &self.assets,
+                                        );
+                                    }
                                 });
                         });
                 }
