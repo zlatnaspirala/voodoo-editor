@@ -686,6 +686,25 @@ impl NodeCanvasState {
 mod material_graph_edit_tests {
     use super::*;
 
+
+    #[test]
+    fn texture_sample_asset_pin_lists_only_texture_assets() {
+        let filter = asset_filter_for_pin("Texture Sample", "texture")
+            .expect("Texture Sample texture input should expose the asset picker");
+        let texture = AssetEntry {
+            rel_path: "textures/albedo.png".into(),
+            kind: AssetKind::Texture,
+            byte_len: 128,
+        };
+        let material = AssetEntry {
+            rel_path: "materials/stone.material".into(),
+            kind: AssetKind::Material,
+            byte_len: 256,
+        };
+        assert!(filter(&texture));
+        assert!(!filter(&material));
+    }
+
     #[test]
     fn material_graph_edit_preserves_project_shader_graph() {
         let mut state = NodeCanvasState::default();

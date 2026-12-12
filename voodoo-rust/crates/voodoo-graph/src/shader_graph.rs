@@ -708,8 +708,11 @@ mod static_material_graph_tests {
     #[test]
     fn rejects_dynamic_nodes_until_gpu_graph_execution_exists() {
         let mut graph = NodeGraph::new();
-        add_shader_node(&mut graph, ShaderNodeKind::Time, [0.0, 0.0]);
-        add_shader_node(&mut graph, ShaderNodeKind::PbrOutput, [0.0, 0.0]);
+        let time = add_shader_node(&mut graph, ShaderNodeKind::Time, [0.0, 0.0]);
+        let output = add_shader_node(&mut graph, ShaderNodeKind::PbrOutput, [0.0, 0.0]);
+        // The static evaluator should reject dynamic nodes only when they actually
+        // contribute to the material output. Disconnected editor nodes are ignored.
+        graph.connect(time, 0, output, 2).unwrap();
         assert!(evaluate_static_pbr_graph(&graph).unwrap_err().contains("GPU shader execution"));
     }
 }
