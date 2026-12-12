@@ -22,6 +22,8 @@ pub enum ShaderNodeKind {
     Smoothstep,
     TriplanarWave,
     VoronoiNoise,
+    Uv,
+    TextureSample,
     PbrOutput,
 }
 
@@ -44,6 +46,8 @@ pub fn shader_node_catalog() -> &'static [ShaderNodeKind] {
         ShaderNodeKind::Smoothstep,
         ShaderNodeKind::TriplanarWave,
         ShaderNodeKind::VoronoiNoise,
+        ShaderNodeKind::Uv,
+        ShaderNodeKind::TextureSample,
         ShaderNodeKind::PbrOutput,
     ]
 }
@@ -163,6 +167,19 @@ pub fn shader_node_spec(kind: ShaderNodeKind) -> (&'static str, Vec<PinDef>, Vec
             ],
             vec![PinDef::output("cell", PinType::Float)],
         ),
+        ShaderNodeKind::Uv => (
+            "UV",
+            vec![],
+            vec![PinDef::output("uv", PinType::Vec2)],
+        ),
+        ShaderNodeKind::TextureSample => (
+            "Texture Sample",
+            vec![
+                PinDef::input("texture", PinType::String, PinDefault::String(String::new())),
+                PinDef::input("uv", PinType::Vec2, PinDefault::Vec2([0.0, 0.0])),
+            ],
+            vec![PinDef::output("color", PinType::Vec3)],
+        ),
         ShaderNodeKind::PbrOutput => (
             "PBR Surface Output",
             vec![
@@ -216,6 +233,35 @@ pub fn default_material_shader_graph() -> NodeGraph<ShaderNodeKind> {
     graph
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShaderTextureBinding {
+    pub node_id: NodeId,
+    pub asset_path: String,
+    pub texture_binding: u32,
+    pub sampler_binding: u32,
+}
+
+/// Returns the stable texture/sampler binding layout used by the WGSL compiler.
+pub fn shader_graph_texture_bindings(graph: &NodeGraph<ShaderNodeKind>) -> Vec<ShaderTextureBinding> {
+    graph.nodes.iter()
+        .filter(|node| matches!(node.kind, ShaderNodeKind::TextureSample))
+        .enumerate()
+        .map(|(index, node)| {
+            let asset_path = node.inputs.first().and_then(|pin| match &pin.default_value {
+                PinDefault::String(path) => Some(path.clone()),
+                _ => None,
+            }).unwrap_or_default();
+            let texture_binding = index as u32 * 2;
+            ShaderTextureBinding {
+                node_id: node.id,
+                asset_path,
+                texture_binding,
+                sampler_binding: texture_binding + 1,
+            }
+        })
+        .collect()
+}
+
 pub fn compile_shader_graph_wgsl(graph: &NodeGraph<ShaderNodeKind>) -> Result<String, GraphError> {
     let order = graph.topological_order()?;
     let has_output = graph
@@ -228,6 +274,11 @@ pub fn compile_shader_graph_wgsl(graph: &NodeGraph<ShaderNodeKind>) -> Result<St
 
     let mut exprs: HashMap<NodeId, String> = HashMap::new();
     let mut body = String::new();
+    let mut texture_binding_declarations = String::new();
+    for binding in shader_graph_texture_bindings(graph) {
+        let _ = writeln!(texture_binding_declarations, "@group(1) @binding({}) var tex_{}: texture_2d<f32>;", binding.texture_binding, binding.node_id);
+        let _ = writeln!(texture_binding_declarations, "@group(1) @binding({}) var samp_{}: sampler;", binding.sampler_binding, binding.node_id);
+    }
 
     for id in order {
         let node = graph.node(id).ok_or(GraphError::MissingNode(id))?;
@@ -351,6 +402,15 @@ pub fn compile_shader_graph_wgsl(graph: &NodeGraph<ShaderNodeKind>) -> Result<St
                 );
                 exprs.insert(id, var);
             }
+            ShaderNodeKind::Uv => {
+                let _ = writeln!(body, "    let {var}: vec2<f32> = in_uv;");
+                exprs.insert(id, var);
+            }
+            ShaderNodeKind::TextureSample => {
+                let uv = resolve(1);
+                let _ = writeln!(body, "    let {var}: vec3<f32> = textureSample(tex_{id}, samp_{id}, {uv}).rgb;");
+                exprs.insert(id, var);
+            }
             ShaderNodeKind::PbrOutput => {
                 let albedo = resolve(0);
                 let rough = resolve(1);
@@ -377,14 +437,14 @@ struct GraphUniforms {{
 }};
 
 @group(0) @binding(0) var<uniform> graph_u: GraphUniforms;
-
-fn eval_custom_material(in_world_pos: vec3<f32>, in_world_normal: vec3<f32>, in_view_dir: vec3<f32>, in_time: f32) -> CustomSurface {{
+{texture_binding_declarations}
+fn eval_custom_material(in_world_pos: vec3<f32>, in_world_normal: vec3<f32>, in_view_dir: vec3<f32>, in_uv: vec2<f32>, in_time: f32) -> CustomSurface {{
 {body}}}
 
 @fragment
-fn fs_preview(@location(0) world_pos: vec3<f32>, @location(1) world_normal: vec3<f32>) -> @location(0) vec4<f32> {{
+fn fs_preview(@location(0) world_pos: vec3<f32>, @location(1) world_normal: vec3<f32>, @location(2) uv: vec2<f32>) -> @location(0) vec4<f32> {{
     let v = normalize(graph_u.cam_pos_time.xyz - world_pos);
-    let surf = eval_custom_material(world_pos, world_normal, v, graph_u.cam_pos_time.w);
+    let surf = eval_custom_material(world_pos, world_normal, v, uv, graph_u.cam_pos_time.w);
     return vec4<f32>(surf.albedo + surf.emissive, 1.0);
 }}
 "#
@@ -531,7 +591,9 @@ pub fn evaluate_static_pbr_graph(
             | ShaderNodeKind::ViewDir
             | ShaderNodeKind::Fresnel
             | ShaderNodeKind::TriplanarWave
-            | ShaderNodeKind::VoronoiNoise => {
+            | ShaderNodeKind::VoronoiNoise
+            | ShaderNodeKind::Uv
+            | ShaderNodeKind::TextureSample => {
                 return Err(format!("{} requires GPU shader execution", node.title));
             }
         }
@@ -603,6 +665,44 @@ mod static_material_graph_tests {
         let surface = evaluate_static_pbr_graph(&graph).unwrap();
         assert_eq!(surface.albedo, [0.8, 0.8, 0.8]);
         assert_eq!(surface.emissive, 0.0);
+    }
+
+
+    #[test]
+    fn texture_sample_node_has_asset_uv_and_color_pins() {
+        let (title, inputs, outputs) = shader_node_spec(ShaderNodeKind::TextureSample);
+        assert_eq!(title, "Texture Sample");
+        assert_eq!(inputs[0].name, "texture");
+        assert_eq!(inputs[0].ty, PinType::String);
+        assert_eq!(inputs[1].name, "uv");
+        assert_eq!(inputs[1].ty, PinType::Vec2);
+        assert_eq!(outputs[0].name, "color");
+        assert_eq!(outputs[0].ty, PinType::Vec3);
+    }
+
+    #[test]
+    fn texture_sample_compiles_uv_and_texture_sampler_bindings() {
+        let mut graph = NodeGraph::new();
+        let uv = add_shader_node(&mut graph, ShaderNodeKind::Uv, [0.0, 0.0]);
+        let sample = add_shader_node(&mut graph, ShaderNodeKind::TextureSample, [180.0, 0.0]);
+        let output = add_shader_node(&mut graph, ShaderNodeKind::PbrOutput, [420.0, 0.0]);
+        graph.node_mut(sample).unwrap().inputs[0].default_value =
+            PinDefault::String("textures/albedo.png".into());
+        graph.connect(uv, 0, sample, 1).unwrap();
+        graph.connect(sample, 0, output, 0).unwrap();
+
+        let wgsl = compile_shader_graph_wgsl(&graph).unwrap();
+        assert!(wgsl.contains("@group(1) @binding(0) var tex_2: texture_2d<f32>;"));
+        assert!(wgsl.contains("@group(1) @binding(1) var samp_2: sampler;"));
+        assert!(wgsl.contains("let v_1: vec2<f32> = in_uv;"));
+        assert!(wgsl.contains("textureSample(tex_2, samp_2, v_1).rgb"));
+        assert!(wgsl.contains("in_uv: vec2<f32>"));
+        let bindings = shader_graph_texture_bindings(&graph);
+        assert_eq!(bindings.len(), 1);
+        assert_eq!(bindings[0].node_id, sample);
+        assert_eq!(bindings[0].asset_path, "textures/albedo.png");
+        assert_eq!(bindings[0].texture_binding, 0);
+        assert_eq!(bindings[0].sampler_binding, 1);
     }
 
     #[test]
