@@ -78,6 +78,8 @@ struct FrameTargets {
     ssr_view: Option<TextureViewHandle>,
     ssr_hist_tex: Option<TextureHandle>,
     ssr_hist_view: Option<TextureViewHandle>,
+    ssr_composite_tex: Option<TextureHandle>,
+    ssr_composite_view: Option<TextureViewHandle>,
     post_ldr_tex: TextureHandle,
     post_ldr_view: TextureViewHandle,
 }
@@ -250,6 +252,8 @@ impl FrameTargets {
             ssr_view: None,
             ssr_hist_tex: None,
             ssr_hist_view: None,
+            ssr_composite_tex: None,
+            ssr_composite_view: None,
             post_ldr_tex,
             post_ldr_view,
         }
@@ -262,8 +266,8 @@ impl FrameTargets {
             return;
         }
 
-        let width = self.width;
-        let height = self.height;
+        let width = self.width.div_ceil(2).max(1);
+        let height = self.height.div_ceil(2).max(1);
         let create_hdr = |rhi: &mut dyn RhiDevice, label: &str| {
             let texture = rhi.create_texture(&TextureDescriptor {
                 label,
@@ -295,9 +299,23 @@ impl FrameTargets {
             self.ssr_view = Some(view);
         }
         if self.ssr_hist_view.is_none() {
-            let (texture, view) = create_hdr(rhi, "SceneSSRHistory");
+            let (texture, view) = create_hdr(rhi, "SceneSSRHistoryHalf");
             self.ssr_hist_tex = Some(texture);
             self.ssr_hist_view = Some(view);
+        }
+        if self.ssr_composite_view.is_none() {
+            let texture = rhi.create_texture(&TextureDescriptor {
+                label: "SceneSSRComposite", width: self.width, height: self.height,
+                depth_or_layers: 1, mip_levels: 1, format: TextureFormat::Rgba16Float,
+                usage: TextureUsage::STORAGE_BINDING | TextureUsage::SAMPLED | TextureUsage::RENDER_TARGET,
+                dimension: TextureDimension::D2,
+            });
+            let view = rhi.create_texture_view(&TextureViewDescriptor {
+                label: "SceneSSRCompositeView", texture, base_mip_level: 0, mip_level_count: 1,
+                base_array_layer: 0, array_layer_count: 1, dimension: TextureDimension::D2,
+            });
+            self.ssr_composite_tex = Some(texture);
+            self.ssr_composite_view = Some(view);
         }
     }
 
@@ -327,6 +345,8 @@ impl FrameTargets {
         if let Some(texture) = self.ssr_hist_tex {
             rhi.destroy_texture(texture);
         }
+        if let Some(view) = self.ssr_composite_view { rhi.destroy_texture_view(view); }
+        if let Some(texture) = self.ssr_composite_tex { rhi.destroy_texture(texture); }
         rhi.destroy_texture_view(self.post_ldr_view);
         rhi.destroy_texture(self.post_ldr_tex);
     }
@@ -1217,11 +1237,12 @@ impl VoodooRenderer {
                             targets.hdr_view,
                             targets.ssr_hist_view.expect("SSR history target initialized"),
                             targets.ssr_view.expect("SSR output target initialized"),
+                            targets.ssr_composite_view.expect("SSR composite target initialized"),
                             targets.width,
                             targets.height,
                         );
                     });
-                    targets.ssr_view.expect("SSR output target initialized")
+                    targets.ssr_composite_view.expect("SSR composite target initialized")
                 } else {
                     targets.hdr_view
                 };
