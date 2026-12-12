@@ -116,7 +116,7 @@ impl SavedMeshGeometry {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SavedMeshSlot {
     pub slot_index: usize,
-    pub geometry: SavedMeshGeometry,
+    pub geometry_index: usize,
     #[serde(default)]
     pub material: Option<SavedMaterial>,
     #[serde(default)]
@@ -254,6 +254,9 @@ pub struct SavedProjectFile {
     pub ortho_height: f32,
     pub render: SavedRenderSettings,
     pub entities: Vec<SavedEntity>,
+    /// Deduplicated geometry table; mesh slots reference entries by index.
+    #[serde(default)]
+    pub mesh_geometries: Vec<SavedMeshGeometry>,
     pub lights: Vec<LightData>,
     pub probes: Vec<ReflectionProbeData>,
     pub shader_graph: NodeGraph<ShaderNodeKind>,
