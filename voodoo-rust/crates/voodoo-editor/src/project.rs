@@ -3,6 +3,7 @@ use voodoo_core::{
     LightData, ReflectionProbeData, SpriteSheetAnim, Transform, VertexAnimParams, WaterPlaneData,
 };
 use voodoo_graph::{NodeGraph, ScriptNodeKind, ShaderNodeKind};
+use voodoo_gltf::{build_meshlets, compute_bounds, GeometryBucket, PackedVertex};
 use crate::input::CinematicCameraPath;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -34,6 +35,78 @@ pub struct SavedMeshMaterial {
     pub material: Option<SavedMaterial>,
     #[serde(default)]
     pub material_asset: Option<String>,
+}
+
+/// Serializable CPU geometry for one scene mesh. GPU handles are deliberately not persisted.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SavedMeshGeometry {
+    pub vertices: Vec<SavedMeshVertex>,
+    pub lod_indices: [Vec<u32>; 4],
+    pub lod_thresholds: [f32; 4],
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct SavedMeshVertex {
+    pub position: [f32; 3],
+    pub normal: [f32; 3],
+    pub tangent: [f32; 4],
+    pub uv: [f32; 2],
+}
+
+impl SavedMeshGeometry {
+    pub fn from_bucket(bucket: &GeometryBucket) -> Self {
+        Self {
+            vertices: bucket.vertices.iter().map(|vertex| SavedMeshVertex {
+                position: vertex.position,
+                normal: vertex.normal,
+                tangent: vertex.tangent,
+                uv: vertex.uv,
+            }).collect(),
+            lod_indices: bucket.lod_indices.clone(),
+            lod_thresholds: bucket.lod_thresholds,
+        }
+    }
+
+    pub fn into_bucket(self) -> GeometryBucket {
+        let vertices: Vec<PackedVertex> = self.vertices.into_iter().map(|vertex| PackedVertex {
+            position: vertex.position,
+            normal: vertex.normal,
+            tangent: vertex.tangent,
+            uv: vertex.uv,
+        }).collect();
+        let mut lod_indices = self.lod_indices;
+        let (meshlets, meshlet_indices) = build_meshlets(&vertices, &lod_indices[0]);
+        if !meshlets.is_empty() {
+            lod_indices[0] = meshlet_indices;
+        }
+        let bounds = compute_bounds(&vertices);
+        GeometryBucket {
+            vertices,
+            lod_indices,
+            lod_thresholds: self.lod_thresholds,
+            meshlets,
+            bounds,
+        }
+    }
+}
+
+/// Complete persisted state for one attached mesh instance.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SavedMeshSlot {
+    pub slot_index: usize,
+    pub geometry: SavedMeshGeometry,
+    #[serde(default)]
+    pub material: Option<SavedMaterial>,
+    #[serde(default)]
+    pub material_asset: Option<String>,
+    #[serde(default)]
+    pub vertex_anim: Option<VertexAnimParams>,
+    #[serde(default)]
+    pub sprite: Option<SpriteSheetAnim>,
+    #[serde(default = "default_true")]
+    pub cast_shadows: bool,
+    #[serde(default = "default_true")]
+    pub visible: bool,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
@@ -104,6 +177,9 @@ pub struct SavedEntity {
     /// Per-mesh material assignments; legacy material fields above remain as fallback.
     #[serde(default)]
     pub material_slots: Vec<SavedMeshMaterial>,
+    /// Geometry and render state for every attached mesh instance.
+    #[serde(default)]
+    pub mesh_slots: Vec<SavedMeshSlot>,
     pub physics: Option<SavedPhysics>,
     pub vertex_anim: Option<VertexAnimParams>,
     pub sprite: Option<SpriteSheetAnim>,
@@ -343,6 +419,37 @@ mod material_reference_tests {
         let decoded: SavedEntity = serde_json::from_str(&encoded).unwrap();
         assert_eq!(decoded.material_slots[1].slot_index, 1);
         assert_eq!(decoded.material_slots[1].material_asset.as_deref(), Some("materials/Trim.material"));
+    }
+
+    #[test]
+    fn saved_mesh_geometry_round_trips_vertex_and_lod_data() {
+        use super::SavedMeshGeometry;
+        use voodoo_gltf::{create_box, GeometryBucket};
+
+        let source: GeometryBucket = create_box(glam::Vec3::splat(0.75));
+        let saved = SavedMeshGeometry::from_bucket(&source);
+        let json = serde_json::to_string(&saved).unwrap();
+        let decoded: SavedMeshGeometry = serde_json::from_str(&json).unwrap();
+        let restored = decoded.into_bucket();
+
+        assert_eq!(restored.vertices.len(), source.vertices.len());
+        assert_eq!(restored.lod_indices, source.lod_indices);
+        assert_eq!(restored.vertices[0].position, source.vertices[0].position);
+        assert_eq!(restored.vertices[0].normal, source.vertices[0].normal);
+        assert_eq!(restored.vertices[0].uv, source.vertices[0].uv);
+        assert!(!restored.lod_indices[0].is_empty());
+    }
+
+    #[test]
+    fn legacy_entity_without_mesh_slots_still_deserializes() {
+        let json = r#"{
+            "name":"LegacyGeometry","active":true,
+            "transform":{"translation":[0.0,0.0,0.0],"rotation":[0.0,0.0,0.0,1.0],"scale":[1.0,1.0,1.0]},
+            "primitive":"Box","water":null,"light":null,"material":null,
+            "physics":null,"vertex_anim":null,"sprite":null
+        }"#;
+        let entity: super::SavedEntity = serde_json::from_str(json).unwrap();
+        assert!(entity.mesh_slots.is_empty());
     }
 
     #[test]
