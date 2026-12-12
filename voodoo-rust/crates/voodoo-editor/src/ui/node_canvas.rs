@@ -3,7 +3,8 @@ use egui::{Color32, Pos2, Rect, Stroke, Vec2};
 use voodoo_graph::{
     CompiledProgram, NodeGraph, NodeId, PinDefault, PinType, ScriptNodeCategory, ScriptNodeKind,
     ShaderNodeKind, WgslValidationReport, add_script_node, add_shader_node,
-    compile_shader_graph_wgsl, compile_visual_script, demo_shader_graph, demo_visual_script,
+    compile_shader_graph_wgsl, compile_visual_script, default_material_shader_graph,
+    demo_shader_graph, demo_visual_script,
     script_node_catalog, script_node_category, script_node_spec, shader_node_catalog,
     shader_node_spec, validate_wgsl,
 };
