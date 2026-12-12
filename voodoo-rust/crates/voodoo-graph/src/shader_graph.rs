@@ -169,6 +169,7 @@ pub fn shader_node_spec(kind: ShaderNodeKind) -> (&'static str, Vec<PinDef>, Vec
                 PinDef::input("albedo", PinType::Vec3, PinDefault::Vec3([0.8, 0.8, 0.8])),
                 PinDef::input("roughness", PinType::Float, PinDefault::Float(0.22)),
                 PinDef::input("emissive", PinType::Float, PinDefault::Float(0.15)),
+                PinDef::input("metallic", PinType::Float, PinDefault::Float(0.0)),
             ],
             vec![],
         ),
@@ -342,9 +343,10 @@ pub fn compile_shader_graph_wgsl(graph: &NodeGraph<ShaderNodeKind>) -> Result<St
                 let albedo = resolve(0);
                 let rough = resolve(1);
                 let emissive = resolve(2);
+                let metallic = resolve(3);
                 let _ = writeln!(
                     body,
-                    "    return CustomSurface({albedo}, clamp({rough}, 0.04, 1.0), vec3<f32>({emissive}) * {albedo});"
+                    "    return CustomSurface({albedo}, clamp({metallic}, 0.0, 1.0), clamp({rough}, 0.04, 1.0), vec3<f32>({emissive}) * {albedo});"
                 );
             }
         }
@@ -353,6 +355,7 @@ pub fn compile_shader_graph_wgsl(graph: &NodeGraph<ShaderNodeKind>) -> Result<St
     Ok(format!(
         r#"struct CustomSurface {{
     albedo: vec3<f32>,
+    metallic: f32,
     roughness: f32,
     emissive: vec3<f32>,
 }};
@@ -374,4 +377,188 @@ fn fs_preview(@location(0) world_pos: vec3<f32>, @location(1) world_normal: vec3
 }}
 "#
     ))
+}
+
+
+/// Resolved material surface produced by a graph that contains only constant/math nodes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StaticPbrSurface {
+    pub albedo: [f32; 3],
+    pub metallic: f32,
+    pub roughness: f32,
+    pub emissive: f32,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum StaticShaderValue {
+    Float(f32),
+    Vec3([f32; 3]),
+}
+
+impl StaticShaderValue {
+    fn as_float(self) -> Option<f32> {
+        match self { Self::Float(value) => Some(value), _ => None }
+    }
+
+    fn as_vec3(self) -> Option<[f32; 3]> {
+        match self { Self::Vec3(value) => Some(value), _ => None }
+    }
+}
+
+fn static_default(pin: &PinDef) -> Option<StaticShaderValue> {
+    match (&pin.default_value, pin.ty) {
+        (PinDefault::Float(value), PinType::Float) => Some(StaticShaderValue::Float(*value)),
+        (PinDefault::Vec3(value), PinType::Vec3) => Some(StaticShaderValue::Vec3(*value)),
+        (_, PinType::Float) => Some(StaticShaderValue::Float(0.0)),
+        (_, PinType::Vec3) => Some(StaticShaderValue::Vec3([0.0; 3])),
+        _ => None,
+    }
+}
+
+/// Evaluates constant and arithmetic material graphs on the CPU.
+/// Dynamic inputs (world position, normals, time, view direction) are intentionally rejected;
+/// those are handled by the future GPU graph execution path.
+pub fn evaluate_static_pbr_graph(
+    graph: &NodeGraph<ShaderNodeKind>,
+) -> Result<StaticPbrSurface, String> {
+    let order = graph.topological_order().map_err(|error| error.to_string())?;
+    let mut values: HashMap<NodeId, StaticShaderValue> = HashMap::new();
+    let mut output = None;
+
+    for id in order {
+        let node = graph.node(id).ok_or_else(|| format!("Missing shader node {id}"))?;
+        let resolve = |pin_index: usize| -> Result<StaticShaderValue, String> {
+            if let Some(edge) = graph.input_source(id, pin_index) {
+                return values.get(&edge.from_node).copied()
+                    .ok_or_else(|| format!("Node {} input {} has no evaluated source", id, pin_index));
+            }
+            node.inputs.get(pin_index)
+                .and_then(static_default)
+                .ok_or_else(|| format!("Node {} input {} has an unsupported default", id, pin_index))
+        };
+        let float = |pin_index: usize| -> Result<f32, String> {
+            resolve(pin_index)?.as_float()
+                .ok_or_else(|| format!("Node {} input {} expects Float", id, pin_index))
+        };
+        let vec3 = |pin_index: usize| -> Result<[f32; 3], String> {
+            resolve(pin_index)?.as_vec3()
+                .ok_or_else(|| format!("Node {} input {} expects Vec3", id, pin_index))
+        };
+
+        match node.kind {
+            ShaderNodeKind::ConstFloat => { values.insert(id, StaticShaderValue::Float(float(0)?)); }
+            ShaderNodeKind::ConstVec3 => { values.insert(id, StaticShaderValue::Vec3(vec3(0)?)); }
+            ShaderNodeKind::Add => {
+                let a = vec3(0)?; let b = vec3(1)?;
+                values.insert(id, StaticShaderValue::Vec3([a[0]+b[0], a[1]+b[1], a[2]+b[2]]));
+            }
+            ShaderNodeKind::Sub => {
+                let a = vec3(0)?; let b = vec3(1)?;
+                values.insert(id, StaticShaderValue::Vec3([a[0]-b[0], a[1]-b[1], a[2]-b[2]]));
+            }
+            ShaderNodeKind::Mul => {
+                let a = vec3(0)?; let b = vec3(1)?;
+                values.insert(id, StaticShaderValue::Vec3([a[0]*b[0], a[1]*b[1], a[2]*b[2]]));
+            }
+            ShaderNodeKind::Mix => {
+                let a = vec3(0)?; let b = vec3(1)?; let t = float(2)?.clamp(0.0, 1.0);
+                values.insert(id, StaticShaderValue::Vec3([
+                    a[0] + (b[0]-a[0])*t, a[1] + (b[1]-a[1])*t, a[2] + (b[2]-a[2])*t
+                ]));
+            }
+            ShaderNodeKind::Clamp => {
+                let x = float(0)?; let lo = float(1)?; let hi = float(2)?;
+                values.insert(id, StaticShaderValue::Float(x.clamp(lo.min(hi), lo.max(hi))));
+            }
+            ShaderNodeKind::Smoothstep => {
+                let e0 = float(0)?; let e1 = float(1)?; let x = float(2)?;
+                let t = if (e1-e0).abs() < 1e-6 { 0.0 } else { ((x-e0)/(e1-e0)).clamp(0.0,1.0) };
+                values.insert(id, StaticShaderValue::Float(t*t*(3.0-2.0*t)));
+            }
+            ShaderNodeKind::Sin => { values.insert(id, StaticShaderValue::Float(float(0)?.sin())); }
+            ShaderNodeKind::Cos => { values.insert(id, StaticShaderValue::Float(float(0)?.cos())); }
+            ShaderNodeKind::PbrOutput => {
+                let albedo = vec3(0)?;
+                let roughness = float(1)?.clamp(0.04, 1.0);
+                let emissive = float(2)?.max(0.0);
+                // Older serialized PbrOutput nodes have only three input pins.
+                // Their missing metallic input retains the standard dielectric default.
+                let metallic = if node.inputs.get(3).is_some()
+                    || graph.input_source(id, 3).is_some()
+                {
+                    float(3)?.clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                output = Some(StaticPbrSurface { albedo, metallic, roughness, emissive });
+            }
+            ShaderNodeKind::Time
+            | ShaderNodeKind::WorldPos
+            | ShaderNodeKind::WorldNormal
+            | ShaderNodeKind::ViewDir
+            | ShaderNodeKind::Fresnel
+            | ShaderNodeKind::TriplanarWave
+            | ShaderNodeKind::VoronoiNoise => {
+                return Err(format!("{} requires GPU shader execution", node.title));
+            }
+        }
+    }
+
+    let surface = output.ok_or_else(|| "Material graph has no PBR Surface Output".to_string())?;
+    if surface.albedo.iter().chain([surface.metallic, surface.roughness, surface.emissive].iter()).any(|v| !v.is_finite()) {
+        return Err("Material graph produced a non-finite value".into());
+    }
+    Ok(surface)
+}
+
+#[cfg(test)]
+mod static_material_graph_tests {
+    use super::*;
+
+    #[test]
+    fn evaluates_constant_pbr_surface_and_math_nodes() {
+        let mut graph = NodeGraph::new();
+        let color_a = add_shader_node(&mut graph, ShaderNodeKind::ConstVec3, [0.0, 0.0]);
+        let color_b = add_shader_node(&mut graph, ShaderNodeKind::ConstVec3, [0.0, 0.0]);
+        let mix = add_shader_node(&mut graph, ShaderNodeKind::Mix, [0.0, 0.0]);
+        let rough = add_shader_node(&mut graph, ShaderNodeKind::ConstFloat, [0.0, 0.0]);
+        let metal = add_shader_node(&mut graph, ShaderNodeKind::ConstFloat, [0.0, 0.0]);
+        let emissive = add_shader_node(&mut graph, ShaderNodeKind::ConstFloat, [0.0, 0.0]);
+        let output = add_shader_node(&mut graph, ShaderNodeKind::PbrOutput, [0.0, 0.0]);
+        graph.node_mut(color_a).unwrap().inputs[0].default_value = PinDefault::Vec3([1.0, 0.0, 0.0]);
+        graph.node_mut(color_b).unwrap().inputs[0].default_value = PinDefault::Vec3([0.0, 0.0, 1.0]);
+        graph.node_mut(mix).unwrap().inputs[2].default_value = PinDefault::Float(0.25);
+        graph.node_mut(rough).unwrap().inputs[0].default_value = PinDefault::Float(0.5);
+        graph.node_mut(metal).unwrap().inputs[0].default_value = PinDefault::Float(0.8);
+        graph.node_mut(emissive).unwrap().inputs[0].default_value = PinDefault::Float(0.2);
+        graph.connect(color_a, 0, mix, 0).unwrap();
+        graph.connect(color_b, 0, mix, 1).unwrap();
+        graph.connect(mix, 0, output, 0).unwrap();
+        graph.connect(rough, 0, output, 1).unwrap();
+        graph.connect(emissive, 0, output, 2).unwrap();
+        graph.connect(metal, 0, output, 3).unwrap();
+
+        let surface = evaluate_static_pbr_graph(&graph).unwrap();
+        assert_eq!(surface.albedo, [0.75, 0.0, 0.25]);
+        assert_eq!(surface.metallic, 0.8);
+        assert_eq!(surface.roughness, 0.5);
+        assert_eq!(surface.emissive, 0.2);
+    }
+
+    #[test]
+    fn legacy_pbr_output_without_metallic_pin_defaults_to_dielectric() {
+        let mut graph = NodeGraph::new();
+        let output = add_shader_node(&mut graph, ShaderNodeKind::PbrOutput, [0.0, 0.0]);
+        graph.node_mut(output).unwrap().inputs.pop();
+        let surface = evaluate_static_pbr_graph(&graph).unwrap();
+        assert_eq!(surface.metallic, 0.0);
+    }
+
+    #[test]
+    fn rejects_dynamic_nodes_until_gpu_graph_execution_exists() {
+        let mut graph = NodeGraph::new();
+        add_shader_node(&mut graph, ShaderNodeKind::Time, [0.0, 0.0]);
+        add_shader_node(&mut graph, ShaderNodeKind::PbrOutput, [0.0, 0.0]);
+        assert!(evaluate_static_pbr_graph(&graph).unwrap_err().contains("GPU shader execution"));
+    }
 }

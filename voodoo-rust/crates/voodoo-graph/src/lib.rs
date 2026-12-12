@@ -21,8 +21,8 @@ pub use script_vm::{EngineScriptHost, ScriptVm};
 
 #[cfg(feature = "shader-authoring")]
 pub use shader_graph::{
-    ShaderNodeKind, add_shader_node, compile_shader_graph_wgsl, demo_shader_graph,
-    shader_node_catalog, shader_node_spec,
+    ShaderNodeKind, StaticPbrSurface, add_shader_node, compile_shader_graph_wgsl,
+    demo_shader_graph, evaluate_static_pbr_graph, shader_node_catalog, shader_node_spec,
 };
 #[cfg(feature = "shader-authoring")]
 pub use wgsl_validate::{WgslValidationReport, validate_wgsl};
