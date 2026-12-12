@@ -4909,7 +4909,32 @@ impl VoodooEditorApp {
                         .default_height(285.0)
                         .resizable(true)
                         .show(ctx, |ui| {
-                            self.node_canvas.draw(ui, &mut self.assets);
+                            let selected_entity = self.hierarchy.selected_entity;
+                            let selected_object_name = selected_entity
+                                .and_then(|entity| self.scene.entities.get(entity))
+                                .map(|meta| meta.name.clone());
+                            let material_choices: Vec<(String, String)> = selected_entity
+                                .map(|entity| {
+                                    self.scene.instances.iter()
+                                        .filter(|instance| instance.entity == entity)
+                                        .enumerate()
+                                        .filter_map(|(slot, instance)| {
+                                            self.hierarchy.material_assets
+                                                .get(&(entity, instance.material))
+                                                .map(|path| (
+                                                    format!("Mesh {} — {}", slot + 1, path),
+                                                    path.clone(),
+                                                ))
+                                        })
+                                        .collect()
+                                })
+                                .unwrap_or_default();
+                            self.node_canvas.draw_with_material_context(
+                                ui,
+                                &mut self.assets,
+                                selected_object_name.as_deref(),
+                                &material_choices,
+                            );
                         });
                 }
             }
@@ -5616,6 +5641,32 @@ impl VoodooEditorApp {
                 self.project.dirty = true;
             }
             self.has_uncommitted_edit = true;
+        }
+
+        // Apply graph context changes only after the dirty graph above has been persisted.
+        if self.node_canvas.pending_close_material_graph {
+            self.node_canvas.pending_close_material_graph = false;
+            self.node_canvas.end_material_graph_edit();
+        } else if let Some(asset_path) = self.node_canvas.pending_material_graph_switch.take() {
+            if self.node_canvas.editing_material_asset.as_deref() != Some(asset_path.as_str()) {
+                match self.assets.load_material_document(&asset_path) {
+                    Ok(Some(document)) => {
+                        self.node_canvas.begin_material_graph_edit(
+                            asset_path.clone(),
+                            document.shader_graph,
+                        );
+                        self.show_panels = true;
+                        self.show_node_canvas = true;
+                        self.project.status_message =
+                            format!("Editing selected object material: {asset_path}");
+                    }
+                    Ok(None) => {
+                        self.project.status_message =
+                            format!("Material asset not found: {asset_path}");
+                    }
+                    Err(error) => self.project.status_message = error,
+                }
+            }
         }
 
         if let Some(kind) = self.hierarchy.pending_spawn_object.take() {
