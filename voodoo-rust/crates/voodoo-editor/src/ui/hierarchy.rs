@@ -766,19 +766,21 @@ impl HierarchyUiState {
                                 }
                                 let selected_asset = self.material_assets.get(&(eid, material_id)).cloned();
                                 let selected_label = selected_asset.as_deref().unwrap_or("Inline material");
-                                egui::ComboBox::from_id_salt(("material_asset_picker", eid, index))
-                                    .selected_text(selected_label)
-                                    .width(190.0)
-                                    .show_ui(ui, |ui| {
-                                        if ui.selectable_label(selected_asset.is_none(), "Inline material").clicked() {
-                                            self.pending_material_assignments.push((eid, material_id, String::new()));
-                                        }
-                                        for entry in assets.entries.iter().filter(|entry| entry.kind == AssetKind::Material) {
-                                            if ui.selectable_label(selected_asset.as_deref() == Some(entry.rel_path.as_str()), &entry.rel_path).clicked() {
-                                                self.pending_material_assignments.push((eid, material_id, entry.rel_path.clone()));
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    egui::ComboBox::from_id_salt(("material_asset_picker", eid, index))
+                                        .selected_text(selected_label)
+                                        .width(190.0)
+                                        .show_ui(ui, |ui| {
+                                            if ui.selectable_label(selected_asset.is_none(), "Inline material").clicked() {
+                                                self.pending_material_assignments.push((eid, material_id, String::new()));
                                             }
-                                        }
-                                    });
+                                            for entry in assets.entries.iter().filter(|entry| entry.kind == AssetKind::Material) {
+                                                if ui.selectable_label(selected_asset.as_deref() == Some(entry.rel_path.as_str()), &entry.rel_path).clicked() {
+                                                    self.pending_material_assignments.push((eid, material_id, entry.rel_path.clone()));
+                                                }
+                                            }
+                                        });
+                                });
                                 material_changed |=
                                     draw_material_controls(
                                         ui, renderer, rhi, material_id,
@@ -807,6 +809,9 @@ impl HierarchyUiState {
                 }
 
                 if physics.has_body(eid) {
+                    ui.add_space(8.0);
+                    ui.separator();
+                    ui.add_space(6.0);
                     let cur_motion = physics.motion_type(eid).unwrap_or(MotionType::Static);
                     let mode_label = match cur_motion {
                         MotionType::Static => "Static",
