@@ -3,7 +3,8 @@ use voodoo_core::{
     LightData, ReflectionProbeData, SpriteSheetAnim, Transform, VertexAnimParams, WaterPlaneData,
 };
 use voodoo_graph::{NodeGraph, ScriptNodeKind, ShaderNodeKind};
-use voodoo_gltf::{compute_bounds, GeometryBucket, Meshlet64, PackedVertex};
+use voodoo_gltf::geometry::compute_bounds;
+use voodoo_gltf::{GeometryBucket, Meshlet64, PackedVertex};
 use crate::input::CinematicCameraPath;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
