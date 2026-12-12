@@ -11,6 +11,11 @@
 > comes after. We only need build passed - render not in focus.
 >
 
+## DEV STATUS
+
+ - network not resolved
+ - fondation for gui editor generally done.
+
 
 <p align="center">
   <img src="voodoo-rust/assets/Voodoo Rust Skull Emblem.png" alt="Voodoo Rust logo" width="612" />
