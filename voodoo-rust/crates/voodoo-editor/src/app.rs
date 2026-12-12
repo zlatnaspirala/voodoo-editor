@@ -1,4 +1,4 @@
-use crate::assets::{AssetKind, AssetRegistry};
+use crate::assets::{AssetKind, AssetRegistry, PbrMaterialDocument};
 use crate::egui_rhi::EguiRhiRenderer;
 use crate::input::{ControllerKind, ControllerRuntime, KeyboardState};
 use crate::project::{
@@ -4810,6 +4810,53 @@ impl VoodooEditorApp {
                                             self.hierarchy.scene_modified = true;
                                         }
                                     }
+                                    let pending_material_creations =
+                                        std::mem::take(&mut self.hierarchy.pending_create_material_assets);
+                                    for (entity, material_id) in pending_material_creations {
+                                        let Some((base_color, metallic, roughness, emissive)) =
+                                            self.renderer.material_snapshot(material_id)
+                                        else {
+                                            continue;
+                                        };
+                                        let object_name = self.scene.entities.get(entity)
+                                            .map(|meta| meta.name.clone())
+                                            .unwrap_or_else(|| "SceneObject".into());
+                                        let asset_path = match self.assets.create_pbr_material(
+                                            &format!("{object_name}_Material")
+                                        ) {
+                                            Ok(path) => path,
+                                            Err(error) => {
+                                                self.project.status_message = error;
+                                                continue;
+                                            }
+                                        };
+                                        let mut document = PbrMaterialDocument::new_pbr(
+                                            format!("{object_name}_Material")
+                                        );
+                                        document.base_color_factor = base_color;
+                                        document.metallic_factor = metallic;
+                                        document.roughness_factor = roughness;
+                                        document.emissive_factor = emissive;
+                                        document.textures = self.hierarchy.material_textures
+                                            .get(&material_id).cloned().unwrap_or_default();
+                                        match self.assets.save_material_document(&asset_path, &document) {
+                                            Ok(()) => {
+                                                self.hierarchy.material_assets.insert(
+                                                    (entity, material_id),
+                                                    asset_path.clone(),
+                                                );
+                                                self.project.dirty = true;
+                                                self.hierarchy.scene_modified = true;
+                                                self.project.status_message = format!(
+                                                    "Created material asset: {asset_path}"
+                                                );
+                                            }
+                                            Err(error) => {
+                                                self.project.status_message = error;
+                                            }
+                                        }
+                                    }
+
                                     let edited_materials = std::mem::take(&mut self.hierarchy.pending_material_edits);
                                     for material_id in edited_materials {
                                         let Some(asset_path) = self.hierarchy.material_assets.iter()
