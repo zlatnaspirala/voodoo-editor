@@ -6506,6 +6506,7 @@ impl VoodooEditorApp {
         }
 
         let mut restored_material_ids: HashMap<String, MaterialId> = HashMap::new();
+        let mut restored_mesh_ids: HashMap<usize, MeshId> = HashMap::new();
         let mut name_to_eid = HashMap::new();
         let mut first_entity = None;
         for se in &doc.entities {
@@ -6581,13 +6582,22 @@ impl VoodooEditorApp {
                     let Some(saved_geometry) = doc.mesh_geometries.get(slot.geometry_index) else {
                         continue;
                     };
-                    let bucket = saved_geometry.clone().into_bucket();
-                    let mesh = self.renderer.geometry.push_geometry(&bucket);
-                    self.mesh_hull_points.insert(
-                        mesh,
-                        bucket.vertices.iter().map(|vertex| vertex.position).collect(),
-                    );
-                    self.mesh_buckets.insert(mesh, bucket.clone());
+                    let (mesh, bounds) = if let Some(mesh) = restored_mesh_ids.get(&slot.geometry_index) {
+                        let bounds = self.mesh_buckets.get(mesh)
+                            .map(|bucket| bucket.bounds)
+                            .unwrap_or_default();
+                        (*mesh, bounds)
+                    } else {
+                        let bucket = saved_geometry.clone().into_bucket();
+                        let mesh = self.renderer.geometry.push_geometry(&bucket);
+                        self.mesh_hull_points.insert(
+                            mesh,
+                            bucket.vertices.iter().map(|vertex| vertex.position).collect(),
+                        );
+                        self.mesh_buckets.insert(mesh, bucket.clone());
+                        restored_mesh_ids.insert(slot.geometry_index, mesh);
+                        (mesh, bucket.bounds)
+                    };
                     let material = self.restore_mesh_material(
                         rhi,
                         eid,
@@ -6595,7 +6605,7 @@ impl VoodooEditorApp {
                         slot.material_asset.as_deref(),
                         &mut restored_material_ids,
                     );
-                    self.scene.attach_mesh(eid, mesh, material, bucket.bounds);
+                    self.scene.attach_mesh(eid, mesh, material, bounds);
                     if let Some(instance) = self.scene.instances.last_mut() {
                         if let Some(vertex_anim) = slot.vertex_anim {
                             instance.vertex_anim = vertex_anim;
