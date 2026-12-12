@@ -48,7 +48,7 @@ fn fs_postfx(in: VsOut) -> @location(0) vec4<f32> {
         let dims_i = vec2<i32>(post.screen_bloom_exposure_gamma.xy);
         let max_coord = max(dims_i - vec2<i32>(1), vec2<i32>(0));
         let tc = clamp(vec2<i32>(in.pos.xy), vec2<i32>(0), max_coord);
-        let vel = textureLoad(motion_tex, tc, 0).xy;
+        var vel = textureLoad(motion_tex, tc, 0).xy;
 
         vel *= post.motion_params.x;
         let speed = length(vel);
