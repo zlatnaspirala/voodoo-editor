@@ -40,6 +40,10 @@ jobs:
         working-directory: voodoo-rust
         run: cargo test -p voodoo-editor material_
 
+      - name: Test static shader graph material evaluation
+        working-directory: voodoo-rust
+        run: cargo test -p voodoo-graph static_material_graph
+
       - name: Validate renderer shaders and texture atlas
         working-directory: voodoo-rust
         run: cargo test -p voodoo-gltf -p voodoo-render
