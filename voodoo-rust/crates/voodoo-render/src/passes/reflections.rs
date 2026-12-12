@@ -6,6 +6,8 @@ use voodoo_rhi::*;
 pub struct ReflectionPass {
     ssr_bgl: BindGroupLayoutHandle,
     ssr_pipe: ComputePipelineHandle,
+    ssr_upsample_bgl: BindGroupLayoutHandle,
+    ssr_upsample_pipe: ComputePipelineHandle,
 
     water_bgl: BindGroupLayoutHandle,
     water_pipe: RenderPipelineHandle,
@@ -92,10 +94,24 @@ impl ReflectionPass {
             .create_shader_wgsl("ssr_hiz", include_str!("../shaders/ssr_hiz.wgsl"))
             .expect("ssr_hiz.wgsl");
         let ssr_pipe = rhi.create_compute_pipeline(&ComputePipelineDescriptor {
-            label: "SsrHiZPipeline",
+            label: "SsrHiZHalfResolutionPipeline",
             layouts: &[ssr_bgl],
             shader: ssr_shader,
             entry_point: "cs_ssr_hiz",
+        });
+        let ssr_upsample_bgl = rhi.create_bind_group_layout("SsrUpsampleBGL", &[
+            BindGroupLayoutEntry { binding: 0, visibility: ShaderStages::COMPUTE, kind: BindingKind::SampledTexture { dimension: TextureDimension::D2, filterable: false } },
+            BindGroupLayoutEntry { binding: 1, visibility: ShaderStages::COMPUTE, kind: BindingKind::DepthTexture { dimension: TextureDimension::D2 } },
+            BindGroupLayoutEntry { binding: 2, visibility: ShaderStages::COMPUTE, kind: BindingKind::SampledTexture { dimension: TextureDimension::D2, filterable: false } },
+            BindGroupLayoutEntry { binding: 3, visibility: ShaderStages::COMPUTE, kind: BindingKind::SampledTexture { dimension: TextureDimension::D2, filterable: false } },
+            BindGroupLayoutEntry { binding: 4, visibility: ShaderStages::COMPUTE, kind: BindingKind::StorageTexture { format: TextureFormat::Rgba16Float, dimension: TextureDimension::D2 } },
+        ]);
+        let ssr_upsample_shader = rhi.create_shader_wgsl("ssr_upsample", include_str!("../shaders/ssr_upsample.wgsl")).expect("ssr_upsample.wgsl");
+        let ssr_upsample_pipe = rhi.create_compute_pipeline(&ComputePipelineDescriptor {
+            label: "SsrEdgeAwareUpsamplePipeline",
+            layouts: &[ssr_upsample_bgl],
+            shader: ssr_upsample_shader,
+            entry_point: "cs_ssr_upsample",
         });
 
         let water_bgl = rhi.create_bind_group_layout(
@@ -169,6 +185,8 @@ impl ReflectionPass {
         Self {
             ssr_bgl,
             ssr_pipe,
+            ssr_upsample_bgl,
+            ssr_upsample_pipe,
             water_bgl,
             water_pipe,
             water_uniform_buf,
@@ -249,6 +267,7 @@ impl ReflectionPass {
         scene_hdr_view: TextureViewHandle,
         history_ssr_view: TextureViewHandle,
         ssr_out_view: TextureViewHandle,
+        composite_out_view: TextureViewHandle,
         width: u32,
         height: u32,
     ) {
@@ -309,6 +328,21 @@ impl ReflectionPass {
             cp.dispatch_workgroups(width.div_ceil(8), height.div_ceil(8), 1);
         }
         rhi.destroy_bind_group(bg);
+
+        let upsample_bg = rhi.create_bind_group("SsrUpsampleBG", self.ssr_upsample_bgl, &[
+            BindGroupEntry { binding: 0, resource: BindingResource::TextureView(scene_hdr_view) },
+            BindGroupEntry { binding: 1, resource: BindingResource::TextureView(depth_view) },
+            BindGroupEntry { binding: 2, resource: BindingResource::TextureView(normal_rough_view) },
+            BindGroupEntry { binding: 3, resource: BindingResource::TextureView(ssr_out_view) },
+            BindGroupEntry { binding: 4, resource: BindingResource::TextureView(composite_out_view) },
+        ]);
+        {
+            let mut cp = encoder.begin_compute_pass("HiZStochasticSSRUpsample");
+            cp.set_pipeline(self.ssr_upsample_pipe);
+            cp.set_bind_group(0, upsample_bg);
+            cp.dispatch_workgroups(width.div_ceil(8), height.div_ceil(8), 1);
+        }
+        rhi.destroy_bind_group(upsample_bg);
     }
 
     pub fn execute_planar_water(
