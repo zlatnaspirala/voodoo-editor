@@ -1,4 +1,5 @@
 use crate::convert;
+use smallvec::SmallVec;
 use slotmap::SlotMap;
 use std::sync::{Arc, RwLock};
 use voodoo_rhi::*;
@@ -746,7 +747,7 @@ impl RhiDevice for WgpuRhiDevice {
     ) -> BindGroupHandle {
         let res = self.resources.read().unwrap();
         let wgpu_layout = &res.bg_layouts[layout];
-        let wgpu_entries: Vec<wgpu::BindGroupEntry<'_>> = entries
+        let wgpu_entries: SmallVec<[wgpu::BindGroupEntry<'_>; 16]> = entries
             .iter()
             .map(|e| wgpu::BindGroupEntry {
                 binding: e.binding,
@@ -775,6 +776,7 @@ impl RhiDevice for WgpuRhiDevice {
             layout: wgpu_layout,
             entries: &wgpu_entries,
         });
+        drop(wgpu_entries);
         drop(res);
         self.resources.write().unwrap().bind_groups.insert(Arc::new(bg))
     }
