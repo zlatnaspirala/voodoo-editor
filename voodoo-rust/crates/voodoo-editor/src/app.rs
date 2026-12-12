@@ -6215,6 +6215,8 @@ impl VoodooEditorApp {
 
     pub fn capture_snapshot(&self) -> SavedProjectFile {
         let mut saved_entities = Vec::new();
+        let mut saved_mesh_geometries = Vec::new();
+        let mut mesh_geometry_indices: HashMap<MeshId, usize> = HashMap::new();
         let mut linked_lights = Vec::new();
         for (eid, meta) in &self.scene.entities {
             let transform = self.scene.transforms.local(eid).unwrap_or_default();
@@ -6262,6 +6264,14 @@ impl VoodooEditorApp {
                 .enumerate()
                 .filter_map(|(slot_index, instance)| {
                     let geometry = self.mesh_buckets.get(&instance.mesh)?;
+                    let geometry_index = if let Some(index) = mesh_geometry_indices.get(&instance.mesh) {
+                        *index
+                    } else {
+                        let index = saved_mesh_geometries.len();
+                        saved_mesh_geometries.push(SavedMeshGeometry::from_bucket(geometry));
+                        mesh_geometry_indices.insert(instance.mesh, index);
+                        index
+                    };
                     let material = self.renderer.material_snapshot(instance.material)
                         .map(|(base_color, metallic, roughness, emissive)| SavedMaterial {
                             textures: self.hierarchy.material_textures.get(&instance.material).cloned().unwrap_or_default(),
@@ -6272,7 +6282,7 @@ impl VoodooEditorApp {
                         });
                     Some(SavedMeshSlot {
                         slot_index,
-                        geometry: SavedMeshGeometry::from_bucket(geometry),
+                        geometry_index,
                         material,
                         material_asset: self.hierarchy.material_assets.get(&(eid, instance.material)).cloned(),
                         vertex_anim: Some(instance.vertex_anim),
@@ -6371,6 +6381,7 @@ impl VoodooEditorApp {
                 cull_meshlet64: self.renderer.settings.cull_mode == CullModeKind::Meshlet64,
             },
             entities: saved_entities,
+            mesh_geometries: saved_mesh_geometries,
             lights: unlinked_lights,
             probes: self.scene.probes.values().copied().collect(),
             shader_graph: self.node_canvas.shader_graph.clone(),
@@ -6567,7 +6578,10 @@ impl VoodooEditorApp {
                 let mut mesh_slots = se.mesh_slots.clone();
                 mesh_slots.sort_by_key(|slot| slot.slot_index);
                 for slot in mesh_slots {
-                    let bucket = slot.geometry.into_bucket();
+                    let Some(saved_geometry) = doc.mesh_geometries.get(slot.geometry_index) else {
+                        continue;
+                    };
+                    let bucket = saved_geometry.clone().into_bucket();
                     let mesh = self.renderer.geometry.push_geometry(&bucket);
                     self.mesh_hull_points.insert(
                         mesh,
