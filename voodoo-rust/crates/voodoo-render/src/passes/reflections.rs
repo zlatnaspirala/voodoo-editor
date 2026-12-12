@@ -325,7 +325,7 @@ impl ReflectionPass {
             let mut cp = encoder.begin_compute_pass("HiZStochasticSSR");
             cp.set_pipeline(self.ssr_pipe);
             cp.set_bind_group(0, bg);
-            cp.dispatch_workgroups(width.div_ceil(8), height.div_ceil(8), 1);
+            cp.dispatch_workgroups(width.div_ceil(2).div_ceil(8), height.div_ceil(2).div_ceil(8), 1);
         }
         rhi.destroy_bind_group(bg);
 
