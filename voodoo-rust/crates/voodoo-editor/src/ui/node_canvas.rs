@@ -605,6 +605,40 @@ impl NodeCanvasState {
 }
 
 
+#[cfg(test)]
+mod material_graph_edit_tests {
+    use super::*;
+
+    #[test]
+    fn material_graph_edit_preserves_project_shader_graph() {
+        let mut state = NodeCanvasState::default();
+        let project_node_count = state.shader_graph.nodes.len();
+        let mut material_graph = demo_shader_graph();
+        add_shader_node(
+            &mut material_graph,
+            ShaderNodeKind::ConstFloat,
+            [420.0, 180.0],
+        );
+        let material_node_count = material_graph.nodes.len();
+
+        state.begin_material_graph_edit(
+            "materials/Test.material".into(),
+            Some(material_graph),
+        );
+        assert_eq!(state.shader_graph.nodes.len(), material_node_count);
+        assert_eq!(state.project_shader_graph().nodes.len(), project_node_count);
+        assert_eq!(
+            state.editing_material_asset.as_deref(),
+            Some("materials/Test.material")
+        );
+
+        state.end_material_graph_edit();
+        assert_eq!(state.shader_graph.nodes.len(), project_node_count);
+        assert!(state.editing_material_asset.is_none());
+    }
+}
+
+
 fn is_asset_path_pin(pin_name: &str) -> bool {
     let pin = pin_name.to_ascii_lowercase();
     pin.contains("path")
