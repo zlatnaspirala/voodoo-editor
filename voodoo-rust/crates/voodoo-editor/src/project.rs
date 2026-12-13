@@ -220,6 +220,10 @@ fn default_motion_blur_strength() -> f32 {
     0.5
 }
 
+fn default_next_script_variable_id() -> u64 {
+    1
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SavedRenderSettings {
     pub enable_hiz_occlusion: bool,
@@ -264,6 +268,8 @@ pub struct SavedProjectFile {
     pub script_graph: NodeGraph<ScriptNodeKind>,
     #[serde(default)]
     pub script_variables: Vec<ScriptVariable>,
+    #[serde(default = "default_next_script_variable_id")]
+    pub next_script_variable_id: u64,
     #[serde(default)]
     pub ui_canvas: Option<crate::ui::game_ui::UiCanvas>,
 }
