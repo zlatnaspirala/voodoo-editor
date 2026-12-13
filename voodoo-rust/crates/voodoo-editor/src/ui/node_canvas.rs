@@ -380,6 +380,10 @@ impl NodeCanvasState {
     fn draw_canvas_area(&mut self, ui: &mut egui::Ui, assets: Option<&AssetRegistry>) {
         let (rect, response) =
             ui.allocate_exact_size(ui.available_size(), egui::Sense::click_and_drag());
+        // Restrict both painting and child-widget hit testing to the node canvas.
+        // Inline pin editors otherwise inherit the wider bottom-panel clip rect
+        // and can spill into the editor's right dock.
+        ui.set_clip_rect(rect);
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, 4.0, Color32::from_rgb(18, 21, 28));
 
@@ -1123,7 +1127,8 @@ fn draw_graph_nodes<K>(
             (category_color.g() as f32 * 0.58) as u8,
             (category_color.b() as f32 * 0.58) as u8,
         );
-        painter.rect_filled(node_rect, 0.0, Color32::from_rgb(31, 36, 48));
+        // Keep the node body clearly separated from the canvas background.
+        painter.rect_filled(node_rect, 0.0, Color32::from_rgb(43, 50, 66));
         let is_selected = *selected_node == Some(node.id);
         painter.rect_stroke(
             node_rect,
