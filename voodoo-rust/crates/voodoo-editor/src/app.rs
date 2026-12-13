@@ -4681,7 +4681,7 @@ impl VoodooEditorApp {
                             } else {
                                 ui.small("No scene entity is marked as Controller.");
                             }
-                        }); });
+                        });
                     });
 
                     ui.menu_button("Packages", |ui| {
