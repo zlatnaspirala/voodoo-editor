@@ -21,3 +21,4 @@ voodoo-rust/Cargo.lock
 voodoo-rust/Cargo.lock
 voodoo-rust/target/flycheck0/stdout
 voodoo-rust/target/flycheck0/stderr
+docs/package-lock.json
