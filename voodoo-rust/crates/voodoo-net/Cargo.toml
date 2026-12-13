@@ -16,7 +16,7 @@ cc = "1.2"
 [target.'cfg(not(target_os = "emscripten"))'.dependencies]
 futures-util = { version = "0.3", features = ["sink"] }
 tokio = { version = "1.43", features = ["rt", "time", "net", "macros"] }
-tokio-tungstenite = "0.29"
+tokio-tungstenite = { version = "0.29", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
 
 [[bench]]
 name = "replication_json"
