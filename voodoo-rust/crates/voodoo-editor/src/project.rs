@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use voodoo_core::{
     LightData, ReflectionProbeData, SpriteSheetAnim, Transform, VertexAnimParams, WaterPlaneData,
 };
-use voodoo_graph::{NodeGraph, ScriptNodeKind, ShaderNodeKind};
+use voodoo_graph::{NodeGraph, ScriptNodeKind, ScriptVariable, ShaderNodeKind};
 use voodoo_gltf::geometry::compute_bounds;
 use voodoo_gltf::{GeometryBucket, Meshlet64, PackedVertex};
 use crate::input::CinematicCameraPath;
@@ -262,6 +262,8 @@ pub struct SavedProjectFile {
     pub probes: Vec<ReflectionProbeData>,
     pub shader_graph: NodeGraph<ShaderNodeKind>,
     pub script_graph: NodeGraph<ScriptNodeKind>,
+    #[serde(default)]
+    pub script_variables: Vec<ScriptVariable>,
     #[serde(default)]
     pub ui_canvas: Option<crate::ui::game_ui::UiCanvas>,
 }
