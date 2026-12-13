@@ -2974,6 +2974,21 @@ impl Drop for VoodooEditorApp {
 /// Extracts the first supported live texture path from a direct
 /// Texture Sample -> PBR Albedo connection. The UV input must be driven by
 /// the mesh UV node because the compatibility bridge uses the standard PBR UV path.
+/// Applies the graph's live base-color override without replacing the renderer material.
+/// Returns true only when the effective texture path actually changes.
+fn set_graph_base_color_texture(
+    textures: &mut voodoo_gltf::PbrMaterialTextureSet,
+    graph_texture: Option<&str>,
+    original_texture: Option<&str>,
+) -> bool {
+    let next = graph_texture.or(original_texture).map(str::to_owned);
+    if textures.base_color == next {
+        return false;
+    }
+    textures.base_color = next;
+    true
+}
+
 fn shader_graph_base_color_texture(
     graph: &voodoo_graph::NodeGraph<voodoo_graph::ShaderNodeKind>,
 ) -> Result<Option<String>, String> {
@@ -3049,6 +3064,29 @@ fn apply_static_material_graph(
 mod shader_graph_texture_bridge_tests {
     use super::*;
     use voodoo_graph::{add_shader_node, NodeGraph, ShaderNodeKind};
+
+    #[test]
+    fn material_atlas_update_is_requested_only_for_effective_texture_changes() {
+        let mut textures = voodoo_gltf::PbrMaterialTextureSet::default();
+        assert!(set_graph_base_color_texture(
+            &mut textures, Some("textures/checker.png"), None
+        ));
+        assert!(!set_graph_base_color_texture(
+            &mut textures, Some("textures/checker.png"), None
+        ));
+        assert!(set_graph_base_color_texture(
+            &mut textures, None, Some("textures/original.png")
+        ));
+        assert_eq!(
+            textures.base_color.as_deref(),
+            Some("textures/original.png")
+        );
+        assert!(!set_graph_base_color_texture(
+            &mut textures, None, Some("textures/original.png")
+        ));
+        assert!(set_graph_base_color_texture(&mut textures, None, None));
+        assert!(textures.base_color.is_none());
+    }
 
     #[test]
     fn extracts_texture_sample_connected_to_albedo_and_mesh_uv() {
@@ -5806,32 +5844,32 @@ impl VoodooEditorApp {
                                     // The graph texture is a live override only. Keep the
                                     // material document's base-color slot as its source of
                                     // truth so disconnecting the graph restores it.
+                                    let graph_texture_path = graph_texture.as_ref().ok()
+                                        .and_then(|path| path.as_deref());
+                                    let mut material_texture_changed = false;
                                     for material_id in material_ids.iter().copied() {
                                         let mut textures = self.hierarchy.material_textures
                                             .get(&material_id).cloned().unwrap_or_default();
-                                        textures.base_color = graph_texture.as_ref().ok()
-                                            .and_then(|path| path.as_ref())
-                                            .cloned()
-                                            .or_else(|| document.textures.base_color.clone());
+                                        material_texture_changed |= set_graph_base_color_texture(
+                                            &mut textures,
+                                            graph_texture_path,
+                                            document.textures.base_color.as_deref(),
+                                        );
                                         self.hierarchy.material_textures.insert(material_id, textures);
-                                        if graph_texture.as_ref().ok().is_some_and(Option::is_none) {
-                                            if let Some((base_color, metallic, roughness, emissive)) =
-                                                self.renderer.material_snapshot(material_id)
-                                            {
-                                                // Re-apply the document's original PBR factors
-                                                // after removing the graph's texture override.
-                                                self.renderer.update_material(
-                                                    rhi, material_id, base_color, metallic, roughness, emissive
-                                                );
-                                            }
-                                        }
                                     }
-                                    crate::ui::hierarchy::sync_material_texture_atlas(
-                                        &mut self.renderer,
-                                        rhi,
-                                        &self.hierarchy.material_textures,
-                                        &self.assets,
-                                    );
+                                    // Atlas packing/upload is expensive and replaces GPU atlas
+                                    // resources. Do it only when the effective material texture
+                                    // assignment changes, never for unrelated graph edits.
+                                    // upload_material_texture_atlas updates existing GpuMaterial
+                                    // slots in place; no material handles or bind groups are rebuilt.
+                                    if material_texture_changed {
+                                        crate::ui::hierarchy::sync_material_texture_atlas(
+                                            &mut self.renderer,
+                                            rhi,
+                                            &self.hierarchy.material_textures,
+                                            &self.assets,
+                                        );
+                                    }
                                     if let Some(texture_path) = graph_texture.as_ref().ok().and_then(|p| p.as_ref()) {
                                         self.project.status_message = format!(
                                             "Texture Sample applied as PBR base color on {} material slot(s): {}",
