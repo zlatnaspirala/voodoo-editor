@@ -2971,6 +2971,54 @@ impl Drop for VoodooEditorApp {
     fn drop(&mut self) { self.stop_dedicated_server(); }
 }
 
+/// Extracts the first supported live texture path from a direct
+/// Texture Sample -> PBR Albedo connection. The UV input must be driven by
+/// the mesh UV node because the compatibility bridge uses the standard PBR UV path.
+fn shader_graph_base_color_texture(
+    graph: &voodoo_graph::NodeGraph<voodoo_graph::ShaderNodeKind>,
+) -> Result<Option<String>, String> {
+    use voodoo_graph::{PinDefault, ShaderNodeKind};
+
+    let outputs: Vec<_> = graph.nodes.iter()
+        .filter(|node| matches!(node.kind, ShaderNodeKind::PbrOutput))
+        .collect();
+    if outputs.len() > 1 {
+        return Err("Texture Sample bridge currently supports one PBR Output node".into());
+    }
+    let Some(output) = outputs.first() else {
+        return Ok(None);
+    };
+    let Some(albedo_edge) = graph.input_source(output.id, 0) else {
+        return Ok(None);
+    };
+    if albedo_edge.from_pin != 0 {
+        return Err("Texture Sample must use its Color output".into());
+    }
+    let Some(sample) = graph.node(albedo_edge.from_node) else {
+        return Err("PBR Albedo references a missing graph node".into());
+    };
+    if !matches!(sample.kind, ShaderNodeKind::TextureSample) {
+        return Ok(None);
+    }
+
+    let Some(uv_edge) = graph.input_source(sample.id, 1) else {
+        return Err("Connect a UV node to Texture Sample → UV".into());
+    };
+    let Some(uv_node) = graph.node(uv_edge.from_node) else {
+        return Err("Texture Sample UV references a missing graph node".into());
+    };
+    if !matches!(uv_node.kind, ShaderNodeKind::Uv) || uv_edge.from_pin != 0 {
+        return Err("Texture Sample currently requires the mesh UV node as its UV source".into());
+    }
+
+    let path = sample.inputs.first().and_then(|pin| match &pin.default_value {
+        PinDefault::String(path) => Some(path.trim()),
+        _ => None,
+    }).filter(|path| !path.is_empty())
+        .ok_or_else(|| "Choose a texture asset in the Texture Sample node".to_string())?;
+    Ok(Some(path.to_string()))
+}
+
 fn apply_static_material_graph(
     renderer: &mut VoodooRenderer,
     rhi: &mut dyn RhiDevice,
@@ -2995,6 +3043,50 @@ fn apply_static_material_graph(
         ],
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod shader_graph_texture_bridge_tests {
+    use super::*;
+    use voodoo_graph::{add_shader_node, NodeGraph, ShaderNodeKind};
+
+    #[test]
+    fn extracts_texture_sample_connected_to_albedo_and_mesh_uv() {
+        let mut graph = NodeGraph::new();
+        let uv = add_shader_node(&mut graph, ShaderNodeKind::Uv, [0.0, 0.0]);
+        let sample = add_shader_node(&mut graph, ShaderNodeKind::TextureSample, [100.0, 0.0]);
+        let output = add_shader_node(&mut graph, ShaderNodeKind::PbrOutput, [200.0, 0.0]);
+        graph.node_mut(sample).unwrap().inputs[0].default_value =
+            voodoo_graph::PinDefault::String("textures/checker.png".into());
+        graph.connect(uv, 0, sample, 1).unwrap();
+        graph.connect(sample, 0, output, 0).unwrap();
+
+        assert_eq!(
+            shader_graph_base_color_texture(&graph).unwrap().as_deref(),
+            Some("textures/checker.png")
+        );
+    }
+
+    #[test]
+    fn ignores_texture_sample_not_connected_to_albedo() {
+        let mut graph = NodeGraph::new();
+        add_shader_node(&mut graph, ShaderNodeKind::TextureSample, [0.0, 0.0]);
+        add_shader_node(&mut graph, ShaderNodeKind::PbrOutput, [200.0, 0.0]);
+
+        assert_eq!(shader_graph_base_color_texture(&graph).unwrap(), None);
+    }
+
+    #[test]
+    fn rejects_texture_sample_without_mesh_uv_connection() {
+        let mut graph = NodeGraph::new();
+        let sample = add_shader_node(&mut graph, ShaderNodeKind::TextureSample, [0.0, 0.0]);
+        let output = add_shader_node(&mut graph, ShaderNodeKind::PbrOutput, [200.0, 0.0]);
+        graph.node_mut(sample).unwrap().inputs[0].default_value =
+            voodoo_graph::PinDefault::String("textures/checker.png".into());
+        graph.connect(sample, 0, output, 0).unwrap();
+
+        assert!(shader_graph_base_color_texture(&graph).is_err());
+    }
 }
 
 impl VoodooEditorApp {
@@ -5662,9 +5754,27 @@ impl VoodooEditorApp {
         if self.node_canvas.modified {
             self.node_canvas.modified = false;
             if let Some(asset_path) = self.node_canvas.editing_material_asset.clone() {
+                let graph_texture = shader_graph_base_color_texture(&self.node_canvas.shader_graph)
+                    .and_then(|path| {
+                        let Some(path) = path else { return Ok(None); };
+                        let is_texture_asset = self.assets.entries.iter().any(|entry| {
+                            entry.kind == AssetKind::Texture && entry.rel_path == path
+                        });
+                        if !is_texture_asset {
+                            return Err(format!("Texture Sample references a missing texture asset: {path}"));
+                        }
+                        match self.assets.decode_texture(&path) {
+                            Ok(Some(_)) => Ok(Some(path)),
+                            Ok(None) => Err(format!("Texture Sample asset could not be read: {path}")),
+                            Err(error) => Err(format!("Texture Sample asset could not be decoded ({path}): {error}")),
+                        }
+                    });
                 match self.assets.load_material_document(&asset_path) {
                     Ok(Some(mut document)) => {
                         document.shader_graph = Some(self.node_canvas.shader_graph.clone());
+                        if let Ok(Some(path)) = &graph_texture {
+                            document.textures.base_color = Some(path.clone());
+                        }
                         match self.assets.save_material_document(&asset_path, &document) {
                             Ok(()) => {
                                 let material_ids: Vec<MaterialId> = self.hierarchy.material_assets
@@ -5676,6 +5786,28 @@ impl VoodooEditorApp {
                                 if material_ids.is_empty() {
                                     self.project.status_message = format!(
                                         "Saved shader graph, but no live renderer material is linked to {asset_path}"
+                                    );
+                                } else if let Err(error) = &graph_texture {
+                                    self.project.status_message = format!(
+                                        "Saved shader graph, but Texture Sample is not active: {error}"
+                                    );
+                                } else if let Ok(Some(texture_path)) = &graph_texture {
+                                    for material_id in material_ids.iter().copied() {
+                                        let mut textures = self.hierarchy.material_textures
+                                            .get(&material_id).cloned().unwrap_or_default();
+                                        textures.base_color = Some(texture_path.clone());
+                                        self.hierarchy.material_textures.insert(material_id, textures);
+                                    }
+                                    crate::ui::hierarchy::sync_material_texture_atlas(
+                                        &mut self.renderer,
+                                        rhi,
+                                        &self.hierarchy.material_textures,
+                                        &self.assets,
+                                    );
+                                    self.project.status_message = format!(
+                                        "Texture Sample applied as PBR base color on {} material slot(s): {}",
+                                        material_ids.len(),
+                                        texture_path
                                     );
                                 } else {
                                     let mut applied = 0usize;
