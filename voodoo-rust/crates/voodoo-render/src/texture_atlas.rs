@@ -214,6 +214,43 @@ mod tests {
     }
 
     #[test]
+    fn preserves_obvious_checkerboard_pattern_for_material_uv_sampling() {
+        let mut checker = Vec::with_capacity(4 * 4 * 4);
+        for y in 0..4 {
+            for x in 0..4 {
+                let color = if (x / 2 + y / 2) % 2 == 0 {
+                    [255, 0, 255, 255]
+                } else {
+                    [0, 255, 255, 255]
+                };
+                checker.extend_from_slice(&color);
+            }
+        }
+        let atlas = build_texture_atlas(
+            &[AtlasImage {
+                key: "checkerboard".into(),
+                width: 4,
+                height: 4,
+                rgba8: checker.clone(),
+            }],
+            32,
+        ).expect("checkerboard should fit in the material atlas");
+
+        let region = atlas.regions["checkerboard"].uv_rect;
+        for (source_x, source_y) in [(0_u32, 0_u32), (2, 0), (0, 2), (2, 2)] {
+            let atlas_x = (region[0] * atlas.width as f32) as u32 + source_x;
+            let atlas_y = (region[1] * atlas.height as f32) as u32 + source_y;
+            let offset = ((atlas_y * atlas.width + atlas_x) * 4) as usize;
+            let source_offset = ((source_y * 4 + source_x) * 4) as usize;
+            assert_eq!(
+                &atlas.rgba8[offset..offset + 4],
+                &checker[source_offset..source_offset + 4],
+                "checkerboard texel ({source_x}, {source_y}) must survive atlas packing"
+            );
+        }
+    }
+
+    #[test]
     fn rejects_invalid_rgba_payload() {
         let result = build_texture_atlas(
             &[AtlasImage {
