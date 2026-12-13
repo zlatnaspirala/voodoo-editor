@@ -5245,7 +5245,7 @@ impl VoodooEditorApp {
             if self.show_node_canvas {
                 let panel_height_id = egui::Id::new("node_graph_panel_height");
                 let mut panel_height = ctx
-                    .data(|data| data.get_persisted::<f32>(panel_height_id))
+                    .data_mut(|data| data.get_persisted::<f32>(panel_height_id))
                     .unwrap_or(285.0);
                 egui::TopBottomPanel::bottom("node_graph_panel")
                     .exact_height(panel_height)
@@ -5271,7 +5271,7 @@ impl VoodooEditorApp {
                                 egui::pos2(grip_rect.center().x - 24.0, grip_rect.center().y),
                                 egui::pos2(grip_rect.center().x + 24.0, grip_rect.center().y),
                             ],
-                            egui::Stroke::new(2.0, grip_color),
+                            egui::Stroke::new(2.0_f32, grip_color),
                         );
                         if grip_response.dragged() {
                             let pointer_delta_y = ui.input(|input| input.pointer.delta().y);
