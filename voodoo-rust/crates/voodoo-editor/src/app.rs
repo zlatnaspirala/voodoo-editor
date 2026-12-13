@@ -4963,6 +4963,40 @@ impl VoodooEditorApp {
                 });
             });
 
+                if self.show_node_canvas {
+                    egui::TopBottomPanel::bottom("node_graph_panel")
+                        .default_height(285.0)
+                        .resizable(true)
+                        .show(ctx, |ui| {
+                            let selected_entity = self.hierarchy.selected_entity;
+                            let selected_object_name = selected_entity
+                                .and_then(|entity| self.scene.entities.get(entity))
+                                .map(|meta| meta.name.clone());
+                            let material_choices: Vec<(String, String)> = selected_entity
+                                .map(|entity| {
+                                    self.scene.instances.iter()
+                                        .filter(|instance| instance.entity == entity)
+                                        .enumerate()
+                                        .filter_map(|(slot, instance)| {
+                                            self.hierarchy.material_assets
+                                                .get(&(entity, instance.material))
+                                                .map(|path| (
+                                                    format!("Mesh {} — {}", slot + 1, path),
+                                                    path.clone(),
+                                                ))
+                                        })
+                                        .collect()
+                                })
+                                .unwrap_or_default();
+                            self.node_canvas.draw_with_material_context(
+                                ui,
+                                &mut self.assets,
+                                selected_object_name.as_deref(),
+                                &material_choices,
+                            );
+                        });
+                }
+
             if self.show_panels {
                 if self.show_hierarchy {
                     egui::SidePanel::left("hierarchy_panel")
@@ -5239,39 +5273,6 @@ impl VoodooEditorApp {
                         });
                 }
 
-                if self.show_node_canvas {
-                    egui::TopBottomPanel::bottom("node_graph_panel")
-                        .default_height(285.0)
-                        .resizable(true)
-                        .show(ctx, |ui| {
-                            let selected_entity = self.hierarchy.selected_entity;
-                            let selected_object_name = selected_entity
-                                .and_then(|entity| self.scene.entities.get(entity))
-                                .map(|meta| meta.name.clone());
-                            let material_choices: Vec<(String, String)> = selected_entity
-                                .map(|entity| {
-                                    self.scene.instances.iter()
-                                        .filter(|instance| instance.entity == entity)
-                                        .enumerate()
-                                        .filter_map(|(slot, instance)| {
-                                            self.hierarchy.material_assets
-                                                .get(&(entity, instance.material))
-                                                .map(|path| (
-                                                    format!("Mesh {} — {}", slot + 1, path),
-                                                    path.clone(),
-                                                ))
-                                        })
-                                        .collect()
-                                })
-                                .unwrap_or_default();
-                            self.node_canvas.draw_with_material_context(
-                                ui,
-                                &mut self.assets,
-                                selected_object_name.as_deref(),
-                                &material_choices,
-                            );
-                        });
-                }
             }
 
             if self.show_package_config_popup {
