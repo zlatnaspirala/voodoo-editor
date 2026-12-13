@@ -6487,6 +6487,7 @@ impl VoodooEditorApp {
         self.sub_scripts_dispatched_loaded.clear();
         self.node_canvas.set_shader_graph(voodoo_graph::demo_shader_graph());
         self.node_canvas.set_script_graph(voodoo_graph::NodeGraph::new());
+        self.node_canvas.set_script_variables(Vec::new());
         self.node_canvas.modified = false;
         self.on_start_dispatched = false;
 
@@ -6941,6 +6942,7 @@ impl VoodooEditorApp {
             probes: self.scene.probes.values().copied().collect(),
             shader_graph: self.node_canvas.project_shader_graph().clone(),
             script_graph: self.node_canvas.script_graph.clone(),
+            script_variables: self.node_canvas.script_variables.clone(),
             ui_canvas: Some(self.ui_canvas.clone()),
         }
     }
@@ -7293,6 +7295,7 @@ impl VoodooEditorApp {
 
         self.node_canvas.set_shader_graph(doc.shader_graph.clone());
         self.node_canvas.set_script_graph(doc.script_graph.clone());
+        self.node_canvas.set_script_variables(doc.script_variables.clone());
         self.node_canvas.modified = false;
         self.ui_canvas = doc.ui_canvas.clone().unwrap_or_default();
         self.pending_ui_events.clear();
