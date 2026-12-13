@@ -152,7 +152,7 @@ cargo run -p voodoo-signaling --release   # Multiplayer server on ws://0.0.0.0:9
    ```
    On Linux/macOS:
    ```bash
-   ./scripts/build_web.sh
+   bash scripts/build_web.sh
    ```
    These wrappers configure Cargo's target-specific `CC`, `CXX`, and `AR` variables, so a separate manually activated terminal is not required.
 3. Serve the generated Web artifacts from `target/wasm32-unknown-emscripten/wasm-release/` over HTTP/HTTPS (WebGPU requires a secure context or `localhost`):
