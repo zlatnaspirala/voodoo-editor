@@ -241,10 +241,33 @@ pub struct ShaderTextureBinding {
     pub sampler_binding: u32,
 }
 
+/// Returns all nodes that contribute to a PBR output. Unconnected editor nodes
+/// must not generate shader code or resource bindings.
+fn shader_graph_required_nodes(graph: &NodeGraph<ShaderNodeKind>) -> HashSet<NodeId> {
+    let mut required = HashSet::new();
+    let mut pending: Vec<NodeId> = graph.nodes.iter()
+        .filter(|node| matches!(node.kind, ShaderNodeKind::PbrOutput))
+        .map(|node| node.id)
+        .collect();
+
+    while let Some(id) = pending.pop() {
+        if !required.insert(id) {
+            continue;
+        }
+        pending.extend(
+            graph.edges.iter()
+                .filter(|edge| edge.to_node == id)
+                .map(|edge| edge.from_node),
+        );
+    }
+    required
+}
+
 /// Returns the stable texture/sampler binding layout used by the WGSL compiler.
 pub fn shader_graph_texture_bindings(graph: &NodeGraph<ShaderNodeKind>) -> Vec<ShaderTextureBinding> {
+    let required = shader_graph_required_nodes(graph);
     graph.nodes.iter()
-        .filter(|node| matches!(node.kind, ShaderNodeKind::TextureSample))
+        .filter(|node| required.contains(&node.id) && matches!(node.kind, ShaderNodeKind::TextureSample))
         .enumerate()
         .map(|(index, node)| {
             let asset_path = node.inputs.first().and_then(|pin| match &pin.default_value {
@@ -263,14 +286,11 @@ pub fn shader_graph_texture_bindings(graph: &NodeGraph<ShaderNodeKind>) -> Vec<S
 }
 
 pub fn compile_shader_graph_wgsl(graph: &NodeGraph<ShaderNodeKind>) -> Result<String, GraphError> {
-    let order = graph.topological_order()?;
-    let has_output = graph
-        .nodes
-        .iter()
-        .any(|n| matches!(n.kind, ShaderNodeKind::PbrOutput));
-    if !has_output {
+    let required = shader_graph_required_nodes(graph);
+    if required.is_empty() {
         return Err(GraphError::MissingOutputNode);
     }
+    let order = graph.topological_order()?;
 
     let mut exprs: HashMap<NodeId, String> = HashMap::new();
     let mut body = String::new();
@@ -281,6 +301,9 @@ pub fn compile_shader_graph_wgsl(graph: &NodeGraph<ShaderNodeKind>) -> Result<St
     }
 
     for id in order {
+        if !required.contains(&id) {
+            continue;
+        }
         let node = graph.node(id).ok_or(GraphError::MissingNode(id))?;
         let var = format!("v_{id}");
 
@@ -703,6 +726,23 @@ mod static_material_graph_tests {
         assert_eq!(bindings[0].asset_path, "textures/albedo.png");
         assert_eq!(bindings[0].texture_binding, 0);
         assert_eq!(bindings[0].sampler_binding, 1);
+    }
+
+    #[test]
+    fn disconnected_texture_sample_is_excluded_from_shader_and_bindings() {
+        let mut graph = NodeGraph::new();
+        let sample = add_shader_node(&mut graph, ShaderNodeKind::TextureSample, [0.0, 0.0]);
+        let output = add_shader_node(&mut graph, ShaderNodeKind::PbrOutput, [420.0, 0.0]);
+        graph.node_mut(sample).unwrap().inputs[0].default_value =
+            PinDefault::String("textures/disconnected.png".into());
+
+        let wgsl = compile_shader_graph_wgsl(&graph).unwrap();
+        assert!(!wgsl.contains("textureSample("));
+        assert!(!wgsl.contains("tex_"));
+        assert!(!wgsl.contains("samp_"));
+        assert!(wgsl.contains("return CustomSurface(vec3<f32>(0.8, 0.8, 0.8)"));
+        assert!(shader_graph_texture_bindings(&graph).is_empty());
+        assert!(graph.node(output).is_some());
     }
 
     #[test]
