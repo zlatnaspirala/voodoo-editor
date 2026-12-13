@@ -5771,10 +5771,21 @@ impl VoodooEditorApp {
                     });
                 match self.assets.load_material_document(&asset_path) {
                     Ok(Some(mut document)) => {
-                        document.shader_graph = Some(self.node_canvas.shader_graph.clone());
-                        if let Ok(Some(path)) = &graph_texture {
-                            document.textures.base_color = Some(path.clone());
+                        // Migrate documents written by the first bridge: it stored the
+                        // graph override directly in textures.base_color. If that value
+                        // matches the previously saved graph output, it is safe to restore
+                        // the original untextured base color.
+                        let previous_graph_texture = document.shader_graph.as_ref()
+                            .and_then(|graph| shader_graph_base_color_texture(graph).ok())
+                            .flatten();
+                        if graph_texture.as_ref().is_ok_and(Option::is_none)
+                            && previous_graph_texture.as_ref().is_some_and(|previous| {
+                                document.textures.base_color.as_ref() == Some(previous)
+                            })
+                        {
+                            document.textures.base_color = None;
                         }
+                        document.shader_graph = Some(self.node_canvas.shader_graph.clone());
                         match self.assets.save_material_document(&asset_path, &document) {
                             Ok(()) => {
                                 let material_ids: Vec<MaterialId> = self.hierarchy.material_assets
@@ -5791,12 +5802,29 @@ impl VoodooEditorApp {
                                     self.project.status_message = format!(
                                         "Saved shader graph, but Texture Sample is not active: {error}"
                                     );
-                                } else if let Ok(Some(texture_path)) = &graph_texture {
+                                } else {
+                                    // The graph texture is a live override only. Keep the
+                                    // material document's base-color slot as its source of
+                                    // truth so disconnecting the graph restores it.
                                     for material_id in material_ids.iter().copied() {
                                         let mut textures = self.hierarchy.material_textures
                                             .get(&material_id).cloned().unwrap_or_default();
-                                        textures.base_color = Some(texture_path.clone());
+                                        textures.base_color = graph_texture.as_ref().ok()
+                                            .and_then(|path| path.as_ref())
+                                            .cloned()
+                                            .or_else(|| document.textures.base_color.clone());
                                         self.hierarchy.material_textures.insert(material_id, textures);
+                                        if graph_texture.as_ref().ok().is_some_and(Option::is_none) {
+                                            if let Some((base_color, metallic, roughness, emissive)) =
+                                                self.renderer.material_snapshot(material_id)
+                                            {
+                                                // Re-apply the document's original PBR factors
+                                                // after removing the graph's texture override.
+                                                self.renderer.update_material(
+                                                    rhi, material_id, base_color, metallic, roughness, emissive
+                                                );
+                                            }
+                                        }
                                     }
                                     crate::ui::hierarchy::sync_material_texture_atlas(
                                         &mut self.renderer,
@@ -5804,36 +5832,17 @@ impl VoodooEditorApp {
                                         &self.hierarchy.material_textures,
                                         &self.assets,
                                     );
-                                    self.project.status_message = format!(
-                                        "Texture Sample applied as PBR base color on {} material slot(s): {}",
-                                        material_ids.len(),
-                                        texture_path
-                                    );
-                                } else {
-                                    let mut applied = 0usize;
-                                    let mut first_error = None;
-                                    for material_id in material_ids.iter().copied() {
-                                        match apply_static_material_graph(
-                                            &mut self.renderer, rhi, material_id,
-                                            &self.node_canvas.shader_graph,
-                                        ) {
-                                            Ok(()) => applied += 1,
-                                            Err(error) => {
-                                                if first_error.is_none() {
-                                                    first_error = Some(error);
-                                                }
-                                            }
-                                        }
-                                    }
-                                    self.project.status_message = if let Some(error) = first_error {
-                                        if applied == 0 {
-                                            format!("Saved graph, but it is not active on the scene object: {error}")
-                                        } else {
-                                            format!("Applied graph to {applied} material slot(s); some slots were skipped: {error}")
-                                        }
+                                    if let Some(texture_path) = graph_texture.as_ref().ok().and_then(|p| p.as_ref()) {
+                                        self.project.status_message = format!(
+                                            "Texture Sample applied as PBR base color on {} material slot(s): {}",
+                                            material_ids.len(), texture_path
+                                        );
                                     } else {
-                                        format!("Saved and applied shader graph to {applied} material slot(s): {asset_path}")
-                                    };
+                                        self.project.status_message = format!(
+                                            "Texture Sample disconnected; restored original material texture on {} slot(s)",
+                                            material_ids.len()
+                                        );
+                                    }
                                 }
                             }
                             Err(error) => self.project.status_message = error,
