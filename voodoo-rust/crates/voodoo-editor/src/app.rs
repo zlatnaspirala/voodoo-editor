@@ -779,10 +779,19 @@ fn run_platform_package_build(
                     emscripten_bin.display()
                 );
             };
-            let Some(emar) = find_compiler("emar") else {
+            let emar = find_compiler("emar").or_else(|| {
+                let llvm_ar = emsdk.join("upstream").join("bin").join(if cfg!(windows) {
+                    "llvm-ar.exe"
+                } else {
+                    "llvm-ar"
+                });
+                llvm_ar.is_file().then_some(llvm_ar)
+            });
+            let Some(emar) = emar else {
                 return format!(
-                    "Emscripten archiver not found in {} (checked emar.exe, emar.bat and emar)",
-                    emscripten_bin.display()
+                    "Emscripten archiver not found. Checked emar.exe/emar.bat/emar in {} and llvm-ar in {}",
+                    emscripten_bin.display(),
+                    emsdk.join("upstream").join("bin").display()
                 );
             };
             // cc-rs build scripts do not reliably resolve Emscripten tools
