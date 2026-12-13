@@ -5242,20 +5242,38 @@ impl VoodooEditorApp {
 
             }
 
+            let mut node_viewport_rect = None;
             if self.show_node_canvas {
+                // Place the graph dock inside the central viewport, after the side
+                // docks have claimed their width. TopBottomPanel spans the full
+                // window and therefore overlaps the left/right editor panels.
+                let available = ctx.available_rect();
                 let panel_height_id = egui::Id::new("node_graph_panel_height");
+                let max_height = (available.height() * 0.55).max(180.0);
                 let mut panel_height = ctx
                     .data_mut(|data| data.get_persisted::<f32>(panel_height_id))
-                    .unwrap_or(285.0);
-                egui::TopBottomPanel::bottom("node_graph_panel")
-                    .exact_height(panel_height)
-                    .resizable(false)
+                    .unwrap_or(300.0)
+                    .clamp(180.0, max_height);
+                let panel_rect = egui::Rect::from_min_max(
+                    egui::pos2(available.left(), (available.bottom() - panel_height).max(available.top() + 1.0)),
+                    available.right_bottom(),
+                );
+                node_viewport_rect = Some(egui::Rect::from_min_max(
+                    available.left_top(),
+                    egui::pos2(available.right(), panel_rect.top()),
+                ));
+
+                egui::Area::new(egui::Id::new("node_graph_panel_area"))
+                    .order(egui::Order::Foreground)
+                    .fixed_pos(panel_rect.min)
                     .show(ctx, |ui| {
-                        // Explicit resize grip: keep it outside the canvas' drag surface so
-                        // node panning cannot consume the panel-height gesture.
-                        let grip_height = 8.0;
+                        ui.set_min_size(panel_rect.size());
+                        ui.set_max_size(panel_rect.size());
+                        ui.set_clip_rect(panel_rect);
+
+                        // Explicit resize grip, confined to the central editor width.
                         let (grip_rect, grip_response) = ui.allocate_exact_size(
-                            egui::vec2(ui.available_width(), grip_height),
+                            egui::vec2(panel_rect.width(), 8.0),
                             egui::Sense::drag(),
                         );
                         if grip_response.hovered() || grip_response.dragged() {
@@ -5274,12 +5292,12 @@ impl VoodooEditorApp {
                             egui::Stroke::new(2.0_f32, grip_color),
                         );
                         if grip_response.dragged() {
-                            let pointer_delta_y = ui.input(|input| input.pointer.delta().y);
-                            let max_height = (ui.ctx().screen_rect().height() * 0.85).max(220.0);
-                            panel_height = (panel_height - pointer_delta_y).clamp(150.0, max_height);
+                            let delta_y = ui.input(|input| input.pointer.delta().y);
+                            panel_height = (panel_height - delta_y).clamp(180.0, max_height);
                             ui.ctx().data_mut(|data| {
                                 data.insert_persisted(panel_height_id, panel_height);
                             });
+                            ui.ctx().request_repaint();
                         }
 
                         let selected_entity = self.hierarchy.selected_entity;
@@ -5805,7 +5823,7 @@ impl VoodooEditorApp {
             );
             self.draw_controller_editor(ctx);
 
-            let viewport_rect = ctx.available_rect();
+            let viewport_rect = node_viewport_rect.unwrap_or_else(|| ctx.available_rect());
             let screen_rect = ctx.screen_rect();
             viewport_rect_out = Some(viewport_rect);
             screen_rect_out = Some(screen_rect);
