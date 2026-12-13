@@ -427,6 +427,8 @@ pub struct VoodooRenderer {
     sprite_atlas_view: TextureViewHandle,
     material_atlas_tex: TextureHandle,
     material_atlas_view: TextureViewHandle,
+    material_atlas_width: u32,
+    material_atlas_height: u32,
     material_atlas_sampler: SamplerHandle,
     prev_view_proj: Mat4,
     backend_path: ActiveBackendPath,
@@ -616,6 +618,8 @@ impl VoodooRenderer {
             sprite_atlas_view,
             material_atlas_tex,
             material_atlas_view,
+            material_atlas_width: 1,
+            material_atlas_height: 1,
             material_atlas_sampler,
             prev_view_proj: Mat4::IDENTITY,
             backend_path,
@@ -698,18 +702,33 @@ impl VoodooRenderer {
             return;
         }
 
-        rhi.destroy_texture_view(self.material_atlas_view);
-        rhi.destroy_texture(self.material_atlas_tex);
-        self.material_atlas_tex = rhi.create_texture(&TextureDescriptor {
-            label: "MaterialTextureAtlas",
-            width,
-            height,
-            depth_or_layers: 1,
-            mip_levels: 1,
-            format: TextureFormat::Rgba8Unorm,
-            usage: TextureUsage::SAMPLED | TextureUsage::COPY_DST,
-            dimension: TextureDimension::D2,
-        });
+        // Keep the atlas texture/view handles stable when its dimensions are unchanged.
+        // Updating pixels in place preserves the renderer's cached bind groups.
+        if width != self.material_atlas_width || height != self.material_atlas_height {
+            rhi.destroy_texture_view(self.material_atlas_view);
+            rhi.destroy_texture(self.material_atlas_tex);
+            self.material_atlas_tex = rhi.create_texture(&TextureDescriptor {
+                label: "MaterialTextureAtlas",
+                width,
+                height,
+                depth_or_layers: 1,
+                mip_levels: 1,
+                format: TextureFormat::Rgba8Unorm,
+                usage: TextureUsage::SAMPLED | TextureUsage::COPY_DST,
+                dimension: TextureDimension::D2,
+            });
+            self.material_atlas_view = rhi.create_texture_view(&TextureViewDescriptor {
+                label: "MaterialTextureAtlasView",
+                texture: self.material_atlas_tex,
+                base_mip_level: 0,
+                mip_level_count: 1,
+                base_array_layer: 0,
+                array_layer_count: 1,
+                dimension: TextureDimension::D2,
+            });
+            self.material_atlas_width = width;
+            self.material_atlas_height = height;
+        }
         rhi.write_texture_2d(
             self.material_atlas_tex,
             0,
@@ -719,15 +738,6 @@ impl VoodooRenderer {
             width * 4,
             &atlas.rgba8,
         );
-        self.material_atlas_view = rhi.create_texture_view(&TextureViewDescriptor {
-            label: "MaterialTextureAtlasView",
-            texture: self.material_atlas_tex,
-            base_mip_level: 0,
-            mip_level_count: 1,
-            base_array_layer: 0,
-            array_layer_count: 1,
-            dimension: TextureDimension::D2,
-        });
 
         for (material_id, textures) in material_sets {
             let Some(material) = self.materials.get_mut(material_id.0 as usize) else {
