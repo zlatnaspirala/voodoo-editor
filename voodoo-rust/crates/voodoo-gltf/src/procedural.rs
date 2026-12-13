@@ -572,6 +572,33 @@ mod procedural_geometry_tests {
     use super::*;
 
     #[test]
+    fn cube_and_sphere_provide_unit_uvs_for_material_texture_sampling() {
+        for (name, geometry) in [
+            ("cube", create_box(Vec3::splat(0.5))),
+            ("sphere", create_pbr_sphere(1.0, 12, 24)),
+        ] {
+            assert!(!geometry.vertices.is_empty(), "{name} must have vertices");
+            for vertex in &geometry.vertices {
+                assert!(
+                    vertex.uv.iter().all(|uv| uv.is_finite() && (0.0..=1.0).contains(uv)),
+                    "{name} contains an invalid texture UV: {:?}",
+                    vertex.uv
+                );
+            }
+            for axis in 0..2 {
+                let min = geometry.vertices.iter()
+                    .map(|vertex| vertex.uv[axis])
+                    .fold(f32::INFINITY, f32::min);
+                let max = geometry.vertices.iter()
+                    .map(|vertex| vertex.uv[axis])
+                    .fold(f32::NEG_INFINITY, f32::max);
+                assert_eq!(min, 0.0, "{name} UV axis {axis} must start at zero");
+                assert_eq!(max, 1.0, "{name} UV axis {axis} must cover the unit range");
+            }
+        }
+    }
+
+    #[test]
     fn pbr_sphere_triangles_face_outward() {
         let sphere = create_pbr_sphere(1.0, 12, 24);
         let indices = &sphere.lod_indices[0];
