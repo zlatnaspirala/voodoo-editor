@@ -660,16 +660,7 @@ impl NodeCanvasState {
                 );
             }
         });
-        ui.horizontal(|ui| {
-            let panel_height = ui.available_height();
-            ui.allocate_ui_with_layout(
-                Vec2::new(246.0, panel_height),
-                egui::Layout::top_down(egui::Align::Min),
-                |ui| self.draw_script_variables_panel(ui),
-            );
-            ui.separator();
-            ui.vertical(|ui| self.draw_canvas_area(ui, Some(assets)));
-        });
+        self.draw_canvas_area(ui, Some(assets));
     }
 
     pub fn draw(&mut self, ui: &mut egui::Ui, assets: &mut AssetRegistry) {
@@ -834,7 +825,20 @@ impl NodeCanvasState {
             });
         }
 
-        self.draw_canvas_area(ui, Some(assets));
+        if self.active_tab == GraphEditorTab::VisualScript {
+            ui.horizontal(|ui| {
+                let panel_height = ui.available_height();
+                ui.allocate_ui_with_layout(
+                    Vec2::new(246.0, panel_height),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| self.draw_script_variables_panel(ui),
+                );
+                ui.separator();
+                ui.vertical(|ui| self.draw_canvas_area(ui, Some(assets)));
+            });
+        } else {
+            self.draw_canvas_area(ui, Some(assets));
+        }
     }
 }
 
