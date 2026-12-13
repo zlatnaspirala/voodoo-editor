@@ -2971,9 +2971,6 @@ impl Drop for VoodooEditorApp {
     fn drop(&mut self) { self.stop_dedicated_server(); }
 }
 
-/// Extracts the first supported live texture path from a direct
-/// Texture Sample -> PBR Albedo connection. The UV input must be driven by
-/// the mesh UV node because the compatibility bridge uses the standard PBR UV path.
 /// Applies the graph's live base-color override without replacing the renderer material.
 /// Returns true only when the effective texture path actually changes.
 fn set_graph_base_color_texture(
@@ -2989,6 +2986,9 @@ fn set_graph_base_color_texture(
     true
 }
 
+/// Extracts the first supported live texture path from a direct
+/// Texture Sample -> PBR Albedo connection. The UV input must be driven by
+/// the mesh UV node because the compatibility bridge uses the standard PBR UV path.
 fn shader_graph_base_color_texture(
     graph: &voodoo_graph::NodeGraph<voodoo_graph::ShaderNodeKind>,
 ) -> Result<Option<String>, String> {
@@ -5861,7 +5861,8 @@ impl VoodooEditorApp {
                                     // resources. Do it only when the effective material texture
                                     // assignment changes, never for unrelated graph edits.
                                     // upload_material_texture_atlas updates existing GpuMaterial
-                                    // slots in place; no material handles or bind groups are rebuilt.
+                                    // slots in place. Stable-size atlas uploads preserve cached bind
+                                    // groups; a size change invalidates only bindings using the old view.
                                     if material_texture_changed {
                                         crate::ui::hierarchy::sync_material_texture_atlas(
                                             &mut self.renderer,
