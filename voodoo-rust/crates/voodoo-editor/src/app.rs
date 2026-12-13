@@ -6003,15 +6003,40 @@ impl VoodooEditorApp {
                                             &self.assets,
                                         );
                                     }
-                                    if let Some(texture_path) = graph_texture.as_ref().ok().and_then(|p| p.as_ref()) {
-                                        self.project.status_message = format!(
-                                            "Texture Sample applied as PBR base color on {} material slot(s): {}",
-                                            material_ids.len(), texture_path
-                                        );
+
+                                    // Constant/math graph outputs (including Mix Color) must be
+                                    // pushed into every live material slot when the graph is
+                                    // edited, not only when the material asset is first assigned.
+                                    // Texture Sample uses the dedicated atlas compatibility bridge
+                                    // above and is intentionally excluded from CPU evaluation.
+                                    let graph_texture_path = graph_texture.as_ref().ok()
+                                        .and_then(|path| path.as_deref());
+                                    if graph_texture_path.is_none() {
+                                        let mut graph_apply_error = None;
+                                        for material_id in material_ids.iter().copied() {
+                                            if let Err(error) = apply_static_material_graph(
+                                                &mut self.renderer,
+                                                rhi,
+                                                material_id,
+                                                &self.node_canvas.shader_graph,
+                                            ) {
+                                                graph_apply_error.get_or_insert(error);
+                                            }
+                                        }
+                                        if let Some(error) = graph_apply_error {
+                                            self.project.status_message = format!(
+                                                "Saved material graph, but live PBR output was not applied: {error}"
+                                            );
+                                        } else {
+                                            self.project.status_message = format!(
+                                                "Material graph applied to {} live material slot(s)",
+                                                material_ids.len()
+                                            );
+                                        }
                                     } else {
                                         self.project.status_message = format!(
-                                            "Texture Sample disconnected; restored original material texture on {} slot(s)",
-                                            material_ids.len()
+                                            "Texture Sample applied as PBR base color on {} material slot(s): {}",
+                                            material_ids.len(), graph_texture_path.unwrap_or_default()
                                         );
                                     }
                                 }
