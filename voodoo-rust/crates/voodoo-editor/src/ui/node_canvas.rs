@@ -638,6 +638,18 @@ impl NodeCanvasState {
                                     ui.weak("Nested objects, arrays and null are supported.");
                                 }
                             }
+                            ScriptValue::Null => {
+                                ui.horizontal(|ui| {
+                                    ui.label("Default");
+                                    ui.weak("null");
+                                });
+                            }
+                            ScriptValue::Array(values) => {
+                                ui.horizontal(|ui| {
+                                    ui.label("Default array");
+                                    ui.weak(format!("{} item(s)", values.len()));
+                                });
+                            }
                         }
                     });
                     ui.add_space(3.0);
