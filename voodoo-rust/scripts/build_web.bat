@@ -44,8 +44,10 @@ if exist "%EMSCRIPTEN_BIN%\emar.exe" (
     set "EMAR=%EMSCRIPTEN_BIN%\emar.exe"
 ) else if exist "%EMSCRIPTEN_BIN%\emar.bat" (
     set "EMAR=%EMSCRIPTEN_BIN%\emar.bat"
+) else if exist "%LLVM_BIN%\llvm-ar.exe" (
+    set "EMAR=%LLVM_BIN%\llvm-ar.exe"
 ) else (
-    echo [ERROR] Emscripten archiver not found under "%EMSCRIPTEN_BIN%".
+    echo [ERROR] Neither emar nor llvm-ar was found in the Emscripten SDK.
     exit /b 1
 )
 
