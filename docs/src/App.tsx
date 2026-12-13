@@ -76,7 +76,7 @@ export default function App() {
   const topBarPages: DocPageId[] = ['general', 'install', 'platforms', 'core-api', 'scripting'];
 
   return (
-    <div className="min-h-screen flex flex-col bg-zinc-50 dark:bg-[#070b08] text-zinc-900 dark:text-zinc-100 hacker-grid-bg">
+    <div className="min-h-screen flex flex-col bg-black text-zinc-100 hacker-grid-bg">
       {/* Compact sticky top bar (48px mobile / 56px desktop -> <8% mobile viewport height) */}
       <header className="sticky top-0 z-30 h-12 sm:h-14 border-b border-zinc-200 dark:border-emerald-950/80 bg-white/95 dark:bg-[#070b08]/95 backdrop-blur">
         <div className="max-w-[1440px] mx-auto h-full px-3.5 sm:px-6 flex items-center justify-between gap-4 sm:gap-8">
@@ -135,6 +135,10 @@ export default function App() {
           </button>
         </div>
       </header>
+
+      <div className="border-b border-amber-950 bg-black px-3.5 py-1.5 text-center text-[10px] sm:text-[11px] font-mono tracking-wide text-amber-200">
+        PROJECT STATUS · 0.2 BETA / WIP · CRATE MANIFESTS 0.1.0 · PLATFORM SUPPORT VARIES BY BACKEND
+      </div>
 
       {/* Mobile slide-down full chapter drawer */}
       {mobileMenuOpen && (

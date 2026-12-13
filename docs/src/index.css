@@ -2,6 +2,11 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 @layer base {
+  html, body, #root {
+    min-height: 100%;
+    background-color: #000;
+  }
+
   body {
     font-family: 'DM Sans', system-ui, -apple-system, sans-serif;
   }
@@ -19,12 +24,13 @@
 }
 
 .hacker-grid-bg {
-  background-image: radial-gradient(rgba(16, 185, 129, 0.1) 1px, transparent 1px);
-  background-size: 20px 20px;
+  background-color: #000;
+  background-image: none;
 }
 
 .dark .hacker-grid-bg {
-  background-image: radial-gradient(rgba(52, 211, 153, 0.08) 1px, transparent 1px);
+  background-color: #000;
+  background-image: none;
 }
 
 .no-scrollbar::-webkit-scrollbar {

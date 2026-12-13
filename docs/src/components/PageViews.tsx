@@ -58,7 +58,7 @@ net.set_entity_sync(
     20.0,  // rate_hz
 );
 
-// One-shot delta emits (over WebRTC DataChannel):
+// One-shot delta emits are sent through the target's configured transport:
 net.emit_material(hero_slot, Vec3::new(0.15, 0.95, 0.45), 1.0, 0.75, 0.2, Vec3::ZERO);
 net.emit_sprite_anim(hero_slot, true, 8, 8, 12.0, false);`;
 
@@ -75,7 +75,7 @@ export function GeneralOverviewPage({ onNavigate }: PageNavProps) {
           <span aria-hidden="true">/</span>
           <span>RUST EDITION 2024</span>
           <span aria-hidden="true">/</span>
-          <span>11 CRATES</span>
+          <span>13 CRATES</span>
           <span aria-hidden="true">/</span>
           <span>WEBGPU + WEBGL2 + NATIVE</span>
         </div>
@@ -85,14 +85,19 @@ export function GeneralOverviewPage({ onNavigate }: PageNavProps) {
         </h1>
 
         <p className="text-xs sm:text-sm text-zinc-600 dark:text-zinc-300 leading-relaxed max-w-3xl">
-          General project name <strong>Voodoo Rust</strong> (crate &amp; CLI alias <span className="font-mono text-emerald-700 dark:text-emerald-400">voodoo</span>): single-source pure-Rust 3D scene graph, core non-physics <span className="font-mono text-emerald-700 dark:text-emerald-400">kinematicCustomSystem</span> AABB solver, dual-backend RHI (Vulkan/DX12/Metal/GLES3 + Emscripten WebGPU with WebGL 2.0 Android TV fallback), GPU-driven Forward+ PBR, Jolt Physics + XPBD softbodies, register Visual Script VM, and WebRTC DataChannel replication.
+          Voodoo Rust is labeled version 0.2 beta and remains work in progress (the Rust crate manifests currently use version 0.1.0). The workspace includes a pure-Rust scene graph and AABB kinematics, GPU-driven renderer, optional Jolt integration, visual scripting, runtime UI, and platform-specific networking. Native clients use WebSocket transport; the Emscripten bridge supports WebRTC DataChannels. Target support depends on the backend and platform toolchain.
         </p>
+
+        <div className="rounded border border-amber-900/70 bg-black px-3 py-2 text-xs leading-relaxed text-amber-200">
+          <strong className="font-mono">PROJECT STATUS · 0.2 BETA / WIP</strong>
+          <span className="ml-2 text-zinc-300">The CI workflow builds Linux, Windows, macOS, Android, Android TV, Raspberry Pi, and Emscripten targets. Other listed platform guides are build paths and may need additional validation on their target hardware.</span>
+        </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-4 border border-zinc-200 dark:border-emerald-950/80 rounded divide-y sm:divide-y-0 sm:divide-x divide-zinc-200 dark:divide-emerald-950/70 bg-zinc-50 dark:bg-[#070b08]">
           <div className="p-3">
             <div className="text-[11px] font-mono text-zinc-500 dark:text-zinc-400">Workspace</div>
             <div className="text-base sm:text-lg font-display font-bold tabular-nums text-zinc-900 dark:text-emerald-400">
-              11 Crates
+              13 Crates
             </div>
           </div>
           <div className="p-3">
@@ -162,7 +167,7 @@ export function GeneralOverviewPage({ onNavigate }: PageNavProps) {
 
       <div className="space-y-3">
         <h2 className="font-display text-base sm:text-xl font-bold text-zinc-900 dark:text-zinc-100">
-          03. Workspace Crate Map (11 Modules)
+          03. Workspace Crate Map (13 Crates)
         </h2>
 
         {/* Mobile compact list */}
@@ -634,7 +639,9 @@ export function PlatformsPage() {
   );
 }
 
-const CORE_CRATE_IDS = ['voodoo-core', 'voodoo-rhi', 'voodoo-gltf', 'voodoo-render'];
+const CORE_CRATE_IDS = [
+  'voodoo-core', 'voodoo-rhi', 'voodoo-gltf', 'voodoo-render', 'voodoo-ui', 'voodoo-runtime',
+];
 
 export function CoreApiPage() {
   const [crateFilter, setCrateFilter] = useState<string>('all');
@@ -670,6 +677,9 @@ export function CoreApiPage() {
 
   return (
     <div className="space-y-5 sm:space-y-6">
+      <div className="rounded border border-amber-900/70 bg-black px-3 py-2 text-xs text-amber-200">
+        API status: version 0.2 beta / work in progress. This overview tracks the workspace source; signatures and target support can change between revisions.
+      </div>
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-lg border border-zinc-200 dark:border-emerald-950/70 bg-white dark:bg-[#0b120d] p-3 sm:p-4">
         <div className="flex flex-wrap gap-1.5">
           {['all', ...CORE_CRATE_IDS].map((id) => {
