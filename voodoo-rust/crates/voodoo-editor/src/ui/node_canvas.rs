@@ -63,6 +63,7 @@ pub struct NodeCanvasState {
     pub shader_graph: NodeGraph<ShaderNodeKind>,
     pub script_graph: NodeGraph<ScriptNodeKind>,
     pub script_variables: Vec<ScriptVariable>,
+    pub next_script_variable_id: u64,
     object_json_drafts: HashMap<u64, String>,
     pub validation: WgslValidationReport,
     pub compiled_script: CompiledProgram,
@@ -108,6 +109,7 @@ impl Default for NodeCanvasState {
             shader_graph,
             script_graph,
             script_variables: Vec::new(),
+            next_script_variable_id: 1,
             object_json_drafts: HashMap::new(),
             validation,
             compiled_script,
@@ -179,8 +181,14 @@ impl NodeCanvasState {
         self.recompile_script();
     }
 
-    pub fn set_script_variables(&mut self, variables: Vec<ScriptVariable>) {
+    pub fn set_script_variables(&mut self, variables: Vec<ScriptVariable>, next_id: u64) {
         self.script_variables = variables;
+        let minimum_next_id = self.script_variables.iter()
+            .map(|variable| variable.id)
+            .max()
+            .unwrap_or(0)
+            .saturating_add(1);
+        self.next_script_variable_id = next_id.max(minimum_next_id).max(1);
         self.object_json_drafts.clear();
     }
 
@@ -517,11 +525,8 @@ impl NodeCanvasState {
         ui.heading("Variables");
         ui.label("Project-level Visual Script data");
         if ui.button("+ Add Variable").clicked() {
-            let id = self.script_variables.iter()
-                .map(|variable| variable.id)
-                .max()
-                .unwrap_or(0)
-                .saturating_add(1);
+            let id = self.next_script_variable_id.max(1);
+            self.next_script_variable_id = id.saturating_add(1);
             let base_name = format!("Variable{id}");
             let mut name = base_name.clone();
             let mut suffix = 2_u32;
