@@ -2025,7 +2025,219 @@ impl<'a> EngineScriptHost for AppScriptHost<'a> {
         } else {
             self.controllers.cinematic.stop();
         }
+
+        // Preserve the current view when entering a movement controller.
+        if matches!(next, ControllerKind::FirstPerson | ControllerKind::FlyMachine) {
+            self.controllers.fps.feet_pos =
+                self.scene.camera.position - Vec3::Y * self.controllers.fps.eye_height;
+            self.controllers.fps.vel = Vec3::ZERO;
+        }
         self.controllers.active = next;
+    }
+
+    fn open_controller_editor(&mut self, kind: ControllerKind) {
+        self.controller_editor_kind = kind;
+        self.show_controller_editor = true;
+    }
+
+    fn draw_controller_editor(&mut self, ctx: &egui::Context) {
+        if !self.show_controller_editor {
+            return;
+        }
+
+        let mut open = self.show_controller_editor;
+        egui::Window::new("Player Controller Settings")
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(true)
+            .default_size(egui::vec2(520.0, 560.0))
+            .show(ctx, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    for (kind, label) in [
+                        (ControllerKind::Orbit, "Orbit"),
+                        (ControllerKind::FirstPerson, "FPS"),
+                        (ControllerKind::ThirdPerson, "Third Person"),
+                        (ControllerKind::FlyMachine, "Fly Machine"),
+                        (ControllerKind::Platformer2D, "Platformer 2D"),
+                        (ControllerKind::Ortho2D, "Ortho 2D"),
+                        (ControllerKind::Cinematic, "Cinematic"),
+                    ] {
+                        if ui.selectable_label(self.controller_editor_kind == kind, label).clicked() {
+                            self.controller_editor_kind = kind;
+                        }
+                    }
+                });
+                ui.separator();
+
+                let mut changed = false;
+                match self.controller_editor_kind {
+                    ControllerKind::Orbit => {
+                        ui.heading("Orbit Camera");
+                        ui.label("Camera rotation and orbit target.");
+                        changed |= ui.add(egui::Slider::new(&mut self.controllers.orbit.yaw, -std::f32::consts::PI..=std::f32::consts::PI).text("Yaw")).changed();
+                        changed |= ui.add(egui::Slider::new(&mut self.controllers.orbit.pitch, -1.55..=1.55).text("Pitch")).changed();
+                        changed |= ui.add(egui::Slider::new(&mut self.controllers.orbit.distance, 0.5..=100.0).text("Distance")).changed();
+                        ui.horizontal(|ui| {
+                            ui.label("Target");
+                            for axis in 0..3 {
+                                changed |= ui.add(egui::DragValue::new(&mut self.controllers.orbit.target[axis]).speed(0.05)).changed();
+                            }
+                        });
+                    }
+                    ControllerKind::FirstPerson => {
+                        ui.heading("First Person Controller");
+                        changed |= ui.add(egui::Slider::new(&mut self.controllers.fps.walk_speed, 0.5..=20.0).text("Walk speed")).changed();
+                        changed |= ui.add(egui::Slider::new(&mut self.controllers.fps.sprint_mult, 1.0..=3.5).text("Sprint multiplier")).changed();
+                        changed |= ui.add(egui::Slider::new(&mut self.controllers.fps.eye_height, 0.5..=3.0).text("Eye height")).changed();
+                        changed |= ui.add(egui::Slider::new(&mut self.controllers.fps.radius, 0.1..=1.5).text("Collision radius")).changed();
+                        changed |= ui.add(egui::Slider::new(&mut self.controllers.fps.jump_speed, 0.0..=18.0).text("Jump speed")).changed();
+                        changed |= ui.add(egui::Slider::new(&mut self.controllers.fps.gravity, -40.0..=-1.0).text("Gravity")).changed();
+                        ui.horizontal(|ui| {
+                            ui.label("Feet position");
+                            for axis in 0..3 {
+                                changed |= ui.add(egui::DragValue::new(&mut self.controllers.fps.feet_pos[axis]).speed(0.05)).changed();
+                            }
+                        });
+                    }
+                    ControllerKind::ThirdPerson => {
+                        ui.heading("Third Person Controller");
+                        ui.label("Follow camera uses the scene controller entity when one is assigned.");
+                        changed |= ui.add(egui::Slider::new(&mut self.controllers.orbit.yaw, -std::f32::consts::PI..=std::f32::consts::PI).text("Yaw")).changed();
+                        changed |= ui.add(egui::Slider::new(&mut self.controllers.orbit.pitch, -1.45..=1.45).text("Pitch")).changed();
+                        changed |= ui.add(egui::Slider::new(&mut self.controllers.orbit.distance, 3.0..=30.0).text("Follow distance")).changed();
+                        ui.horizontal(|ui| {
+                            ui.label("Fallback target");
+                            for axis in 0..3 {
+                                changed |= ui.add(egui::DragValue::new(&mut self.controllers.orbit.target[axis]).speed(0.05)).changed();
+                            }
+                        });
+                    }
+                    ControllerKind::FlyMachine => {
+                        ui.heading("Fly Machine Controller");
+                        changed |= ui.add(egui::Slider::new(&mut self.controllers.fps.walk_speed, 0.5..=30.0).text("Flight speed")).changed();
+                        changed |= ui.add(egui::Slider::new(&mut self.controllers.orbit.yaw, -std::f32::consts::PI..=std::f32::consts::PI).text("Yaw")).changed();
+                        changed |= ui.add(egui::Slider::new(&mut self.controllers.orbit.pitch, -1.55..=1.55).text("Pitch")).changed();
+                        ui.horizontal(|ui| {
+                            ui.label("Position");
+                            for axis in 0..3 {
+                                changed |= ui.add(egui::DragValue::new(&mut self.controllers.fps.feet_pos[axis]).speed(0.05)).changed();
+                            }
+                        });
+                    }
+                    ControllerKind::Platformer2D | ControllerKind::Ortho2D => {
+                        ui.heading(if self.controller_editor_kind == ControllerKind::Platformer2D { "Platformer 2D Controller" } else { "Orthographic 2D Controller" });
+                        changed |= ui.add(egui::Slider::new(&mut self.controllers.ortho_height, 1.0..=80.0).text("Orthographic view height")).changed();
+                        ui.horizontal(|ui| {
+                            ui.label("Camera target");
+                            for axis in 0..3 {
+                                changed |= ui.add(egui::DragValue::new(&mut self.controllers.orbit.target[axis]).speed(0.05)).changed();
+                            }
+                        });
+                    }
+                    ControllerKind::Cinematic => {
+                        ui.heading("Cinematic Camera Path");
+                        changed |= ui.add(egui::Slider::new(&mut self.controllers.cinematic.path.duration_sec, 0.5..=60.0).text("Duration (sec)")).changed();
+                        ui.horizontal(|ui| {
+                            ui.label("Interpolation");
+                            egui::ComboBox::from_id_salt("cinematic_editor_interpolation")
+                                .selected_text(match self.controllers.cinematic.path.interpolation {
+                                    crate::input::CameraPathInterpolation::Linear => "Linear",
+                                    crate::input::CameraPathInterpolation::CatmullRom => "Catmull-Rom",
+                                })
+                                .show_ui(ui, |ui| {
+                                    changed |= ui.selectable_value(&mut self.controllers.cinematic.path.interpolation, crate::input::CameraPathInterpolation::Linear, "Linear").changed();
+                                    changed |= ui.selectable_value(&mut self.controllers.cinematic.path.interpolation, crate::input::CameraPathInterpolation::CatmullRom, "Catmull-Rom").changed();
+                                });
+                        });
+                        ui.horizontal(|ui| {
+                            ui.label("Playback");
+                            egui::ComboBox::from_id_salt("cinematic_editor_loop")
+                                .selected_text(match self.controllers.cinematic.path.loop_mode {
+                                    crate::input::CameraPathLoopMode::Once => "Once",
+                                    crate::input::CameraPathLoopMode::Loop => "Loop",
+                                    crate::input::CameraPathLoopMode::PingPong => "Ping-Pong",
+                                })
+                                .show_ui(ui, |ui| {
+                                    changed |= ui.selectable_value(&mut self.controllers.cinematic.path.loop_mode, crate::input::CameraPathLoopMode::Once, "Once").changed();
+                                    changed |= ui.selectable_value(&mut self.controllers.cinematic.path.loop_mode, crate::input::CameraPathLoopMode::Loop, "Loop").changed();
+                                    changed |= ui.selectable_value(&mut self.controllers.cinematic.path.loop_mode, crate::input::CameraPathLoopMode::PingPong, "Ping-Pong").changed();
+                                });
+                        });
+                        ui.horizontal(|ui| {
+                            if ui.button("Add Current Camera Pose").clicked() {
+                                self.controllers.cinematic.add_current_pose(self.scene.camera.position, self.scene.camera.forward, self.scene.camera.fov_y_rad);
+                                changed = true;
+                            }
+                            if ui.button("Clear Path").clicked() {
+                                self.controllers.cinematic.path.keyframes.clear();
+                                self.controllers.cinematic.stop();
+                                changed = true;
+                            }
+                        });
+                        let mut remove_keyframe = None;
+                        egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
+                            for (index, keyframe) in self.controllers.cinematic.path.keyframes.iter_mut().enumerate() {
+                                ui.collapsing(format!("Keyframe {}", index + 1), |ui| {
+                                    ui.horizontal(|ui| {
+                                        ui.label("Position");
+                                        for axis in 0..3 {
+                                            if ui.add(egui::DragValue::new(&mut keyframe.position[axis]).speed(0.05)).changed() { changed = true; }
+                                        }
+                                    });
+                                    ui.horizontal(|ui| {
+                                        ui.label("Look At");
+                                        for axis in 0..3 {
+                                            if ui.add(egui::DragValue::new(&mut keyframe.look_at[axis]).speed(0.05)).changed() { changed = true; }
+                                        }
+                                    });
+                                    if ui.add(egui::Slider::new(&mut keyframe.fov_deg, 10.0..=120.0).text("FOV")).changed() { changed = true; }
+                                    if ui.small_button("Remove Keyframe").clicked() { remove_keyframe = Some(index); }
+                                });
+                            }
+                        });
+                        if let Some(index) = remove_keyframe {
+                            self.controllers.cinematic.path.keyframes.remove(index);
+                            changed = true;
+                        }
+                        ui.horizontal(|ui| {
+                            if ui.button("▶ Play Path").clicked() {
+                                self.controllers.cinematic.play();
+                                if self.controllers.cinematic.playing {
+                                    self.controllers.active = ControllerKind::Cinematic;
+                                }
+                            }
+                            if ui.button("■ Stop Path").clicked() {
+                                self.controllers.cinematic.stop();
+                                if self.controllers.active == ControllerKind::Cinematic {
+                                    self.controllers.active = ControllerKind::Orbit;
+                                }
+                            }
+                        });
+                        ui.label(format!("{} keyframes", self.controllers.cinematic.path.keyframes.len()));
+                    }
+                }
+
+                ui.separator();
+                ui.horizontal(|ui| {
+                    if ui.button("Use This Controller").clicked() {
+                        self.switch_controller(match self.controller_editor_kind {
+                            ControllerKind::Orbit => "orbit",
+                            ControllerKind::FirstPerson => "fps",
+                            ControllerKind::ThirdPerson => "thirdperson",
+                            ControllerKind::FlyMachine => "fly",
+                            ControllerKind::Platformer2D => "platformer",
+                            ControllerKind::Ortho2D => "ortho",
+                            ControllerKind::Cinematic => "cinematic",
+                        });
+                    }
+                    ui.label(format!("Active: {:?}", self.controllers.active));
+                });
+                if changed {
+                    self.project.dirty = true;
+                    self.has_uncommitted_edit = true;
+                }
+            });
+        self.show_controller_editor = open;
     }
 
     fn set_sprite_anim(
@@ -2891,6 +3103,8 @@ pub struct VoodooEditorApp {
     pub hierarchy_hidden_entities: HashSet<EntityId>,
     pub keys: KeyboardState,
     pub controllers: ControllerRuntime,
+    show_controller_editor: bool,
+    controller_editor_kind: ControllerKind,
     pub show_panels: bool,
     pub show_hierarchy: bool,
     pub show_render_panel: bool,
@@ -3552,6 +3766,8 @@ impl VoodooEditorApp {
             hierarchy_hidden_entities: HashSet::new(),
             keys: KeyboardState::default(),
             controllers: ControllerRuntime::default(),
+            show_controller_editor: false,
+            controller_editor_kind: ControllerKind::Orbit,
             show_panels: true,
             show_hierarchy: true,
             show_render_panel: true,
@@ -4414,163 +4630,58 @@ impl VoodooEditorApp {
                             ui.separator();
                             ui.label(&self.dedicated_server_status);
                         });
-                        ui.menu_button("Controllers", |ui| {
-                            for (mode, label) in [
-                                (ControllerKind::FirstPerson, "FirstPerson"),
-                                (ControllerKind::ThirdPerson, "ThirdPerson"),
-                                (ControllerKind::FlyMachine, "FlyMachine"),
-                                (ControllerKind::Platformer2D, "Platformer (pseudo 2D)"),
-                                (ControllerKind::Cinematic, "Cinematic Camera"),
+                        ui.menu_button("Select Player Controller", |ui| {
+                            for (mode, label, key) in [
+                                (ControllerKind::Orbit, "Orbit", "orbit"),
+                                (ControllerKind::FirstPerson, "First Person (FPS)", "fps"),
+                                (ControllerKind::ThirdPerson, "Third Person", "thirdperson"),
+                                (ControllerKind::FlyMachine, "Fly Machine", "fly"),
+                                (ControllerKind::Platformer2D, "Platformer 2D", "platformer"),
+                                (ControllerKind::Ortho2D, "Ortho 2D", "ortho"),
+                                (ControllerKind::Cinematic, "Cinematic Camera", "cinematic"),
                             ] {
                                 if ui.selectable_label(self.controllers.active == mode, label).clicked() {
-                                    if mode == ControllerKind::FirstPerson || mode == ControllerKind::FlyMachine {
-                                        self.controllers.fps.feet_pos = self.scene.camera.position - Vec3::Y * self.controllers.fps.eye_height;
-                                        self.controllers.fps.vel = Vec3::ZERO;
-                                    }
-                                    if mode == ControllerKind::Cinematic {
-                                        self.controllers.cinematic.play();
-                                        if !self.controllers.cinematic.playing {
-                                            ui.label("Add at least two keyframes first.");
-                                            continue;
-                                        }
-                                    } else {
-                                        self.controllers.cinematic.stop();
-                                    }
-                                    self.controllers.active = mode;
+                                    self.switch_controller(key);
+                                    ui.close_menu();
+                                }
+                            }
+                            if self.controllers.active == ControllerKind::Cinematic && !self.controllers.cinematic.playing {
+                                ui.separator();
+                                ui.small("Cinematic needs at least two keyframes.");
+                            }
+                        });
+                        ui.menu_button("Edit Controller", |ui| {
+                            for (mode, label) in [
+                                (ControllerKind::Orbit, "Orbit Settings…"),
+                                (ControllerKind::FirstPerson, "FPS Settings…"),
+                                (ControllerKind::ThirdPerson, "Third Person Settings…"),
+                                (ControllerKind::FlyMachine, "Fly Machine Settings…"),
+                                (ControllerKind::Platformer2D, "Platformer 2D Settings…"),
+                                (ControllerKind::Ortho2D, "Ortho 2D Settings…"),
+                                (ControllerKind::Cinematic, "Cinematic Camera Path…"),
+                            ] {
+                                if ui.button(label).clicked() {
+                                    self.open_controller_editor(mode);
                                     ui.close_menu();
                                 }
                             }
                             ui.separator();
-                            ui.label("Cinematic Camera Path");
-                            if ui.add(egui::Slider::new(
-                                &mut self.controllers.cinematic.path.duration_sec,
-                                0.5..=60.0,
-                            ).text("Duration (sec)")).changed() {
-                                self.project.dirty = true;
-                            }
-                            ui.horizontal(|ui| {
-                                ui.label("Interpolation");
-                                egui::ComboBox::from_id_salt("cinematic_interpolation")
-                                    .selected_text(match self.controllers.cinematic.path.interpolation {
-                                        crate::input::CameraPathInterpolation::Linear => "Linear",
-                                        crate::input::CameraPathInterpolation::CatmullRom => "Catmull-Rom",
-                                    })
-                                    .show_ui(ui, |ui| {
-                                        if ui.selectable_value(&mut self.controllers.cinematic.path.interpolation, crate::input::CameraPathInterpolation::CatmullRom, "Catmull-Rom").changed() {
-                                            self.project.dirty = true;
-                                        }
-                                        if ui.selectable_value(&mut self.controllers.cinematic.path.interpolation, crate::input::CameraPathInterpolation::Linear, "Linear").changed() {
-                                            self.project.dirty = true;
-                                        }
-                                    });
-                            });
-                            ui.horizontal(|ui| {
-                                ui.label("Playback");
-                                egui::ComboBox::from_id_salt("cinematic_loop_mode")
-                                    .selected_text(match self.controllers.cinematic.path.loop_mode {
-                                        crate::input::CameraPathLoopMode::Once => "Once",
-                                        crate::input::CameraPathLoopMode::Loop => "Loop",
-                                        crate::input::CameraPathLoopMode::PingPong => "Ping-Pong",
-                                    })
-                                    .show_ui(ui, |ui| {
-                                        if ui.selectable_value(&mut self.controllers.cinematic.path.loop_mode, crate::input::CameraPathLoopMode::Once, "Once").changed() {
-                                            self.project.dirty = true;
-                                        }
-                                        if ui.selectable_value(&mut self.controllers.cinematic.path.loop_mode, crate::input::CameraPathLoopMode::Loop, "Loop").changed() {
-                                            self.project.dirty = true;
-                                        }
-                                        if ui.selectable_value(&mut self.controllers.cinematic.path.loop_mode, crate::input::CameraPathLoopMode::PingPong, "Ping-Pong").changed() {
-                                            self.project.dirty = true;
-                                        }
-                                    });
-                            });
-                            ui.horizontal(|ui| {
-                                if ui.button("Add Current Camera Pose").clicked() {
-                                    self.controllers.cinematic.add_current_pose(
-                                        self.scene.camera.position,
-                                        self.scene.camera.forward,
-                                        self.scene.camera.fov_y_rad,
-                                    );
-                                    self.project.dirty = true;
-                                }
-                                if ui.button("Clear Path").clicked() {
-                                    self.controllers.cinematic.path.keyframes.clear();
-                                    self.controllers.cinematic.stop();
-                                    self.project.dirty = true;
-                                }
-                            });
-                            let mut remove_keyframe = None;
-                            for (index, keyframe) in self.controllers.cinematic.path.keyframes.iter_mut().enumerate() {
-                                ui.collapsing(format!("Keyframe {}", index + 1), |ui| {
-                                    ui.horizontal(|ui| {
-                                        ui.label("Position");
-                                        for axis in 0..3 {
-                                            if ui.add(egui::DragValue::new(&mut keyframe.position[axis]).speed(0.05)).changed() {
-                                                self.project.dirty = true;
-                                            }
-                                        }
-                                    });
-                                    ui.horizontal(|ui| {
-                                        ui.label("Look At");
-                                        for axis in 0..3 {
-                                            if ui.add(egui::DragValue::new(&mut keyframe.look_at[axis]).speed(0.05)).changed() {
-                                                self.project.dirty = true;
-                                            }
-                                        }
-                                    });
-                                    if ui.add(egui::Slider::new(&mut keyframe.fov_deg, 10.0..=120.0).text("FOV")).changed() {
-                                        self.project.dirty = true;
-                                    }
-                                    if ui.small_button("Remove Keyframe").clicked() {
-                                        remove_keyframe = Some(index);
-                                    }
-                                });
-                            }
-                            if let Some(index) = remove_keyframe {
-                                self.controllers.cinematic.path.keyframes.remove(index);
-                                self.project.dirty = true;
-                            }
-                            ui.label(format!("{} keyframes", self.controllers.cinematic.path.keyframes.len()));
-                            ui.horizontal(|ui| {
-                                if ui.button("Play Path").clicked() {
-                                    self.controllers.cinematic.play();
-                                    if self.controllers.cinematic.playing {
-                                        self.controllers.active = ControllerKind::Cinematic;
-                                    }
-                                }
-                                if ui.button("Stop Path").clicked() {
-                                    self.controllers.cinematic.stop();
-                                    if self.controllers.active == ControllerKind::Cinematic {
-                                        self.controllers.active = ControllerKind::Orbit;
-                                    }
-                                }
-                            });
-                            ui.separator();
-                            let ctrl_entry = self
-                                .entity_sub_scripts
-                                .iter()
+                            let ctrl_entry = self.entity_sub_scripts.iter()
                                 .find(|(_, ss)| ss.is_controller)
                                 .map(|(eid, ss)| (*eid, ss.clone()));
                             if let Some((ctrl_eid, ctrl_ss)) = ctrl_entry {
-                                let c_name = self
-                                    .scene
-                                    .entities
-                                    .get(ctrl_eid)
-                                    .map(|m| m.name.clone())
+                                let c_name = self.scene.entities.get(ctrl_eid)
+                                    .map(|meta| meta.name.clone())
                                     .unwrap_or_else(|| "Controller".into());
-                                ui.colored_label(
-                                    egui::Color32::from_rgb(80, 220, 120),
-                                    format!("🎮 Controller: {c_name}"),
-                                );
-                                if ui.button("Open Controller Sub-Script").clicked() {
+                                ui.label(format!("Scene controller: {c_name}"));
+                                if ui.button("Open Scene Controller Sub-Script").clicked() {
                                     self.subscript_window.open_for_entity(ctrl_eid, &ctrl_ss);
                                     ui.close_menu();
                                 }
                             } else {
-                                ui.label("No entity marked as Controller.");
-                                ui.small("Select an entity & click 'Create My Own Sub-Script' -> 'Mark as Controller'.");
+                                ui.small("No scene entity is marked as Controller.");
                             }
-                        });
+                        }); });
                     });
 
                     ui.menu_button("Packages", |ui| {
@@ -5635,6 +5746,7 @@ impl VoodooEditorApp {
                 &mut self.entity_physics_desc,
                 &self.mesh_buckets,
             );
+            self.draw_controller_editor(ctx);
 
             let viewport_rect = ctx.available_rect();
             let screen_rect = ctx.screen_rect();
