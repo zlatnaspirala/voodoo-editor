@@ -740,7 +740,7 @@ mod static_material_graph_tests {
         assert!(!wgsl.contains("textureSample("));
         assert!(!wgsl.contains("tex_"));
         assert!(!wgsl.contains("samp_"));
-        assert!(wgsl.contains("return CustomSurface(vec3<f32>(0.8, 0.8, 0.8)"));
+        assert!(wgsl.contains("return CustomSurface(vec3<f32>(0.800000, 0.800000, 0.800000)"));
         assert!(shader_graph_texture_bindings(&graph).is_empty());
         assert!(graph.node(output).is_some());
     }
