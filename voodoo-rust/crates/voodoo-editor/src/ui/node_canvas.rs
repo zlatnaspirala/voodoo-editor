@@ -1,7 +1,9 @@
 use crate::assets::{AssetEntry, AssetKind, AssetRegistry};
 use egui::{Color32, Pos2, Rect, Stroke, Vec2};
+use std::collections::HashMap;
 use voodoo_graph::{
     CompiledProgram, NodeGraph, NodeId, PinDefault, PinType, ScriptNodeCategory, ScriptNodeKind,
+    ScriptValue, ScriptVariable, ScriptVariableType,
     ShaderNodeKind, WgslValidationReport, add_script_node, add_shader_node,
     compile_shader_graph_wgsl, compile_visual_script, default_material_shader_graph,
     demo_shader_graph, demo_visual_script,
@@ -60,6 +62,8 @@ pub struct NodeCanvasState {
     pub active_tab: GraphEditorTab,
     pub shader_graph: NodeGraph<ShaderNodeKind>,
     pub script_graph: NodeGraph<ScriptNodeKind>,
+    pub script_variables: Vec<ScriptVariable>,
+    object_json_drafts: HashMap<u64, String>,
     pub validation: WgslValidationReport,
     pub compiled_script: CompiledProgram,
     pub script_running: bool,
@@ -103,6 +107,8 @@ impl Default for NodeCanvasState {
             active_tab: GraphEditorTab::VisualScript,
             shader_graph,
             script_graph,
+            script_variables: Vec::new(),
+            object_json_drafts: HashMap::new(),
             validation,
             compiled_script,
             script_running: false,
@@ -171,6 +177,11 @@ impl NodeCanvasState {
         self.selected_node = None;
         self.pending_output_pin = None;
         self.recompile_script();
+    }
+
+    pub fn set_script_variables(&mut self, variables: Vec<ScriptVariable>) {
+        self.script_variables = variables;
+        self.object_json_drafts.clear();
     }
 
     pub fn set_shader_graph(&mut self, graph: NodeGraph<ShaderNodeKind>) {
@@ -501,6 +512,143 @@ impl NodeCanvasState {
         }
     }
 
+    fn draw_script_variables_panel(&mut self, ui: &mut egui::Ui) {
+        ui.set_min_width(238.0);
+        ui.heading("Variables");
+        ui.label("Project-level Visual Script data");
+        if ui.button("+ Add Variable").clicked() {
+            let id = self.script_variables.iter()
+                .map(|variable| variable.id)
+                .max()
+                .unwrap_or(0)
+                .saturating_add(1);
+            let base_name = format!("Variable{id}");
+            let mut name = base_name.clone();
+            let mut suffix = 2_u32;
+            while self.script_variables.iter().any(|variable| variable.name == name) {
+                name = format!("{base_name}_{suffix}");
+                suffix = suffix.saturating_add(1);
+            }
+            self.script_variables.push(ScriptVariable::new(
+                id,
+                name,
+                ScriptVariableType::Number,
+            ));
+            self.modified = true;
+        }
+
+        ui.separator();
+        let variables = &mut self.script_variables;
+        let drafts = &mut self.object_json_drafts;
+        let mut changed = false;
+        let mut remove_id = None;
+        egui::ScrollArea::vertical()
+            .id_salt("visual_script_variables_panel")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                if variables.is_empty() {
+                    ui.weak("No variables yet. Add one to define shared script data.");
+                }
+                for variable in variables.iter_mut() {
+                    ui.group(|ui| {
+                        ui.horizontal(|ui| {
+                            if ui.add(
+                                egui::TextEdit::singleline(&mut variable.name)
+                                    .desired_width(105.0)
+                                    .hint_text("Variable name"),
+                            ).changed() {
+                                changed = true;
+                            }
+                            let type_label = match variable.ty {
+                                ScriptVariableType::Number => "Number",
+                                ScriptVariableType::Boolean => "Boolean",
+                                ScriptVariableType::String => "String",
+                                ScriptVariableType::Object => "Object",
+                            };
+                            egui::ComboBox::from_id_salt(("script_variable_type", variable.id))
+                                .selected_text(type_label)
+                                .width(88.0)
+                                .show_ui(ui, |ui| {
+                                    for (ty, label) in [
+                                        (ScriptVariableType::Number, "Number"),
+                                        (ScriptVariableType::Boolean, "Boolean"),
+                                        (ScriptVariableType::String, "String"),
+                                        (ScriptVariableType::Object, "Object"),
+                                    ] {
+                                        if ui.selectable_value(&mut variable.ty, ty, label).changed() {
+                                            variable.normalize_default();
+                                            drafts.remove(&variable.id);
+                                            changed = true;
+                                        }
+                                    }
+                                });
+                            if ui.small_button("×").on_hover_text("Remove variable").clicked() {
+                                remove_id = Some(variable.id);
+                            }
+                        });
+
+                        match &mut variable.default_value {
+                            ScriptValue::Number(value) => {
+                                ui.horizontal(|ui| {
+                                    ui.label("Default");
+                                    if ui.add(egui::DragValue::new(value).speed(0.1).max_decimals(3)).changed() {
+                                        changed = true;
+                                    }
+                                });
+                            }
+                            ScriptValue::Boolean(value) => {
+                                if ui.checkbox(value, "Default value").changed() {
+                                    changed = true;
+                                }
+                            }
+                            ScriptValue::String(value) => {
+                                ui.label("Default");
+                                if ui.add(egui::TextEdit::singleline(value).desired_width(210.0)).changed() {
+                                    changed = true;
+                                }
+                            }
+                            ScriptValue::Object(value) => {
+                                ui.label("Default JSON object");
+                                let draft = drafts.entry(variable.id).or_insert_with(|| {
+                                    serde_json::to_string_pretty(value).unwrap_or_else(|_| "{}".into())
+                                });
+                                let response = ui.add(
+                                    egui::TextEdit::multiline(draft)
+                                        .desired_width(218.0)
+                                        .desired_rows(4)
+                                        .font(egui::TextStyle::Monospace),
+                                );
+                                if response.changed() {
+                                    match serde_json::from_str::<std::collections::BTreeMap<String, ScriptValue>>(draft) {
+                                        Ok(parsed) => {
+                                            *value = parsed;
+                                            changed = true;
+                                        }
+                                        Err(_) => {}
+                                    }
+                                }
+                                if serde_json::from_str::<std::collections::BTreeMap<String, ScriptValue>>(draft).is_err() {
+                                    ui.colored_label(Color32::LIGHT_RED, "Invalid JSON object");
+                                } else {
+                                    ui.weak("Nested objects, arrays and null are supported.");
+                                }
+                            }
+                        }
+                    });
+                    ui.add_space(3.0);
+                }
+            });
+
+        if let Some(id) = remove_id {
+            self.script_variables.retain(|variable| variable.id != id);
+            self.object_json_drafts.remove(&id);
+            changed = true;
+        }
+        if changed {
+            self.modified = true;
+        }
+    }
+
     pub fn draw_visual_script(&mut self, ui: &mut egui::Ui, assets: &AssetRegistry) {
         self.active_tab = GraphEditorTab::VisualScript;
         ui.horizontal_wrapped(|ui| {
@@ -512,7 +660,16 @@ impl NodeCanvasState {
                 );
             }
         });
-        self.draw_canvas_area(ui, Some(assets));
+        ui.horizontal(|ui| {
+            let panel_height = ui.available_height();
+            ui.allocate_ui_with_layout(
+                Vec2::new(246.0, panel_height),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| self.draw_script_variables_panel(ui),
+            );
+            ui.separator();
+            ui.vertical(|ui| self.draw_canvas_area(ui, Some(assets)));
+        });
     }
 
     pub fn draw(&mut self, ui: &mut egui::Ui, assets: &mut AssetRegistry) {
