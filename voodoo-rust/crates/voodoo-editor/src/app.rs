@@ -4963,39 +4963,6 @@ impl VoodooEditorApp {
                 });
             });
 
-                if self.show_node_canvas {
-                    egui::TopBottomPanel::bottom("node_graph_panel")
-                        .default_height(285.0)
-                        .resizable(true)
-                        .show(ctx, |ui| {
-                            let selected_entity = self.hierarchy.selected_entity;
-                            let selected_object_name = selected_entity
-                                .and_then(|entity| self.scene.entities.get(entity))
-                                .map(|meta| meta.name.clone());
-                            let material_choices: Vec<(String, String)> = selected_entity
-                                .map(|entity| {
-                                    self.scene.instances.iter()
-                                        .filter(|instance| instance.entity == entity)
-                                        .enumerate()
-                                        .filter_map(|(slot, instance)| {
-                                            self.hierarchy.material_assets
-                                                .get(&(entity, instance.material))
-                                                .map(|path| (
-                                                    format!("Mesh {} — {}", slot + 1, path),
-                                                    path.clone(),
-                                                ))
-                                        })
-                                        .collect()
-                                })
-                                .unwrap_or_default();
-                            self.node_canvas.draw_with_material_context(
-                                ui,
-                                &mut self.assets,
-                                selected_object_name.as_deref(),
-                                &material_choices,
-                            );
-                        });
-                }
 
             if self.show_panels {
                 if self.show_hierarchy {
@@ -5273,6 +5240,75 @@ impl VoodooEditorApp {
                         });
                 }
 
+            }
+
+            if self.show_node_canvas {
+                let panel_height_id = egui::Id::new("node_graph_panel_height");
+                let mut panel_height = ctx
+                    .data(|data| data.get_persisted::<f32>(panel_height_id))
+                    .unwrap_or(285.0);
+                egui::TopBottomPanel::bottom("node_graph_panel")
+                    .exact_height(panel_height)
+                    .resizable(false)
+                    .show(ctx, |ui| {
+                        // Explicit resize grip: keep it outside the canvas' drag surface so
+                        // node panning cannot consume the panel-height gesture.
+                        let grip_height = 8.0;
+                        let (grip_rect, grip_response) = ui.allocate_exact_size(
+                            egui::vec2(ui.available_width(), grip_height),
+                            egui::Sense::drag(),
+                        );
+                        if grip_response.hovered() || grip_response.dragged() {
+                            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
+                        }
+                        let grip_color = if grip_response.hovered() || grip_response.dragged() {
+                            egui::Color32::from_rgb(120, 190, 235)
+                        } else {
+                            egui::Color32::from_rgb(65, 75, 90)
+                        };
+                        ui.painter().line_segment(
+                            [
+                                egui::pos2(grip_rect.center().x - 24.0, grip_rect.center().y),
+                                egui::pos2(grip_rect.center().x + 24.0, grip_rect.center().y),
+                            ],
+                            egui::Stroke::new(2.0, grip_color),
+                        );
+                        if grip_response.dragged() {
+                            let pointer_delta_y = ui.input(|input| input.pointer.delta().y);
+                            let max_height = (ui.ctx().screen_rect().height() * 0.85).max(220.0);
+                            panel_height = (panel_height - pointer_delta_y).clamp(150.0, max_height);
+                            ui.ctx().data_mut(|data| {
+                                data.insert_persisted(panel_height_id, panel_height);
+                            });
+                        }
+
+                        let selected_entity = self.hierarchy.selected_entity;
+                        let selected_object_name = selected_entity
+                            .and_then(|entity| self.scene.entities.get(entity))
+                            .map(|meta| meta.name.clone());
+                        let material_choices: Vec<(String, String)> = selected_entity
+                            .map(|entity| {
+                                self.scene.instances.iter()
+                                    .filter(|instance| instance.entity == entity)
+                                    .enumerate()
+                                    .filter_map(|(slot, instance)| {
+                                        self.hierarchy.material_assets
+                                            .get(&(entity, instance.material))
+                                            .map(|path| (
+                                                format!("Mesh {} — {}", slot + 1, path),
+                                                path.clone(),
+                                            ))
+                                    })
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        self.node_canvas.draw_with_material_context(
+                            ui,
+                            &mut self.assets,
+                            selected_object_name.as_deref(),
+                            &material_choices,
+                        );
+                    });
             }
 
             if self.show_package_config_popup {
