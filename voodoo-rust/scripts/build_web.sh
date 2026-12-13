@@ -15,7 +15,7 @@ fi
 source "$EMSDK/emsdk_env.sh"
 export PATH="$EMSDK/upstream/emscripten:$EMSDK/upstream/bin:$PATH"
 
-for tool in emcc em++ emar llvm-ar; do
+for tool in emcc em++ llvm-ar; do
   if ! command -v "$tool" >/dev/null 2>&1; then
     echo "[ERROR] Required Emscripten tool '$tool' is missing. Repair the SDK installation." >&2
     exit 1
@@ -24,7 +24,12 @@ done
 
 export CC_wasm32_unknown_emscripten="$(command -v emcc)"
 export CXX_wasm32_unknown_emscripten="$(command -v em++)"
-export AR_wasm32_unknown_emscripten="$(command -v emar)"
+if command -v emar >/dev/null 2>&1; then
+  export AR_wasm32_unknown_emscripten="$(command -v emar)"
+else
+  # Recent SDK layouts may expose LLVM's archiver without an emar wrapper.
+  export AR_wasm32_unknown_emscripten="$(command -v llvm-ar)"
+fi
 
 rustup target add wasm32-unknown-emscripten
 cd "$WORKSPACE"
