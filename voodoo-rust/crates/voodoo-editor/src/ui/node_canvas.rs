@@ -851,7 +851,16 @@ impl NodeCanvasState {
                     |ui| self.draw_script_variables_panel(ui),
                 );
                 ui.separator();
-                ui.vertical(|ui| self.draw_canvas_area(ui, Some(assets)));
+                // Give the canvas the full remaining rectangle explicitly. A bare
+                // vertical child can shrink to its contents in a horizontal layout,
+                // leaving node painters clipped while absolute-positioned pin editors
+                // still appear.
+                let canvas_size = ui.available_size();
+                ui.allocate_ui_with_layout(
+                    canvas_size,
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| self.draw_canvas_area(ui, Some(assets)),
+                );
             });
         } else {
             self.draw_canvas_area(ui, Some(assets));
