@@ -35,9 +35,9 @@
     "interpolation": "CatmullRom",
     "loop_mode": "Loop"
   },
-  "camera_yaw": -21.924994,
-  "camera_pitch": -0.53000045,
-  "camera_dist": 38.399986,
+  "camera_yaw": -33.85002,
+  "camera_pitch": -0.435,
+  "camera_dist": 9.5999775,
   "camera_target": [
     0.0,
     1.5,
@@ -1036,13 +1036,13 @@
       "light": null,
       "material": {
         "textures": {
-          "base_color": "icons/macos.png",
+          "base_color": null,
           "normal": null,
           "roughness": null,
           "metallic": null,
           "ao": null,
           "orm": "Voodoo Rust Skull Emblem.png",
-          "displacement": "icons/html5.png",
+          "displacement": null,
           "normal_map_type": "OpenGL",
           "uv_scale": [
             0.0,
@@ -1054,17 +1054,17 @@
           ]
         },
         "base_color": [
-          19.8,
-          0.8,
-          0.8,
+          0.0,
+          -0.0,
+          0.0,
           1.0
         ],
         "metallic": 1.0,
         "roughness": 1.0,
         "emissive": [
-          2.97,
-          0.120000005,
-          0.120000005
+          0.0,
+          -0.0,
+          0.0
         ]
       },
       "material_asset": "materials/NewPBR.material",
@@ -1073,13 +1073,13 @@
           "slot_index": 0,
           "material": {
             "textures": {
-              "base_color": "icons/macos.png",
+              "base_color": null,
               "normal": null,
               "roughness": null,
               "metallic": null,
               "ao": null,
               "orm": "Voodoo Rust Skull Emblem.png",
-              "displacement": "icons/html5.png",
+              "displacement": null,
               "normal_map_type": "OpenGL",
               "uv_scale": [
                 0.0,
@@ -1091,17 +1091,17 @@
               ]
             },
             "base_color": [
-              19.8,
-              0.8,
-              0.8,
+              0.0,
+              -0.0,
+              0.0,
               1.0
             ],
             "metallic": 1.0,
             "roughness": 1.0,
             "emissive": [
-              2.97,
-              0.120000005,
-              0.120000005
+              0.0,
+              -0.0,
+              0.0
             ]
           },
           "material_asset": "materials/NewPBR.material"
@@ -1113,13 +1113,13 @@
           "geometry_index": 5,
           "material": {
             "textures": {
-              "base_color": "icons/macos.png",
+              "base_color": null,
               "normal": null,
               "roughness": null,
               "metallic": null,
               "ao": null,
               "orm": "Voodoo Rust Skull Emblem.png",
-              "displacement": "icons/html5.png",
+              "displacement": null,
               "normal_map_type": "OpenGL",
               "uv_scale": [
                 0.0,
@@ -1131,17 +1131,17 @@
               ]
             },
             "base_color": [
-              19.8,
-              0.8,
-              0.8,
+              0.0,
+              -0.0,
+              0.0,
               1.0
             ],
             "metallic": 1.0,
             "roughness": 1.0,
             "emissive": [
-              2.97,
-              0.120000005,
-              0.120000005
+              0.0,
+              -0.0,
+              0.0
             ]
           },
           "material_asset": "materials/NewPBR.material",
@@ -68048,6 +68048,17 @@
       }
     ]
   },
+  "script_variables": [
+    {
+      "id": 1,
+      "name": "Variable1",
+      "ty": "Number",
+      "default_value": {
+        "Number": 0.0
+      }
+    }
+  ],
+  "next_script_variable_id": 2,
   "ui_canvas": {
     "enabled": true,
     "next_id": 6,

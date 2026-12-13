@@ -2904,6 +2904,7 @@ pub struct VoodooEditorApp {
     pub show_hierarchy: bool,
     pub show_render_panel: bool,
     pub show_node_canvas: bool,
+    node_canvas_panel_height: f32,
     pub show_assets_panel: bool,
     pub show_about_popup: bool,
     pub show_package_popup: bool,
@@ -3792,6 +3793,7 @@ impl VoodooEditorApp {
             show_hierarchy: true,
             show_render_panel: true,
             show_node_canvas: true,
+            node_canvas_panel_height: 285.0,
             show_assets_panel: true,
             show_about_popup: false,
             show_package_popup: false,
@@ -4963,7 +4965,7 @@ impl VoodooEditorApp {
                 });
             });
 
-
+            let mut node_viewport_rect = None;
             if self.show_panels {
                 if self.show_hierarchy {
                     egui::SidePanel::left("hierarchy_panel")
@@ -5240,41 +5242,103 @@ impl VoodooEditorApp {
                         });
                 }
 
-                if self.show_node_canvas {
-                    egui::TopBottomPanel::bottom("node_graph_panel")
-                        .default_height(285.0)
-                        .resizable(true)
-                        .show(ctx, |ui| {
-                            let selected_entity = self.hierarchy.selected_entity;
-                            let selected_object_name = selected_entity
-                                .and_then(|entity| self.scene.entities.get(entity))
-                                .map(|meta| meta.name.clone());
-                            let material_choices: Vec<(String, String)> = selected_entity
-                                .map(|entity| {
-                                    self.scene.instances.iter()
-                                        .filter(|instance| instance.entity == entity)
-                                        .enumerate()
-                                        .filter_map(|(slot, instance)| {
-                                            self.hierarchy.material_assets
-                                                .get(&(entity, instance.material))
-                                                .map(|path| (
-                                                    format!("Mesh {} — {}", slot + 1, path),
-                                                    path.clone(),
-                                                ))
-                                        })
-                                        .collect()
-                                })
-                                .unwrap_or_default();
-                            self.node_canvas.draw_with_material_context(
-                                ui,
-                                &mut self.assets,
-                                selected_object_name.as_deref(),
-                                &material_choices,
-                            );
-                        });
-                }
             }
 
+            if self.show_panels && self.show_node_canvas {
+                // The graph dock belongs to the central editor column. Keep it
+                // out of egui's full-width bottom-panel layout so it cannot
+                // cover hierarchy or inspector content.
+                let available = ctx.available_rect();
+                let min_height = available.height().min(180.0);
+                let max_height = (available.height() * 0.65)
+                    .max(min_height)
+                    .min(available.height());
+                self.node_canvas_panel_height = self
+                    .node_canvas_panel_height
+                    .clamp(min_height, max_height);
+
+                let panel_rect = egui::Rect::from_min_max(
+                    egui::pos2(
+                        available.left(),
+                        available.bottom() - self.node_canvas_panel_height,
+                    ),
+                    available.right_bottom(),
+                );
+                node_viewport_rect = Some(egui::Rect::from_min_max(
+                    available.left_top(),
+                    egui::pos2(available.right(), panel_rect.top()),
+                ));
+
+                egui::Area::new(egui::Id::new("node_graph_panel_area"))
+                    .order(egui::Order::Foreground)
+                    .fixed_pos(panel_rect.min)
+                    .constrain(false)
+                    .fade_in(false)
+                    .show(ctx, |ui| {
+                        ui.set_min_size(panel_rect.size());
+                        ui.set_max_size(panel_rect.size());
+                        ui.set_clip_rect(panel_rect);
+                        ui.painter().rect_filled(
+                            panel_rect,
+                            0.0,
+                            egui::Color32::from_rgb(21, 24, 31),
+                        );
+
+                        let (grip_rect, grip_response) = ui.allocate_exact_size(
+                            egui::vec2(panel_rect.width(), 10.0),
+                            egui::Sense::drag(),
+                        );
+                        let grip_color = if grip_response.hovered() || grip_response.dragged() {
+                            egui::Color32::from_rgb(120, 190, 235)
+                        } else {
+                            egui::Color32::from_rgb(68, 78, 100)
+                        };
+                        ui.painter().line_segment(
+                            [
+                                egui::pos2(grip_rect.center().x - 24.0, grip_rect.center().y),
+                                egui::pos2(grip_rect.center().x + 24.0, grip_rect.center().y),
+                            ],
+                            egui::Stroke::new(2.0, grip_color),
+                        );
+                        if grip_response.hovered() || grip_response.dragged() {
+                            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
+                        }
+                        if grip_response.dragged() {
+                            if let Some(pointer) = grip_response.interact_pointer_pos() {
+                                self.node_canvas_panel_height = (available.bottom() - pointer.y)
+                                    .clamp(min_height, max_height);
+                                ui.ctx().request_repaint();
+                            }
+                        }
+
+                        let selected_entity = self.hierarchy.selected_entity;
+                        let selected_object_name = selected_entity
+                            .and_then(|entity| self.scene.entities.get(entity))
+                            .map(|meta| meta.name.clone());
+                        let material_choices: Vec<(String, String)> = selected_entity
+                            .map(|entity| {
+                                self.scene.instances.iter()
+                                    .filter(|instance| instance.entity == entity)
+                                    .enumerate()
+                                    .filter_map(|(slot, instance)| {
+                                        self.hierarchy.material_assets
+                                            .get(&(entity, instance.material))
+                                            .map(|path| (
+                                                format!("Mesh {} — {}", slot + 1, path),
+                                                path.clone(),
+                                            ))
+                                    })
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        self.node_canvas.draw_with_material_context(
+                            ui,
+                            &mut self.assets,
+                            selected_object_name.as_deref(),
+                            &material_choices,
+                        );
+                    });
+            }
 
             if self.show_package_config_popup {
                 let mut open = self.show_package_config_popup;
@@ -5770,7 +5834,7 @@ impl VoodooEditorApp {
             );
             self.draw_controller_editor(ctx);
 
-            let viewport_rect = ctx.available_rect();
+            let viewport_rect = node_viewport_rect.unwrap_or_else(|| ctx.available_rect());
             let screen_rect = ctx.screen_rect();
             viewport_rect_out = Some(viewport_rect);
             screen_rect_out = Some(screen_rect);

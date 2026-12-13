@@ -3,7 +3,7 @@
   "type_name": "PBR",
   "name": "NewPBR",
   "textures": {
-    "base_color": "icons/macos.png",
+    "base_color": null,
     "normal": null,
     "roughness": null,
     "metallic": null,
@@ -23,15 +23,15 @@
   "metallic_factor": 1.0,
   "roughness_factor": 1.0,
   "base_color_factor": [
-    19.8,
-    0.8,
-    0.8,
+    1.0,
+    1.0,
+    1.0,
     1.0
   ],
   "emissive_factor": [
-    2.97,
-    0.119999945,
-    0.119999945
+    0.0,
+    0.0,
+    0.0
   ],
   "shader_graph": {
     "next_id": 10,
@@ -77,8 +77,8 @@
         "title": "Triplanar Wave",
         "kind": "TriplanarWave",
         "pos": [
-          244.0,
-          65.0
+          321.0,
+          118.0
         ],
         "inputs": [
           {
@@ -106,7 +106,7 @@
             "dir": "Input",
             "ty": "Float",
             "default_value": {
-              "Float": -1.5
+              "Float": 6.2
             }
           }
         ],
@@ -120,90 +120,12 @@
         ]
       },
       {
-        "id": 4,
-        "title": "Mix Color",
-        "kind": "Mix",
-        "pos": [
-          533.0,
-          98.0
-        ],
-        "inputs": [
-          {
-            "name": "a",
-            "dir": "Input",
-            "ty": "Vec3",
-            "default_value": {
-              "Vec3": [
-                48.6,
-                0.22,
-                3.8
-              ]
-            }
-          },
-          {
-            "name": "b",
-            "dir": "Input",
-            "ty": "Vec3",
-            "default_value": {
-              "Vec3": [
-                23.6,
-                0.85,
-                23.2
-              ]
-            }
-          },
-          {
-            "name": "t",
-            "dir": "Input",
-            "ty": "Float",
-            "default_value": {
-              "Float": 0.5
-            }
-          }
-        ],
-        "outputs": [
-          {
-            "name": "out",
-            "dir": "Output",
-            "ty": "Vec3",
-            "default_value": "None"
-          }
-        ]
-      },
-      {
-        "id": 5,
-        "title": "Fresnel Rim",
-        "kind": "Fresnel",
-        "pos": [
-          504.0,
-          8.0
-        ],
-        "inputs": [
-          {
-            "name": "power",
-            "dir": "Input",
-            "ty": "Float",
-            "default_value": {
-              "Float": 47.9
-            }
-          }
-        ],
-        "outputs": [
-          {
-            "name": "rim",
-            "dir": "Output",
-            "ty": "Float",
-            "default_value": "None"
-          }
-        ]
-      },
-      {
         "id": 6,
         "title": "PBR Surface Output",
         "kind": "PbrOutput",
         "pos": [
-          973.0,
-          59.0
+          812.0,
+          58.0
         ],
         "inputs": [
           {
@@ -212,9 +134,9 @@
             "ty": "Vec3",
             "default_value": {
               "Vec3": [
-                19.8,
-                0.8,
-                0.8
+                0.0,
+                -0.0,
+                0.0
               ]
             }
           },
@@ -223,7 +145,7 @@
             "dir": "Input",
             "ty": "Float",
             "default_value": {
-              "Float": 2.9
+              "Float": 1.0
             }
           },
           {
@@ -239,67 +161,11 @@
             "dir": "Input",
             "ty": "Float",
             "default_value": {
-              "Float": -7.6
+              "Float": 1.0
             }
           }
         ],
         "outputs": []
-      },
-      {
-        "id": 8,
-        "title": "UV",
-        "kind": "Uv",
-        "pos": [
-          349.0,
-          -47.0
-        ],
-        "inputs": [],
-        "outputs": [
-          {
-            "name": "uv",
-            "dir": "Output",
-            "ty": "Vec2",
-            "default_value": "None"
-          }
-        ]
-      },
-      {
-        "id": 9,
-        "title": "Texture Sample",
-        "kind": "TextureSample",
-        "pos": [
-          711.0,
-          -49.0
-        ],
-        "inputs": [
-          {
-            "name": "texture",
-            "dir": "Input",
-            "ty": "String",
-            "default_value": {
-              "String": "icons/macos.png"
-            }
-          },
-          {
-            "name": "uv",
-            "dir": "Input",
-            "ty": "Vec2",
-            "default_value": {
-              "Vec2": [
-                0.0,
-                0.0
-              ]
-            }
-          }
-        ],
-        "outputs": [
-          {
-            "name": "color",
-            "dir": "Output",
-            "ty": "Vec3",
-            "default_value": "None"
-          }
-        ]
       }
     ],
     "edges": [
@@ -314,30 +180,6 @@
         "from_pin": 0,
         "to_node": 3,
         "to_pin": 1
-      },
-      {
-        "from_node": 3,
-        "from_pin": 0,
-        "to_node": 4,
-        "to_pin": 2
-      },
-      {
-        "from_node": 8,
-        "from_pin": 0,
-        "to_node": 9,
-        "to_pin": 1
-      },
-      {
-        "from_node": 4,
-        "from_pin": 0,
-        "to_node": 6,
-        "to_pin": 0
-      },
-      {
-        "from_node": 5,
-        "from_pin": 0,
-        "to_node": 6,
-        "to_pin": 2
       }
     ]
   }

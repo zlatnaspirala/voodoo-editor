@@ -843,16 +843,29 @@ impl NodeCanvasState {
         }
 
         if self.active_tab == GraphEditorTab::VisualScript {
-            ui.horizontal(|ui| {
-                let panel_height = ui.available_height();
-                ui.allocate_ui_with_layout(
-                    Vec2::new(246.0, panel_height),
-                    egui::Layout::top_down(egui::Align::Min),
-                    |ui| self.draw_script_variables_panel(ui),
-                );
-                ui.separator();
-                ui.vertical(|ui| self.draw_canvas_area(ui, Some(assets)));
-            });
+            // `horizontal` only starts with a single-line height. Give this
+            // row the full remaining panel size so the graph canvas has room
+            // below the toolbar instead of being clipped to its first row.
+            let content_size = ui.available_size();
+            ui.allocate_ui_with_layout(
+                content_size,
+                egui::Layout::left_to_right(egui::Align::Min),
+                |ui| {
+                    let panel_height = ui.available_height();
+                    ui.allocate_ui_with_layout(
+                        Vec2::new(246.0, panel_height),
+                        egui::Layout::top_down(egui::Align::Min),
+                        |ui| self.draw_script_variables_panel(ui),
+                    );
+                    ui.separator();
+                    let canvas_size = ui.available_size().max(Vec2::ZERO);
+                    ui.allocate_ui_with_layout(
+                        canvas_size,
+                        egui::Layout::top_down(egui::Align::Min),
+                        |ui| self.draw_canvas_area(ui, Some(assets)),
+                    );
+                },
+            );
         } else {
             self.draw_canvas_area(ui, Some(assets));
         }
