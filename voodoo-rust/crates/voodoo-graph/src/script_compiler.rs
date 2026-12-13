@@ -2,7 +2,7 @@ use crate::node::{GraphError, NodeGraph, NodeId, PinDef, PinDefault, PinType};
 use crate::script_bytecode::{CompiledProgram, EventKind, OpCode, Value};
 use glam::{Vec2, Vec3, Vec4};
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ScriptNodeCategory {
@@ -53,6 +53,85 @@ impl ScriptNodeCategory {
             Self::GameUI,
             Self::Comments,
         ]
+    }
+}
+
+/// User-defined variable types exposed by the Visual Script editor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum ScriptVariableType {
+    #[default]
+    Number,
+    Boolean,
+    String,
+    Object,
+}
+
+/// JSON-compatible value storage for Visual Script variables.
+///
+/// Object values deliberately support nested objects, arrays, and null values. They are
+/// ordinary structured data, not scene/entity references.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum ScriptValue {
+    Null,
+    Boolean(bool),
+    Number(f64),
+    String(String),
+    Array(Vec<ScriptValue>),
+    Object(BTreeMap<String, ScriptValue>),
+}
+
+impl Default for ScriptValue {
+    fn default() -> Self {
+        Self::Number(0.0)
+    }
+}
+
+impl ScriptValue {
+    pub fn default_for(ty: ScriptVariableType) -> Self {
+        match ty {
+            ScriptVariableType::Number => Self::Number(0.0),
+            ScriptVariableType::Boolean => Self::Boolean(false),
+            ScriptVariableType::String => Self::String(String::new()),
+            ScriptVariableType::Object => Self::Object(BTreeMap::new()),
+        }
+    }
+
+    pub fn matches_type(&self, ty: ScriptVariableType) -> bool {
+        matches!(
+            (self, ty),
+            (Self::Number(_), ScriptVariableType::Number)
+                | (Self::Boolean(_), ScriptVariableType::Boolean)
+                | (Self::String(_), ScriptVariableType::String)
+                | (Self::Object(_), ScriptVariableType::Object)
+        )
+    }
+}
+
+/// A stable, project-serialized variable definition. Nodes will reference `id`, never
+/// the editable display name, so renaming a variable cannot break graph connections.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ScriptVariable {
+    pub id: u64,
+    pub name: String,
+    pub ty: ScriptVariableType,
+    pub default_value: ScriptValue,
+}
+
+impl ScriptVariable {
+    pub fn new(id: u64, name: impl Into<String>, ty: ScriptVariableType) -> Self {
+        Self {
+            id,
+            name: name.into(),
+            ty,
+            default_value: ScriptValue::default_for(ty),
+        }
+    }
+
+    /// Keep serialized or editor-edited values consistent with the selected variable type.
+    pub fn normalize_default(&mut self) {
+        if !self.default_value.matches_type(self.ty) {
+            self.default_value = ScriptValue::default_for(self.ty);
+        }
     }
 }
 
@@ -3749,5 +3828,51 @@ mod tests {
         assert!(host.fxaa);
         assert!(host.motion_blur);
         assert!((host.mb_strength - 0.85).abs() < 1e-5);
+    }
+}
+
+#[cfg(test)]
+mod script_variable_model_tests {
+    use super::*;
+
+    #[test]
+    fn variable_defaults_follow_declared_type() {
+        assert_eq!(ScriptValue::default_for(ScriptVariableType::Number), ScriptValue::Number(0.0));
+        assert_eq!(ScriptValue::default_for(ScriptVariableType::Boolean), ScriptValue::Boolean(false));
+        assert_eq!(ScriptValue::default_for(ScriptVariableType::String), ScriptValue::String(String::new()));
+        assert_eq!(ScriptValue::default_for(ScriptVariableType::Object), ScriptValue::Object(BTreeMap::new()));
+    }
+
+    #[test]
+    fn object_values_round_trip_nested_json_shapes() {
+        let mut nested = BTreeMap::new();
+        nested.insert("enabled".into(), ScriptValue::Boolean(true));
+        nested.insert("items".into(), ScriptValue::Array(vec![
+            ScriptValue::Number(2.5),
+            ScriptValue::Null,
+            ScriptValue::Object(BTreeMap::from([(
+                "label".into(),
+                ScriptValue::String("nested".into()),
+            )])),
+        ]));
+        let variable = ScriptVariable {
+            id: 42,
+            name: "settings".into(),
+            ty: ScriptVariableType::Object,
+            default_value: ScriptValue::Object(nested),
+        };
+
+        let json = serde_json::to_string(&variable).expect("serialize variable");
+        let restored: ScriptVariable = serde_json::from_str(&json).expect("deserialize variable");
+        assert_eq!(restored, variable);
+    }
+
+    #[test]
+    fn normalizing_a_type_change_resets_incompatible_default() {
+        let mut variable = ScriptVariable::new(7, "speed", ScriptVariableType::Number);
+        variable.default_value = ScriptValue::Number(4.5);
+        variable.ty = ScriptVariableType::Object;
+        variable.normalize_default();
+        assert_eq!(variable.default_value, ScriptValue::Object(BTreeMap::new()));
     }
 }
