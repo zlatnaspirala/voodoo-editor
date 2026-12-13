@@ -794,7 +794,7 @@ fn run_platform_package_build(
             }
             command.env("CARGO_TARGET_WASM32_UNKNOWN_EMSCRIPTEN_LINKER", &emxx);
             let old_path = std::env::var_os("PATH").unwrap_or_default();
-            let mut paths = vec![emscripten_bin];
+            let mut paths = vec![emscripten_bin, emsdk.join("upstream").join("bin")];
             if let Some(node_bin) = std::fs::read_dir(emsdk.join("node"))
                 .ok()
                 .and_then(|entries| entries.filter_map(Result::ok).map(|entry| entry.path())
