@@ -99,8 +99,38 @@ if not exist "%EMSDK_DIR%\emsdk.bat" (
 )
 pushd "%EMSDK_DIR%"
 call emsdk.bat install latest
+if errorlevel 1 (
+    echo [ERROR] Emscripten SDK installation failed.
+    popd
+    exit /b 1
+)
 call emsdk.bat activate latest
+if errorlevel 1 (
+    echo [ERROR] Emscripten SDK activation failed.
+    popd
+    exit /b 1
+)
 call emsdk_env.bat
+if errorlevel 1 (
+    echo [ERROR] Could not activate the Emscripten environment.
+    popd
+    exit /b 1
+)
+setx EMSDK "%EMSDK_DIR%" >nul
+set "PATH=%EMSDK_DIR%\upstream\emscripten;%EMSDK_DIR%\upstream\bin;%PATH%"
+where emcc >nul 2>&1
+if errorlevel 1 (
+    echo [ERROR] emcc is missing after Emscripten activation.
+    popd
+    exit /b 1
+)
+where llvm-ar >nul 2>&1
+if errorlevel 1 (
+    echo [ERROR] llvm-ar is missing from the Emscripten LLVM toolchain.
+    echo Re-run: emsdk install latest
+    popd
+    exit /b 1
+)
 popd
 
 echo [6/6] Bonus: Cloning & Building JoltPhysics C++ (JOLT_PHYSICS_DIR)...
@@ -116,7 +146,8 @@ setx JOLT_PHYSICS_DIR "%JOLT_DIR%" >nul
 echo.
 echo ============================================================================
 echo   Voodoo Rust setup finished!
-echo   Open a NEW terminal so updated PATH and JOLT_PHYSICS_DIR variables load.
+echo   Open a NEW terminal so EMSDK and JOLT_PHYSICS_DIR variables load.
+echo   For Web builds run: scripts\build_web.bat
 echo   Launch editor:
 echo     cargo run -p voodoo-editor --release
 echo   Or with full Jolt C++ physics:
