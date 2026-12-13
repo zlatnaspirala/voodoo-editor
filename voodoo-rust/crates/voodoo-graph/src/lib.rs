@@ -13,7 +13,8 @@ pub use node::{
 };
 pub use script_bytecode::{CompiledProgram, EventKind, OpCode, Value};
 pub use script_compiler::{
-    ScriptNodeCategory, ScriptNodeKind, add_script_node, compile_visual_script,
+    ScriptNodeCategory, ScriptNodeKind, ScriptValue, ScriptVariable, ScriptVariableType,
+    add_script_node, compile_visual_script,
     create_subscript_graph, demo_visual_script, script_node_catalog, script_node_category,
     script_node_spec,
 };
