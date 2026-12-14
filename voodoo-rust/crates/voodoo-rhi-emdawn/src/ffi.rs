@@ -91,6 +91,8 @@ unsafe extern "C" {
         ctx: *mut VoodooEmdawnCtx,
         wgsl_ptr: *const c_char,
         wgsl_len: u32,
+        error_buffer: *mut c_char,
+        error_buffer_capacity: u32,
     ) -> u64;
     pub fn voodoo_emdawn_create_bgl(
         ctx: *mut VoodooEmdawnCtx,
