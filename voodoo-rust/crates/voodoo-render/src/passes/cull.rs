@@ -55,16 +55,31 @@ impl CullPass {
         });
 
         let pipeline_subgroup = if caps.subgroups {
-            rhi.create_shader_wgsl("cull_lod_subgroup", include_str!("../shaders/cull_lod_subgroup.wgsl"))
-                .ok()
-                .map(|sg_shader| {
-                    rhi.create_compute_pipeline(&ComputePipelineDescriptor {
-                        label: "CullLodSubgroup",
-                        layouts: &[bgl],
-                        shader: sg_shader,
-                        entry_point: "cs_cull_subgroup",
-                    })
-                })
+            match rhi.create_shader_wgsl(
+                "cull_lod_subgroup",
+                include_str!("../shaders/cull_lod_subgroup.wgsl"),
+            ) {
+                Ok(sg_shader) => match rhi.try_create_compute_pipeline(&ComputePipelineDescriptor {
+                    label: "CullLodSubgroup",
+                    layouts: &[bgl],
+                    shader: sg_shader,
+                    entry_point: "cs_cull_subgroup",
+                }) {
+                    Ok(pipeline) => Some(pipeline),
+                    Err(err) => {
+                        log::warn!(
+                            "Subgroup culling pipeline unavailable; using standard culling: {err}"
+                        );
+                        None
+                    }
+                },
+                Err(err) => {
+                    log::warn!(
+                        "Subgroup culling shader unavailable; using standard culling: {err}"
+                    );
+                    None
+                }
+            }
         } else {
             None
         };
