@@ -391,8 +391,17 @@ mod em_impl {
             };
             self.ids.write().unwrap().samplers.insert(id)
         }
-        fn create_shader_wgsl(&mut self, _label: &str, wgsl: &str) -> Result<ShaderHandle, RhiError> {
-            let id = unsafe { voodoo_emdawn_create_shader_wgsl(self.ctx, wgsl.as_ptr().cast(), wgsl.len() as u32) };
+        fn create_shader_wgsl(&mut self, label: &str, wgsl: &str) -> Result<ShaderHandle, RhiError> {
+            let id = unsafe {
+                voodoo_emdawn_create_shader_wgsl(self.ctx, wgsl.as_ptr().cast(), wgsl.len() as u32)
+            };
+            // Do not register a zero native ID. A later pipeline lookup would otherwise
+            // turn it into a null WGPUShaderModule and pass an invalid descriptor to JS.
+            if id == 0 {
+                return Err(RhiError::ShaderCompile(format!(
+                    "{label}: Emdawn rejected the WGSL shader module"
+                )));
+            }
             let handle = self.ids.write().unwrap().shaders.insert(id);
             if self.is_webgl2 {
                 self.wgsl_sources.insert(handle, wgsl.to_string());
@@ -405,19 +414,7 @@ mod em_impl {
             label: &str,
             wgsl: &str,
         ) -> Result<ShaderHandle, RhiError> {
-            let id = unsafe {
-                voodoo_emdawn_create_shader_wgsl(self.ctx, wgsl.as_ptr().cast(), wgsl.len() as u32)
-            };
-            if id == 0 {
-                return Err(RhiError::ShaderCompile(format!(
-                    "{label}: WebGPU rejected the WGSL module"
-                )));
-            }
-            let handle = self.ids.write().unwrap().shaders.insert(id);
-            if self.is_webgl2 {
-                self.wgsl_sources.insert(handle, wgsl.to_string());
-            }
-            Ok(handle)
+            self.create_shader_wgsl(label, wgsl)
         }
         fn create_bind_group_layout(&mut self, _label: &str, entries: &[BindGroupLayoutEntry]) -> BindGroupLayoutHandle {
             let mut packed = Vec::with_capacity(entries.len() * 6);
