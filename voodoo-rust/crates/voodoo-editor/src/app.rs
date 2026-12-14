@@ -406,17 +406,9 @@ fn run_platform_package_build(
             Err(e) => return format!("Desktop icon validation failed: {e}"),
         }
     }
-    let target_name = match target {
-        PackageTarget::Windows => "windows",
-        PackageTarget::Linux => "linux",
-        PackageTarget::MacOS => "macos",
-        PackageTarget::Android => "android",
-        PackageTarget::AndroidTv => "androidtv",
-        PackageTarget::Web => "web",
-        PackageTarget::SteamDeck => "steamdeck",
-        PackageTarget::RaspberryPi => "raspberry-pi",
-    };
-    let target_dir = output_dir.join(".voodoo-build").join(target_name);
+    // All Cargo builds share the workspace target root. Cargo itself keeps
+    // host and cross-target artifacts isolated by target triple and profile.
+    let target_dir = workspace.join("target");
     let mut command = Command::new("cargo");
     command.current_dir(&workspace);
     command.env("CARGO_TARGET_DIR", &target_dir);
