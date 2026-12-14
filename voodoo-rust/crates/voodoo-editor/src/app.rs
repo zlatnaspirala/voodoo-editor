@@ -681,10 +681,13 @@ fn run_platform_package_build(
             if let Err(e) = run_package_command(&mut command, "WebAssembly release build") {
                 return e;
             }
+            // Cargo's [[bin]] target is named "voodoo-editor-app". Keep the
+            // Emscripten-generated basenames intact: the JS runtime resolves its
+            // companion .wasm/.data files relative to these generated names.
             let artifacts = [
-                ("voodoo_editor.js", "voodoo-editor.js"),
-                ("voodoo_editor.wasm", "voodoo_editor.wasm"),
-                ("voodoo_editor.data", "voodoo_editor.data"),
+                ("voodoo-editor-app.js", "voodoo-editor-app.js"),
+                ("voodoo-editor-app.wasm", "voodoo-editor-app.wasm"),
+                ("voodoo-editor-app.data", "voodoo-editor-app.data"),
             ];
             for (source_name, output_name) in artifacts {
                 let Some(src) = find_package_artifact(&target_dir, source_name) else {
@@ -704,7 +707,7 @@ fn run_platform_package_build(
                 Ok(shell) => shell,
                 Err(e) => return format!("Could not read Web shell {}: {e}", shell_path.display()),
             };
-            let script_tag = r#"<script src="./voodoo-editor.js"></script>"#;
+            let script_tag = r#"<script src="./voodoo-editor-app.js"></script>"#;
             if !shell.contains("{{{ SCRIPT }}}") {
                 return "Web shell is missing the Emscripten script placeholder.".into();
             }
@@ -713,7 +716,7 @@ fn run_platform_package_build(
                 return format!("Could not write Web shell: {e}");
             }
 
-            format!("Web build completed: shell.html, voodoo-editor.js, voodoo_editor.data and voodoo_editor.wasm copied to {}", output_dir.display())
+            format!("Web build completed: shell.html and voodoo-editor-app.js/.wasm/.data copied to {}", output_dir.display())
         }
         PackageTarget::Linux => {
             if let Err(error) = linux_package_toolchain_status() {
