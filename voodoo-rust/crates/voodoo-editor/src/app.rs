@@ -5589,14 +5589,19 @@ impl VoodooEditorApp {
                     ctx.set_visuals(visuals);
 
                     let mut style = (*ctx.style()).clone();
+                    let default_style = egui::Style::default();
                     let family = if self.editor_font == "Monospace" {
                         egui::FontFamily::Monospace
                     } else {
                         egui::FontFamily::Proportional
                     };
-                    for font_id in style.text_styles.values_mut() {
+                    let size_scale = self.editor_font_size / 14.0;
+                    for (text_style, font_id) in style.text_styles.iter_mut() {
                         font_id.family = family.clone();
-                        font_id.size = self.editor_font_size;
+                        if let Some(default_font) = default_style.text_styles.get(text_style) {
+                            // Preserve egui's relative heading/body/small-text hierarchy.
+                            font_id.size = default_font.size * size_scale;
+                        }
                     }
                     ctx.set_style(style);
                 }
