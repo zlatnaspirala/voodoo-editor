@@ -563,6 +563,21 @@ mod em_impl {
             };
             self.ids.write().unwrap().cpipes.insert(id)
         }
+
+        fn try_create_compute_pipeline(
+            &mut self,
+            desc: &ComputePipelineDescriptor<'_>,
+        ) -> Result<ComputePipelineHandle, RhiError> {
+            let handle = self.create_compute_pipeline(desc);
+            let id = self.ids.read().unwrap().cpipes[handle];
+            if id == 0 {
+                self.ids.write().unwrap().cpipes.remove(handle);
+                return Err(RhiError::PipelineCreate(
+                    format!("{} returned a null WebGPU pipeline", desc.label),
+                ));
+            }
+            Ok(handle)
+        }
         fn acquire_surface_view(&mut self) -> Result<TextureViewHandle, RhiError> {
             let id = unsafe { voodoo_emdawn_acquire_surface_view(self.ctx) };
             if id == 0 {
