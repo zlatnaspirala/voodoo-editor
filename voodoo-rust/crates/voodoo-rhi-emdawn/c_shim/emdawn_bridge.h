@@ -38,7 +38,13 @@ void voodoo_emdawn_destroy_texture(VoodooEmdawnCtx* ctx, uint64_t tex_id);
 void voodoo_emdawn_destroy_view(VoodooEmdawnCtx* ctx, uint64_t view_id);
 
 uint64_t voodoo_emdawn_create_sampler(VoodooEmdawnCtx* ctx, uint32_t mag, uint32_t min, uint32_t mip, uint32_t addr, int32_t compare_op);
-uint64_t voodoo_emdawn_create_shader_wgsl(VoodooEmdawnCtx* ctx, const char* wgsl_ptr, uint32_t wgsl_len);
+uint64_t voodoo_emdawn_create_shader_wgsl(
+    VoodooEmdawnCtx* ctx,
+    const char* wgsl_ptr,
+    uint32_t wgsl_len,
+    char* error_buffer,
+    uint32_t error_buffer_capacity
+);
 uint64_t voodoo_emdawn_create_bgl(VoodooEmdawnCtx* ctx, const uint32_t* packed_entries, uint32_t count);
 uint64_t voodoo_emdawn_create_bg(VoodooEmdawnCtx* ctx, uint64_t bgl_id, const uint64_t* packed_entries, uint32_t count);
 void voodoo_emdawn_destroy_bg(VoodooEmdawnCtx* ctx, uint64_t bg_id);
