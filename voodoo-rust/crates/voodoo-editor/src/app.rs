@@ -681,13 +681,13 @@ fn run_platform_package_build(
             if let Err(e) = run_package_command(&mut command, "WebAssembly release build") {
                 return e;
             }
-            // Cargo's [[bin]] target is named "voodoo-editor-app". Keep the
-            // Emscripten-generated basenames intact: the JS runtime resolves its
-            // companion .wasm/.data files relative to these generated names.
+            // Emscripten emits the JS loader with the Cargo binary's hyphenated
+            // name, but names its linked application companions with underscores.
+            // Preserve those exact basenames because the loader requests them.
             let artifacts = [
                 ("voodoo-editor-app.js", "voodoo-editor-app.js"),
-                ("voodoo-editor-app.wasm", "voodoo-editor-app.wasm"),
-                ("voodoo-editor-app.data", "voodoo-editor-app.data"),
+                ("voodoo_editor_app.wasm", "voodoo_editor_app.wasm"),
+                ("voodoo_editor_app.data", "voodoo_editor_app.data"),
             ];
             for (source_name, output_name) in artifacts {
                 let Some(src) = find_package_artifact(&target_dir, source_name) else {
