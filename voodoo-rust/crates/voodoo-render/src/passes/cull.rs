@@ -55,7 +55,7 @@ impl CullPass {
         });
 
         let pipeline_subgroup = if caps.subgroups {
-            match rhi.create_shader_wgsl(
+            match rhi.try_create_shader_wgsl(
                 "cull_lod_subgroup",
                 include_str!("../shaders/cull_lod_subgroup.wgsl"),
             ) {
