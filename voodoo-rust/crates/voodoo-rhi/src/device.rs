@@ -11,6 +11,8 @@ pub enum RhiError {
     DeviceInit(String),
     #[error("Shader compilation failed: {0}")]
     ShaderCompile(String),
+    #[error("GPU pipeline creation failed: {0}")]
+    PipelineCreate(String),
     #[error("Invalid handle used in RHI call")]
     InvalidHandle,
     #[error("Surface error: {0}")]
@@ -122,6 +124,12 @@ pub trait RhiDevice {
 
     fn create_render_pipeline(&mut self, desc: &RenderPipelineDescriptor<'_>) -> RenderPipelineHandle;
     fn create_compute_pipeline(&mut self, desc: &ComputePipelineDescriptor<'_>) -> ComputePipelineHandle;
+    fn try_create_compute_pipeline(
+        &mut self,
+        desc: &ComputePipelineDescriptor<'_>,
+    ) -> Result<ComputePipelineHandle, RhiError> {
+        Ok(self.create_compute_pipeline(desc))
+    }
 
     fn acquire_surface_view(&mut self) -> Result<TextureViewHandle, RhiError>;
     fn create_command_encoder(&mut self, label: &str) -> Box<dyn RhiCommandEncoder>;
