@@ -5478,6 +5478,7 @@ impl VoodooEditorApp {
 
             if self.show_customize_editor_popup {
                 let mut open = self.show_customize_editor_popup;
+                let mut close_clicked = false;
                 let mut appearance_changed = false;
                 egui::Window::new("Customize Editor")
                     .open(&mut open)
@@ -5530,10 +5531,13 @@ impl VoodooEditorApp {
                                 appearance_changed = true;
                             }
                             if ui.button("Close").clicked() {
-                                open = false;
+                                close_clicked = true;
                             }
                         });
                     });
+                if close_clicked {
+                    open = false;
+                }
                 self.show_customize_editor_popup = open;
 
                 if appearance_changed {
