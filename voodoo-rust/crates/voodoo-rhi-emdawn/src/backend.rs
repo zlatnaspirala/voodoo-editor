@@ -399,6 +399,26 @@ mod em_impl {
             }
             Ok(handle)
         }
+
+        fn try_create_shader_wgsl(
+            &mut self,
+            label: &str,
+            wgsl: &str,
+        ) -> Result<ShaderHandle, RhiError> {
+            let id = unsafe {
+                voodoo_emdawn_create_shader_wgsl(self.ctx, wgsl.as_ptr().cast(), wgsl.len() as u32)
+            };
+            if id == 0 {
+                return Err(RhiError::ShaderCompile(format!(
+                    "{label}: WebGPU rejected the WGSL module"
+                )));
+            }
+            let handle = self.ids.write().unwrap().shaders.insert(id);
+            if self.is_webgl2 {
+                self.wgsl_sources.insert(handle, wgsl.to_string());
+            }
+            Ok(handle)
+        }
         fn create_bind_group_layout(&mut self, _label: &str, entries: &[BindGroupLayoutEntry]) -> BindGroupLayoutHandle {
             let mut packed = Vec::with_capacity(entries.len() * 6);
             for e in entries {
