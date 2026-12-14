@@ -109,6 +109,13 @@ pub trait RhiDevice {
 
     fn create_sampler(&mut self, desc: &SamplerDescriptor<'_>) -> SamplerHandle;
     fn create_shader_wgsl(&mut self, label: &str, wgsl: &str) -> Result<ShaderHandle, RhiError>;
+    fn try_create_shader_wgsl(
+        &mut self,
+        label: &str,
+        wgsl: &str,
+    ) -> Result<ShaderHandle, RhiError> {
+        self.create_shader_wgsl(label, wgsl)
+    }
     fn create_bind_group_layout(
         &mut self,
         label: &str,
