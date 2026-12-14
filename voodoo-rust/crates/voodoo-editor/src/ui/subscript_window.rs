@@ -105,6 +105,7 @@ impl SubScriptWindowState {
         physics: &mut PhysicsWorld,
         entity_physics_desc: &mut HashMap<EntityId, BodyDesc>,
         mesh_buckets: &HashMap<MeshId, GeometryBucket>,
+        controllers: &mut crate::input::ControllerRuntime,
     ) {
         if !self.is_open {
             return;
@@ -148,26 +149,24 @@ impl SubScriptWindowState {
         if self.is_maximized {
             // An Area fills the actual screen rect. Window's fixed_size constrained its
             // outer frame, but its auto-sized content kept collapsing vertically.
-            egui::Area::new(egui::Id::new("subscript_studio_fullscreen"))
-                .order(egui::Order::Foreground)
+            egui::Window::new("Sub-Scene Studio")
                 .fixed_pos(screen.min)
-                .default_size(screen.size())
-                .show(ctx, |ui| {
-                    ui.set_max_size(screen.size());
-                    ui.set_min_size(screen.size());
+                .fixed_size(screen.size())
+                .title_bar(false)
+                .collapsible(false)
+                .resizable(false)
+                .frame(
                     egui::Frame::window(&ctx.style())
                         .fill(Color32::from_rgb(16, 20, 28))
                         .stroke(Stroke::new(1.5_f32, Color32::from_rgb(55, 72, 100)))
-                        .inner_margin(8.0)
-                        .show(ui, |ui| {
-                            let content_size = screen.size() - Vec2::splat(24.0);
-                            ui.set_max_size(content_size);
-                            ui.set_min_size(content_size);
-                            self.draw_studio_contents(
-                                ui, root_eid, &root_name, scene, sub_scripts, assets,
-                                physics, entity_physics_desc, mesh_buckets,
-                            );
-                        });
+                        .inner_margin(8.0),
+                )
+                .show(ctx, |ui| {
+                    ui.set_min_size(screen.size() - Vec2::splat(18.0));
+                    self.draw_studio_contents(
+                        ui, root_eid, &root_name, scene, sub_scripts, assets,
+                        physics, entity_physics_desc, mesh_buckets, controllers,
+                    );
                 });
         } else {
             let window_title = format!("💎 Standalone Sub-Scene & Script Studio — [{root_name}]");
@@ -186,7 +185,7 @@ impl SubScriptWindowState {
                 .show(ctx, |ui| {
                     self.draw_studio_contents(
                         ui, root_eid, &root_name, scene, sub_scripts, assets,
-                        physics, entity_physics_desc, mesh_buckets,
+                        physics, entity_physics_desc, mesh_buckets, controllers,
                     );
                 });
         }
@@ -207,6 +206,7 @@ impl SubScriptWindowState {
         physics: &mut PhysicsWorld,
         entity_physics_desc: &mut HashMap<EntityId, BodyDesc>,
         mesh_buckets: &HashMap<MeshId, GeometryBucket>,
+        controllers: &mut crate::input::ControllerRuntime,
     ) {
         self.draw_header(ui, root_eid, root_name, sub_scripts);
         ui.separator();
@@ -219,6 +219,8 @@ impl SubScriptWindowState {
                 |ui| {
                     self.draw_left_hierarchy(
                         ui, root_eid, root_name, scene, physics, entity_physics_desc,
+                        controllers,
+                        sub_scripts.get(&root_eid).map(|ss| ss.is_controller).unwrap_or(false),
                     );
                 },
             );
@@ -351,7 +353,13 @@ impl SubScriptWindowState {
         scene: &mut Scene,
         physics: &mut PhysicsWorld,
         entity_physics_desc: &mut HashMap<EntityId, BodyDesc>,
+        controllers: &mut crate::input::ControllerRuntime,
+        is_controller: bool,
     ) {
+        egui::ScrollArea::vertical()
+            .id_salt(("subscene_hierarchy_inspector", root_eid))
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
         ui.heading("Hierarchy & Children");
         ui.small("Objects created here belong to this parent root.");
 
@@ -652,6 +660,86 @@ impl SubScriptWindowState {
                 }
             }
         }
+        if is_controller {
+            ui.separator();
+            egui::CollapsingHeader::new("🎮 Player Controller").default_open(true).show(ui, |ui| {
+                ui.label("Controller assigned to this scene object");
+                egui::ComboBox::from_id_salt(("subscene_controller_kind", root_eid))
+                    .selected_text(match controllers.active {
+                        crate::input::ControllerKind::Orbit => "Orbit",
+                        crate::input::ControllerKind::FirstPerson => "First Person",
+                        crate::input::ControllerKind::ThirdPerson => "Third Person",
+                        crate::input::ControllerKind::FlyMachine => "Fly Machine",
+                        crate::input::ControllerKind::Platformer2D => "Platformer 2D",
+                        crate::input::ControllerKind::Ortho2D => "Ortho 2D",
+                        crate::input::ControllerKind::Cinematic => "Cinematic",
+                    }).show_ui(ui, |ui| {
+                        for (kind, label) in [
+                            (crate::input::ControllerKind::Orbit, "Orbit"),
+                            (crate::input::ControllerKind::FirstPerson, "First Person"),
+                            (crate::input::ControllerKind::ThirdPerson, "Third Person"),
+                            (crate::input::ControllerKind::FlyMachine, "Fly Machine"),
+                            (crate::input::ControllerKind::Platformer2D, "Platformer 2D"),
+                            (crate::input::ControllerKind::Ortho2D, "Ortho 2D"),
+                            (crate::input::ControllerKind::Cinematic, "Cinematic"),
+                        ] { ui.selectable_value(&mut controllers.active, kind, label); }
+                    });
+                match controllers.active {
+                    crate::input::ControllerKind::Orbit => {
+                        ui.add(egui::Slider::new(&mut controllers.orbit.yaw, -std::f32::consts::PI..=std::f32::consts::PI).text("Yaw"));
+                        ui.add(egui::Slider::new(&mut controllers.orbit.pitch, -1.55..=1.55).text("Pitch"));
+                        ui.add(egui::Slider::new(&mut controllers.orbit.distance, 0.5..=100.0).text("Distance"));
+                        ui.horizontal(|ui| { ui.label("Target"); for axis in 0..3 { ui.add(egui::DragValue::new(&mut controllers.orbit.target[axis]).speed(0.05)); } });
+                    }
+                    crate::input::ControllerKind::FirstPerson | crate::input::ControllerKind::FlyMachine => {
+                        ui.add(egui::Slider::new(&mut controllers.fps.walk_speed, 0.5..=30.0).text(if controllers.active == crate::input::ControllerKind::FlyMachine { "Flight speed" } else { "Walk speed" }));
+                        ui.add(egui::Slider::new(&mut controllers.fps.sprint_mult, 1.0..=3.5).text("Sprint multiplier"));
+                        ui.add(egui::Slider::new(&mut controllers.fps.eye_height, 0.5..=3.0).text("Eye height"));
+                        ui.add(egui::Slider::new(&mut controllers.fps.radius, 0.1..=1.5).text("Collision radius"));
+                        ui.add(egui::Slider::new(&mut controllers.fps.jump_speed, 0.0..=18.0).text("Jump speed"));
+                        ui.add(egui::Slider::new(&mut controllers.fps.gravity, -40.0..=-1.0).text("Gravity"));
+                        ui.horizontal(|ui| { ui.label("Position"); for axis in 0..3 { ui.add(egui::DragValue::new(&mut controllers.fps.feet_pos[axis]).speed(0.05)); } });
+                    }
+                    crate::input::ControllerKind::ThirdPerson => {
+                        ui.add(egui::Slider::new(&mut controllers.orbit.yaw, -std::f32::consts::PI..=std::f32::consts::PI).text("Yaw"));
+                        ui.add(egui::Slider::new(&mut controllers.orbit.pitch, -1.45..=1.45).text("Pitch"));
+                        ui.add(egui::Slider::new(&mut controllers.orbit.distance, 3.0..=30.0).text("Follow distance"));
+                        ui.horizontal(|ui| { ui.label("Target"); for axis in 0..3 { ui.add(egui::DragValue::new(&mut controllers.orbit.target[axis]).speed(0.05)); } });
+                    }
+                    crate::input::ControllerKind::Platformer2D | crate::input::ControllerKind::Ortho2D => {
+                        ui.add(egui::Slider::new(&mut controllers.ortho_height, 1.0..=80.0).text("Orthographic view height"));
+                        ui.horizontal(|ui| { ui.label("Target"); for axis in 0..3 { ui.add(egui::DragValue::new(&mut controllers.orbit.target[axis]).speed(0.05)); } });
+                    }
+                    crate::input::ControllerKind::Cinematic => {
+                        ui.add(egui::Slider::new(&mut controllers.cinematic.path.duration_sec, 0.5..=60.0).text("Duration (sec)"));
+                        ui.horizontal(|ui| {
+                            ui.label("Interpolation");
+                            egui::ComboBox::from_id_salt(("subscene_cinematic_interpolation", root_eid))
+                                .selected_text(match controllers.cinematic.path.interpolation { crate::input::CameraPathInterpolation::Linear => "Linear", crate::input::CameraPathInterpolation::CatmullRom => "Catmull-Rom" })
+                                .show_ui(ui, |ui| {
+                                    ui.selectable_value(&mut controllers.cinematic.path.interpolation, crate::input::CameraPathInterpolation::Linear, "Linear");
+                                    ui.selectable_value(&mut controllers.cinematic.path.interpolation, crate::input::CameraPathInterpolation::CatmullRom, "Catmull-Rom");
+                                });
+                        });
+                        ui.horizontal(|ui| {
+                            ui.label("Playback");
+                            egui::ComboBox::from_id_salt(("subscene_cinematic_loop", root_eid))
+                                .selected_text(match controllers.cinematic.path.loop_mode { crate::input::CameraPathLoopMode::Once => "Once", crate::input::CameraPathLoopMode::Loop => "Loop", crate::input::CameraPathLoopMode::PingPong => "Ping-Pong" })
+                                .show_ui(ui, |ui| {
+                                    ui.selectable_value(&mut controllers.cinematic.path.loop_mode, crate::input::CameraPathLoopMode::Once, "Once");
+                                    ui.selectable_value(&mut controllers.cinematic.path.loop_mode, crate::input::CameraPathLoopMode::Loop, "Loop");
+                                    ui.selectable_value(&mut controllers.cinematic.path.loop_mode, crate::input::CameraPathLoopMode::PingPong, "Ping-Pong");
+                                });
+                        });
+                        ui.label(format!("{} camera keyframes", controllers.cinematic.path.keyframes.len()));
+                        ui.horizontal(|ui| { if ui.button("Play").clicked() { controllers.cinematic.play(); } if ui.button("Stop").clicked() { controllers.cinematic.stop(); } });
+                    }
+                }
+            });
+        }
+
+        });
+
     }
 
     fn draw_main_area(
