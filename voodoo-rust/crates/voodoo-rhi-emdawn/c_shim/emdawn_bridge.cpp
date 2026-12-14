@@ -545,16 +545,30 @@ uint64_t voodoo_emdawn_create_compute_pipeline(VoodooEmdawnCtx* ctx, const uint6
     // renderer can safely fall back to the standard culling pipeline.
     wgpuDevicePushErrorScope(ctx->device, WGPUErrorFilter_Validation);
 
+    const auto shader_it = ctx->shaders.find(shader_id);
+    if (shader_id == 0 || shader_it == ctx->shaders.end() || !shader_it->second) {
+        return 0;
+    }
+
     std::vector<WGPUBindGroupLayout> bgls(bgl_count);
-    for (uint32_t i = 0; i < bgl_count; ++i) bgls[i] = ctx->bgls[bgl_ids[i]];
+    for (uint32_t i = 0; i < bgl_count; ++i) {
+        const auto layout_it = ctx->bgls.find(bgl_ids[i]);
+        if (layout_it == ctx->bgls.end() || !layout_it->second) {
+            return 0;
+        }
+        bgls[i] = layout_it->second;
+    }
     WGPUPipelineLayoutDescriptor pld = {};
     pld.bindGroupLayoutCount = bgl_count;
     pld.bindGroupLayouts = bgls.data();
     WGPUPipelineLayout pl = wgpuDeviceCreatePipelineLayout(ctx->device, &pld);
+    if (!pl) {
+        return 0;
+    }
 
     WGPUComputePipelineDescriptor desc = {};
     desc.layout = pl;
-    desc.compute.module = ctx->shaders[shader_id];
+    desc.compute.module = shader_it->second;
     desc.compute.entryPoint = { entry_ptr, entry_len };
     WGPUComputePipeline pipeline = wgpuDeviceCreateComputePipeline(ctx->device, &desc);
 
@@ -621,12 +635,35 @@ uint64_t voodoo_emdawn_create_render_pipeline(
     if (ctx->use_webgl2) {
         return 0;
     }
+    // Never use unordered_map::operator[] for GPU resources: an unknown ID
+    // would silently insert a null handle and produce an invalid JS descriptor.
+    const auto vs_it = ctx->shaders.find(vs_id);
+    if (vs_id == 0 || vs_it == ctx->shaders.end() || !vs_it->second) {
+        return 0;
+    }
+    auto fs_it = ctx->shaders.end();
+    if (fs_id != 0) {
+        fs_it = ctx->shaders.find(fs_id);
+        if (fs_it == ctx->shaders.end() || !fs_it->second || fs_entry == nullptr) {
+            return 0;
+        }
+    }
+
     std::vector<WGPUBindGroupLayout> bgls(bgl_count);
-    for (uint32_t i = 0; i < bgl_count; ++i) bgls[i] = ctx->bgls[bgl_ids[i]];
+    for (uint32_t i = 0; i < bgl_count; ++i) {
+        const auto layout_it = ctx->bgls.find(bgl_ids[i]);
+        if (layout_it == ctx->bgls.end() || !layout_it->second) {
+            return 0;
+        }
+        bgls[i] = layout_it->second;
+    }
     WGPUPipelineLayoutDescriptor pld = {};
     pld.bindGroupLayoutCount = bgl_count;
     pld.bindGroupLayouts = bgls.data();
     WGPUPipelineLayout pl = wgpuDeviceCreatePipelineLayout(ctx->device, &pld);
+    if (!pl) {
+        return 0;
+    }
 
     std::vector<WGPUVertexAttribute> attrs;
     std::vector<WGPUVertexBufferLayout> vbls;
@@ -678,14 +715,14 @@ uint64_t voodoo_emdawn_create_render_pipeline(
 
     WGPURenderPipelineDescriptor desc = {};
     desc.layout = pl;
-    desc.vertex.module = ctx->shaders[vs_id];
+    desc.vertex.module = vs_it->second;
     desc.vertex.entryPoint = { vs_entry, std::strlen(vs_entry) };
     desc.vertex.bufferCount = vbls.size();
     desc.vertex.buffers = vbls.data();
 
     WGPUFragmentState frag = {};
     if (fs_id != 0 && fs_entry != nullptr) {
-        frag.module = ctx->shaders[fs_id];
+        frag.module = fs_it->second;
         frag.entryPoint = { fs_entry, std::strlen(fs_entry) };
         frag.targetCount = targets.size();
         frag.targets = targets.data();
