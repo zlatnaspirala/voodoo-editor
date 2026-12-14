@@ -832,7 +832,13 @@ uint64_t voodoo_emdawn_begin_render_pass(VoodooEmdawnCtx* ctx, uint64_t enc_id, 
 
 void voodoo_emdawn_rp_set_pipeline(VoodooEmdawnCtx* ctx, uint64_t rp_id, uint64_t pipe_id) {
     if (ctx->use_webgl2) { ctx->gl2.rp_set_pipeline(rp_id, pipe_id); return; }
-    wgpuRenderPassEncoderSetPipeline(ctx->rpasses[rp_id], ctx->rpipes[pipe_id]);
+    const auto pass_it = ctx->rpasses.find(rp_id);
+    const auto pipeline_it = ctx->rpipes.find(pipe_id);
+    if (pass_it == ctx->rpasses.end() || !pass_it->second
+        || pipeline_it == ctx->rpipes.end() || !pipeline_it->second) {
+        return;
+    }
+    wgpuRenderPassEncoderSetPipeline(pass_it->second, pipeline_it->second);
 }
 void voodoo_emdawn_rp_set_bg(VoodooEmdawnCtx* ctx, uint64_t rp_id, uint32_t slot, uint64_t bg_id) {
     if (ctx->use_webgl2) { ctx->gl2.rp_set_bg(rp_id, slot, bg_id); return; }
@@ -890,7 +896,13 @@ uint64_t voodoo_emdawn_begin_compute_pass(VoodooEmdawnCtx* ctx, uint64_t enc_id)
 }
 void voodoo_emdawn_cp_set_pipeline(VoodooEmdawnCtx* ctx, uint64_t cp_id, uint64_t pipe_id) {
     if (ctx->use_webgl2) return;
-    wgpuComputePassEncoderSetPipeline(ctx->cpasses[cp_id], ctx->cpipes[pipe_id]);
+    const auto pass_it = ctx->cpasses.find(cp_id);
+    const auto pipeline_it = ctx->cpipes.find(pipe_id);
+    if (pass_it == ctx->cpasses.end() || !pass_it->second
+        || pipeline_it == ctx->cpipes.end() || !pipeline_it->second) {
+        return;
+    }
+    wgpuComputePassEncoderSetPipeline(pass_it->second, pipeline_it->second);
 }
 void voodoo_emdawn_cp_set_bg(VoodooEmdawnCtx* ctx, uint64_t cp_id, uint32_t slot, uint64_t bg_id) {
     if (ctx->use_webgl2) return;
