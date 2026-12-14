@@ -5,6 +5,7 @@
 #include <webgpu/webgpu.h>
 #include "webgl2_backend.hpp"
 #include <vector>
+#include <algorithm>
 #include <unordered_map>
 #include <cstring>
 #include <string>
