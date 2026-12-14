@@ -644,6 +644,11 @@ uint64_t voodoo_emdawn_create_render_pipeline(
     desc.primitive.topology = WGPUPrimitiveTopology_TriangleList;
     desc.primitive.frontFace = WGPUFrontFace_CCW;
     desc.primitive.cullMode = cull_mode == 1 ? WGPUCullMode_Front : (cull_mode == 2 ? WGPUCullMode_Back : WGPUCullMode_None);
+    // Zero-initialized C descriptors default count to 0, which is invalid in WebGPU.
+    // Voodoo currently uses single-sample render targets; MSAA can be added explicitly later.
+    desc.multisample.count = 1;
+    desc.multisample.mask = 0xFFFFFFFFu;
+    desc.multisample.alphaToCoverageEnabled = false;
 
     WGPUDepthStencilState ds = {};
     if (depth_format >= 0) {
