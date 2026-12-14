@@ -37,6 +37,35 @@ struct VoodooEmdawnCtx {
     std::unordered_map<uint64_t, WGPUComputePassEncoder> cpasses;
 };
 
+struct VoodooValidationScopeWait {
+    bool done = false;
+    bool failed = false;
+    std::string message;
+};
+
+static bool pop_validation_error_scope(WGPUDevice device, std::string* out_message) {
+    VoodooValidationScopeWait wait;
+    WGPUPopErrorScopeCallbackInfo callback = {};
+    callback.mode = WGPUCallbackMode_AllowSpontaneous;
+    callback.userdata1 = &wait;
+    callback.callback = [](WGPUPopErrorScopeStatus status, WGPUErrorType type,
+                           WGPUStringView message, void* userdata1, void*) {
+        auto* result = static_cast<VoodooValidationScopeWait*>(userdata1);
+        result->failed = status != WGPUPopErrorScopeStatus_Success
+            || type != WGPUErrorType_NoError;
+        if (message.data && message.length > 0) {
+            result->message.assign(message.data, message.length);
+        }
+        result->done = true;
+    };
+    wgpuDevicePopErrorScope(device, callback);
+    while (!wait.done) { emscripten_sleep(1); }
+    if (wait.failed && out_message) {
+        *out_message = wait.message.empty() ? "WebGPU validation error" : wait.message;
+    }
+    return wait.failed;
+}
+
 static WGPUTextureFormat map_tex_fmt(uint32_t f) {
     switch (f) {
         case 0: return WGPUTextureFormat_BGRA8UnormSrgb;
@@ -504,6 +533,10 @@ uint64_t voodoo_emdawn_create_compute_pipeline(VoodooEmdawnCtx* ctx, const uint6
     if (ctx->use_webgl2) {
         return 0;
     }
+    // Pipeline validation is asynchronous in WebGPU. Capture it here so the
+    // renderer can safely fall back to the standard culling pipeline.
+    wgpuDevicePushErrorScope(ctx->device, WGPUErrorFilter_Validation);
+
     std::vector<WGPUBindGroupLayout> bgls(bgl_count);
     for (uint32_t i = 0; i < bgl_count; ++i) bgls[i] = ctx->bgls[bgl_ids[i]];
     WGPUPipelineLayoutDescriptor pld = {};
@@ -515,8 +548,18 @@ uint64_t voodoo_emdawn_create_compute_pipeline(VoodooEmdawnCtx* ctx, const uint6
     desc.layout = pl;
     desc.compute.module = ctx->shaders[shader_id];
     desc.compute.entryPoint = { entry_ptr, entry_len };
+    WGPUComputePipeline pipeline = wgpuDeviceCreateComputePipeline(ctx->device, &desc);
+
+    std::string validation_error;
+    const bool validation_failed = pop_validation_error_scope(ctx->device, &validation_error);
+    if (validation_failed || !pipeline) {
+        if (pipeline) wgpuComputePipelineRelease(pipeline);
+        wgpuPipelineLayoutRelease(pl);
+        return 0;
+    }
+
     uint64_t id = ctx->next_id++;
-    ctx->cpipes[id] = wgpuDeviceCreateComputePipeline(ctx->device, &desc);
+    ctx->cpipes[id] = pipeline;
     wgpuPipelineLayoutRelease(pl);
     return id;
 }
