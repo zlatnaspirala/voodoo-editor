@@ -33,7 +33,7 @@ pub struct EmdawnRhiDevice {
 mod em_impl {
     use super::*;
     use crate::ffi::*;
-    use std::ffi::CString;
+    use std::ffi::{CStr, CString};
 
     fn map_fmt(f: TextureFormat) -> u32 {
         match f {
@@ -392,15 +392,30 @@ mod em_impl {
             self.ids.write().unwrap().samplers.insert(id)
         }
         fn create_shader_wgsl(&mut self, label: &str, wgsl: &str) -> Result<ShaderHandle, RhiError> {
+            const ERROR_BUFFER_CAPACITY: usize = 16 * 1024;
+            let mut error_buffer = vec![0 as std::ffi::c_char; ERROR_BUFFER_CAPACITY];
             let id = unsafe {
-                voodoo_emdawn_create_shader_wgsl(self.ctx, wgsl.as_ptr().cast(), wgsl.len() as u32)
+                voodoo_emdawn_create_shader_wgsl(
+                    self.ctx,
+                    wgsl.as_ptr().cast(),
+                    wgsl.len() as u32,
+                    error_buffer.as_mut_ptr(),
+                    error_buffer.len() as u32,
+                )
             };
-            // Do not register a zero native ID. A later pipeline lookup would otherwise
-            // turn it into a null WGPUShaderModule and pass an invalid descriptor to JS.
+            // Do not register a zero native ID. Preserve the native compiler's
+            // diagnostics so callers can report the exact WGSL location and message.
             if id == 0 {
-                return Err(RhiError::ShaderCompile(format!(
-                    "{label}: Emdawn rejected the WGSL shader module"
-                )));
+                let diagnostic = unsafe { CStr::from_ptr(error_buffer.as_ptr()) }
+                    .to_string_lossy()
+                    .trim()
+                    .to_string();
+                let diagnostic = if diagnostic.is_empty() {
+                    "Emdawn rejected the WGSL shader module without a diagnostic".to_string()
+                } else {
+                    diagnostic
+                };
+                return Err(RhiError::ShaderCompile(format!("{label}: {diagnostic}")));
             }
             let handle = self.ids.write().unwrap().shaders.insert(id);
             if self.is_webgl2 {
