@@ -3516,6 +3516,13 @@ impl VoodooEditorApp {
                 const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
                 command.creation_flags(CREATE_NEW_CONSOLE);
             }
+            #[cfg(unix)]
+            {
+                use std::os::unix::process::CommandExt;
+                // Give Cargo and the signaling child a dedicated process group,
+                // allowing Stop to terminate both instead of orphaning the server.
+                command.process_group(0);
+            }
 
             match command.spawn() {
                 Ok(child) => {
@@ -3549,7 +3556,18 @@ impl VoodooEditorApp {
                         child.kill()
                     }
                 };
-                #[cfg(not(windows))]
+                #[cfg(unix)]
+                let kill_result = {
+                    let group_status = Command::new("kill")
+                        .args(["-TERM", &format!("-{}", child.id())])
+                        .status();
+                    if group_status.map(|status| status.success()).unwrap_or(false) {
+                        Ok(())
+                    } else {
+                        child.kill()
+                    }
+                };
+                #[cfg(not(any(windows, unix)))]
                 let kill_result = child.kill();
 
                 self.dedicated_server_status = match kill_result.and_then(|()| child.wait()) {
