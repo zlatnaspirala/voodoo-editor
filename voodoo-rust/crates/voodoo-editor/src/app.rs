@@ -363,6 +363,40 @@ fn find_package_artifact(root: &Path, file_name: &str) -> Option<PathBuf> {
     None
 }
 
+fn find_newest_package_artifact(root: &Path, file_name: &str) -> Option<PathBuf> {
+    fn visit(
+        root: &Path,
+        file_name: &str,
+        newest: &mut Option<(std::time::SystemTime, PathBuf)>,
+    ) {
+        let Ok(entries) = std::fs::read_dir(root) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_file()
+                && path.file_name().and_then(|name| name.to_str()) == Some(file_name)
+            {
+                if let Ok(modified) = entry.metadata().and_then(|metadata| metadata.modified()) {
+                    let should_replace = newest
+                        .as_ref()
+                        .map(|(current, _)| modified > *current)
+                        .unwrap_or(true);
+                    if should_replace {
+                        *newest = Some((modified, path));
+                    }
+                }
+            } else if path.is_dir() {
+                visit(&path, file_name, newest);
+            }
+        }
+    }
+
+    let mut newest = None;
+    visit(root, file_name, &mut newest);
+    newest.map(|(_, path)| path)
+}
+
 fn run_platform_package_build(
     target: PackageTarget,
     options: PackageBuildOptions,
@@ -689,16 +723,42 @@ fn run_platform_package_build(
                 ("voodoo_editor_app.wasm", "voodoo_editor_app.wasm"),
                 ("voodoo_editor_app.data", "voodoo_editor_app.data"),
             ];
+            // Resolve the complete artifact set before touching the previous package.
+            // Cargo/Emscripten can leave multiple build-script output directories behind;
+            // always select the newest generated copy instead of the first directory entry.
+            let mut resolved_artifacts = Vec::with_capacity(artifacts.len());
             for (source_name, output_name) in artifacts {
-                let Some(src) = find_package_artifact(&target_dir, source_name) else {
+                let Some(src) = find_newest_package_artifact(&target_dir, source_name) else {
                     return format!(
                         "Build completed, but required Web artifact '{}' was not found under {}",
                         source_name,
                         target_dir.display()
                     );
                 };
-                if let Err(e) = std::fs::copy(&src, output_dir.join(output_name)) {
-                    return format!("Could not copy {}: {e}", src.display());
+                resolved_artifacts.push((src, output_name));
+            }
+
+            // Remove old package files only after every new source has been found. This
+            // prevents a failed/incomplete build from silently leaving a mixed JS/WASM/DATA set.
+            for (_, output_name) in &resolved_artifacts {
+                let destination = output_dir.join(output_name);
+                if destination.exists() {
+                    if let Err(e) = std::fs::remove_file(&destination) {
+                        return format!(
+                            "Could not remove stale Web artifact {}: {e}",
+                            destination.display()
+                        );
+                    }
+                }
+            }
+            for (src, output_name) in resolved_artifacts {
+                let destination = output_dir.join(output_name);
+                if let Err(e) = std::fs::copy(&src, &destination) {
+                    return format!(
+                        "Could not copy fresh Web artifact {} to {}: {e}",
+                        src.display(),
+                        destination.display()
+                    );
                 }
             }
 
