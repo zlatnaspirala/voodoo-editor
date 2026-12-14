@@ -541,10 +541,6 @@ uint64_t voodoo_emdawn_create_compute_pipeline(VoodooEmdawnCtx* ctx, const uint6
     if (ctx->use_webgl2) {
         return 0;
     }
-    // Pipeline validation is asynchronous in WebGPU. Capture it here so the
-    // renderer can safely fall back to the standard culling pipeline.
-    wgpuDevicePushErrorScope(ctx->device, WGPUErrorFilter_Validation);
-
     const auto shader_it = ctx->shaders.find(shader_id);
     if (shader_id == 0 || shader_it == ctx->shaders.end() || !shader_it->second) {
         return 0;
@@ -558,11 +554,17 @@ uint64_t voodoo_emdawn_create_compute_pipeline(VoodooEmdawnCtx* ctx, const uint6
         }
         bgls[i] = layout_it->second;
     }
+
+    // Pipeline validation is asynchronous in WebGPU. Capture it here so the
+    // renderer can safely fall back to the standard culling pipeline.
+    wgpuDevicePushErrorScope(ctx->device, WGPUErrorFilter_Validation);
     WGPUPipelineLayoutDescriptor pld = {};
     pld.bindGroupLayoutCount = bgl_count;
     pld.bindGroupLayouts = bgls.data();
     WGPUPipelineLayout pl = wgpuDeviceCreatePipelineLayout(ctx->device, &pld);
     if (!pl) {
+        std::string validation_error;
+        pop_validation_error_scope(ctx->device, &validation_error);
         return 0;
     }
 
@@ -657,11 +659,16 @@ uint64_t voodoo_emdawn_create_render_pipeline(
         }
         bgls[i] = layout_it->second;
     }
+    // Capture both layout and pipeline validation so a bad shader/pipeline
+    // returns a null native ID instead of leaking an invalid object to Rust.
+    wgpuDevicePushErrorScope(ctx->device, WGPUErrorFilter_Validation);
     WGPUPipelineLayoutDescriptor pld = {};
     pld.bindGroupLayoutCount = bgl_count;
     pld.bindGroupLayouts = bgls.data();
     WGPUPipelineLayout pl = wgpuDeviceCreatePipelineLayout(ctx->device, &pld);
     if (!pl) {
+        std::string validation_error;
+        pop_validation_error_scope(ctx->device, &validation_error);
         return 0;
     }
 
@@ -746,8 +753,17 @@ uint64_t voodoo_emdawn_create_render_pipeline(
         desc.depthStencil = &ds;
     }
 
+    WGPURenderPipeline pipeline = wgpuDeviceCreateRenderPipeline(ctx->device, &desc);
+    std::string validation_error;
+    const bool validation_failed = pop_validation_error_scope(ctx->device, &validation_error);
+    if (validation_failed || !pipeline) {
+        if (pipeline) wgpuRenderPipelineRelease(pipeline);
+        wgpuPipelineLayoutRelease(pl);
+        return 0;
+    }
+
     uint64_t id = ctx->next_id++;
-    ctx->rpipes[id] = wgpuDeviceCreateRenderPipeline(ctx->device, &desc);
+    ctx->rpipes[id] = pipeline;
     wgpuPipelineLayoutRelease(pl);
     return id;
 }
