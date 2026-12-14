@@ -9,6 +9,9 @@ rustflags = [
     "-C", "link-arg=-sMIN_WEBGL_VERSION=2",
     "-C", "link-arg=-sMAX_WEBGL_VERSION=2",
     "-C", "link-arg=-sFULL_ES3=1",
+    # The Emdawn C++ bridge synchronously waits for WebGPU callbacks with
+    # emscripten_sleep(). Asyncify is required to suspend/resume those waits.
+    "-C", "link-arg=-sASYNCIFY=1",
     "-C", "link-arg=-sALLOW_MEMORY_GROWTH=1",
     "-C", "link-arg=-sINITIAL_MEMORY=134217728",
     "-C", "link-arg=-sMAXIMUM_MEMORY=2147483648",
