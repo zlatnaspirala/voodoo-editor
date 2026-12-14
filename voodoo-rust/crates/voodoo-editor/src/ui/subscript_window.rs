@@ -170,12 +170,19 @@ impl SubScriptWindowState {
                 });
         } else {
             let window_title = format!("💎 Standalone Sub-Scene & Script Studio — [{root_name}]");
+            let screen_size = screen.size();
+            let default_size = Vec2::new(
+                (screen_size.x * 0.94).clamp(900.0, 1800.0),
+                (screen_size.y * 0.90).clamp(620.0, 1100.0),
+            );
+            let default_pos = screen.center() - default_size * 0.5;
             egui::Window::new(window_title)
                 .open(&mut is_window_open)
                 .collapsible(false)
                 .resizable(true)
-                .default_size(egui::Vec2::new(1180.0, 740.0))
-                .min_size(egui::Vec2::new(840.0, 520.0))
+                .default_pos(default_pos)
+                .default_size(default_size)
+                .min_size(Vec2::new(900.0, 600.0))
                 .frame(
                     egui::Frame::window(&ctx.style())
                         .fill(Color32::from_rgb(16, 20, 28))
@@ -183,6 +190,11 @@ impl SubScriptWindowState {
                         .inner_margin(8.0),
                 )
                 .show(ctx, |ui| {
+                    // Keep the window content tied to the actual resizable client
+                    // area. Without this minimum, egui sizes the Window from its
+                    // children and the viewport collapses to a thin strip.
+                    let available = ui.available_size_before_wrap();
+                    ui.set_min_size(available);
                     self.draw_studio_contents(
                         ui, root_eid, &root_name, scene, sub_scripts, assets,
                         physics, entity_physics_desc, mesh_buckets, controllers,
@@ -211,31 +223,45 @@ impl SubScriptWindowState {
         self.draw_header(ui, root_eid, root_name, sub_scripts);
         ui.separator();
 
-        ui.horizontal(|ui| {
-            let panel_height = ui.available_height();
-            ui.allocate_ui_with_layout(
-                Vec2::new(280.0, panel_height),
-                egui::Layout::top_down(egui::Align::LEFT),
-                |ui| {
-                    self.draw_left_hierarchy(
-                        ui, root_eid, root_name, scene, physics, entity_physics_desc,
-                        controllers,
-                        sub_scripts.get(&root_eid).map(|ss| ss.is_controller).unwrap_or(false),
+        // Allocate the workspace once from the full remaining client rectangle.
+        // Child panels then receive explicit dimensions instead of relying on
+        // egui's content-driven horizontal auto-sizing.
+        let workspace_size = ui.available_size_before_wrap().max(Vec2::ZERO);
+        ui.allocate_ui_with_layout(
+            workspace_size,
+            egui::Layout::top_down(egui::Align::Min),
+            |workspace| {
+                workspace.set_min_size(workspace_size);
+                let panel_height = workspace.available_height().max(0.0);
+                workspace.horizontal(|row| {
+                    let left_width = 280.0_f32.min((row.available_width() - 320.0).max(220.0));
+                    row.allocate_ui_with_layout(
+                        Vec2::new(left_width, panel_height),
+                        egui::Layout::top_down(egui::Align::LEFT),
+                        |left| {
+                            left.set_min_size(Vec2::new(left_width, panel_height));
+                            self.draw_left_hierarchy(
+                                left, root_eid, root_name, scene, physics, entity_physics_desc,
+                                controllers,
+                                sub_scripts.get(&root_eid).map(|ss| ss.is_controller).unwrap_or(false),
+                            );
+                        },
                     );
-                },
-            );
-            ui.separator();
-            let right_size = ui.available_size();
-            ui.allocate_ui_with_layout(
-                right_size,
-                egui::Layout::top_down(egui::Align::LEFT),
-                |ui| {
-                    self.draw_main_area(
-                        ui, root_eid, root_name, scene, assets, entity_physics_desc, mesh_buckets,
+                    row.separator();
+                    let right_size = row.available_size().max(Vec2::ZERO);
+                    row.allocate_ui_with_layout(
+                        right_size,
+                        egui::Layout::top_down(egui::Align::LEFT),
+                        |right| {
+                            right.set_min_size(right_size);
+                            self.draw_main_area(
+                                right, root_eid, root_name, scene, assets, entity_physics_desc, mesh_buckets,
+                            );
+                        },
                     );
-                },
-            );
-        });
+                });
+            },
+        );
     }
 
     fn draw_header(
@@ -752,42 +778,52 @@ impl SubScriptWindowState {
         entity_physics_desc: &HashMap<EntityId, BodyDesc>,
         mesh_buckets: &HashMap<MeshId, GeometryBucket>,
     ) {
-        match self.view_mode {
-            SubScriptViewMode::VisualScriptOnly => {
-                self.draw_script_editor(ui, root_name, assets);
-            }
-            SubScriptViewMode::PreviewOnly => {
-                self.draw_3d_preview(
-                    ui, root_eid, root_name, scene, entity_physics_desc, mesh_buckets,
-                );
-            }
-            SubScriptViewMode::SplitBoth => {
-                let avail_width = ui.available_width();
-                let half_width = (avail_width * 0.46).max(320.0);
-
-                ui.horizontal(|ui| {
-                    // Left: 3D Sub-Scene Viewport with 3D Physics Colliders
-                    ui.allocate_ui_with_layout(
-                        egui::Vec2::new(half_width, ui.available_height()),
-                        egui::Layout::top_down(egui::Align::LEFT),
-                        |ui| {
-                            self.draw_3d_preview(ui, root_eid, root_name, scene, entity_physics_desc, mesh_buckets);
-                        },
-                    );
-
-                    ui.separator();
-
-                    // Right: Visual Script Graph
-                    ui.allocate_ui_with_layout(
-                        egui::Vec2::new(ui.available_width(), ui.available_height()),
-                        egui::Layout::top_down(egui::Align::LEFT),
-                        |ui| {
-                            self.draw_script_editor(ui, root_name, assets);
-                        },
-                    );
-                });
-            }
-        }
+        let area_size = ui.available_size_before_wrap().max(Vec2::ZERO);
+        ui.allocate_ui_with_layout(
+            area_size,
+            egui::Layout::top_down(egui::Align::Min),
+            |area| {
+                area.set_min_size(area_size);
+                match self.view_mode {
+                    SubScriptViewMode::VisualScriptOnly => {
+                        self.draw_script_editor(area, root_name, assets);
+                    }
+                    SubScriptViewMode::PreviewOnly => {
+                        self.draw_3d_preview(
+                            area, root_eid, root_name, scene, entity_physics_desc, mesh_buckets,
+                        );
+                    }
+                    SubScriptViewMode::SplitBoth => {
+                        let split_width = ((area_size.x - 8.0) * 0.46)
+                            .clamp(320.0, (area_size.x - 320.0).max(320.0));
+                        area.horizontal(|row| {
+                            let height = row.available_height().max(0.0);
+                            row.allocate_ui_with_layout(
+                                Vec2::new(split_width, height),
+                                egui::Layout::top_down(egui::Align::LEFT),
+                                |viewport| {
+                                    viewport.set_min_size(Vec2::new(split_width, height));
+                                    self.draw_3d_preview(
+                                        viewport, root_eid, root_name, scene,
+                                        entity_physics_desc, mesh_buckets,
+                                    );
+                                },
+                            );
+                            row.separator();
+                            let graph_size = row.available_size().max(Vec2::ZERO);
+                            row.allocate_ui_with_layout(
+                                graph_size,
+                                egui::Layout::top_down(egui::Align::LEFT),
+                                |graph| {
+                                    graph.set_min_size(graph_size);
+                                    self.draw_script_editor(graph, root_name, assets);
+                                },
+                            );
+                        });
+                    }
+                }
+            },
+        );
     }
 
     fn draw_script_editor(&mut self, ui: &mut egui::Ui, root_name: &str, assets: &AssetRegistry) {
