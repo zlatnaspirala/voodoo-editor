@@ -5652,6 +5652,7 @@ impl VoodooEditorApp {
                 &mut self.physics,
                 &mut self.entity_physics_desc,
                 &self.mesh_buckets,
+                &mut self.controllers,
             );
             self.draw_controller_editor(ctx);
 
