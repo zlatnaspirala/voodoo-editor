@@ -8,6 +8,7 @@
 #include <unordered_map>
 #include <cstring>
 #include <string>
+#include <sstream>
 
 struct VoodooEmdawnCtx {
     bool use_webgl2 = false;
@@ -419,11 +420,73 @@ uint64_t voodoo_emdawn_create_sampler(VoodooEmdawnCtx* ctx, uint32_t mag, uint32
     return id;
 }
 
-uint64_t voodoo_emdawn_create_shader_wgsl(VoodooEmdawnCtx* ctx, const char* wgsl_ptr, uint32_t wgsl_len) {
+struct VoodooCompilationInfoWait {
+    bool done = false;
+    bool succeeded = false;
+    std::string message;
+};
+
+static std::string get_shader_compilation_messages(WGPUShaderModule shader) {
+    VoodooCompilationInfoWait wait;
+    WGPUCompilationInfoCallbackInfo callback = {};
+    callback.mode = WGPUCallbackMode_AllowSpontaneous;
+    callback.userdata1 = &wait;
+    callback.callback = [](WGPUCompilationInfoRequestStatus status,
+                           const WGPUCompilationInfo* info,
+                           void* userdata1, void*) {
+        auto* result = static_cast<VoodooCompilationInfoWait*>(userdata1);
+        result->succeeded = status == WGPUCompilationInfoRequestStatus_Success;
+        if (!result->succeeded || !info) {
+            result->message = "WebGPU getCompilationInfo() did not complete successfully";
+            result->done = true;
+            return;
+        }
+
+        std::ostringstream output;
+        for (size_t i = 0; i < info->messageCount; ++i) {
+            const auto& message = info->messages[i];
+            if (!message.message.data) continue;
+
+            if (output.tellp() > 0) output << "\n";
+            if (message.lineNum > 0) {
+                output << "line " << message.lineNum;
+                if (message.linePos > 0) output << ":" << message.linePos;
+                output << ": ";
+            }
+            output.write(
+                message.message.data,
+                static_cast<std::streamsize>(message.message.length)
+            );
+        }
+        result->message = output.str();
+        result->done = true;
+    };
+
+    wgpuShaderModuleGetCompilationInfo(shader, callback);
+    while (!wait.done) { emscripten_sleep(1); }
+    return wait.message;
+}
+
+static void write_shader_error(char* buffer, uint32_t capacity, const std::string& message) {
+    if (!buffer || capacity == 0) return;
+    const size_t count = std::min<size_t>(message.size(), capacity - 1);
+    if (count > 0) std::memcpy(buffer, message.data(), count);
+    buffer[count] = '\0';
+}
+
+uint64_t voodoo_emdawn_create_shader_wgsl(
+    VoodooEmdawnCtx* ctx,
+    const char* wgsl_ptr,
+    uint32_t wgsl_len,
+    char* error_buffer,
+    uint32_t error_buffer_capacity
+) {
+    if (error_buffer && error_buffer_capacity > 0) error_buffer[0] = '\0';
     if (ctx->use_webgl2) {
-        // In WebGL2 mode, Rust compiles WGSL -> GLSL ES 3.00 per pipeline via naga
+        // In WebGL2 mode, Rust compiles WGSL -> GLSL ES 3.00 per pipeline via naga.
         return ctx->next_id++;
     }
+
     wgpuDevicePushErrorScope(ctx->device, WGPUErrorFilter_Validation);
     WGPUShaderSourceWGSL wgsl_src = {};
     wgsl_src.chain.sType = WGPUSType_ShaderSourceWGSL;
@@ -431,12 +494,26 @@ uint64_t voodoo_emdawn_create_shader_wgsl(VoodooEmdawnCtx* ctx, const char* wgsl
     WGPUShaderModuleDescriptor desc = {};
     desc.nextInChain = &wgsl_src.chain;
     WGPUShaderModule shader = wgpuDeviceCreateShaderModule(ctx->device, &desc);
+
     std::string validation_error;
     const bool validation_failed = pop_validation_error_scope(ctx->device, &validation_error);
     if (validation_failed || !shader) {
-        if (shader) wgpuShaderModuleRelease(shader);
+        std::string diagnostic;
+        if (shader) {
+            diagnostic = get_shader_compilation_messages(shader);
+            wgpuShaderModuleRelease(shader);
+        }
+        if (!validation_error.empty()) {
+            if (!diagnostic.empty()) diagnostic += "\n";
+            diagnostic += "WebGPU validation: " + validation_error;
+        }
+        if (diagnostic.empty()) {
+            diagnostic = "WebGPU rejected the WGSL shader module without a compilation message";
+        }
+        write_shader_error(error_buffer, error_buffer_capacity, diagnostic);
         return 0;
     }
+
     uint64_t id = ctx->next_id++;
     ctx->shaders[id] = shader;
     return id;
