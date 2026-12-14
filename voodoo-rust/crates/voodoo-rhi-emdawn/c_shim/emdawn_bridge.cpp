@@ -424,13 +424,21 @@ uint64_t voodoo_emdawn_create_shader_wgsl(VoodooEmdawnCtx* ctx, const char* wgsl
         // In WebGL2 mode, Rust compiles WGSL -> GLSL ES 3.00 per pipeline via naga
         return ctx->next_id++;
     }
+    wgpuDevicePushErrorScope(ctx->device, WGPUErrorFilter_Validation);
     WGPUShaderSourceWGSL wgsl_src = {};
     wgsl_src.chain.sType = WGPUSType_ShaderSourceWGSL;
     wgsl_src.code = { wgsl_ptr, wgsl_len };
     WGPUShaderModuleDescriptor desc = {};
     desc.nextInChain = &wgsl_src.chain;
+    WGPUShaderModule shader = wgpuDeviceCreateShaderModule(ctx->device, &desc);
+    std::string validation_error;
+    const bool validation_failed = pop_validation_error_scope(ctx->device, &validation_error);
+    if (validation_failed || !shader) {
+        if (shader) wgpuShaderModuleRelease(shader);
+        return 0;
+    }
     uint64_t id = ctx->next_id++;
-    ctx->shaders[id] = wgpuDeviceCreateShaderModule(ctx->device, &desc);
+    ctx->shaders[id] = shader;
     return id;
 }
 
