@@ -3488,51 +3488,44 @@ impl VoodooEditorApp {
         }
     }
 
-    fn dedicated_server_executable() -> Result<PathBuf, String> {
-        let executable_name = if cfg!(windows) { "voodoo-signaling.exe" } else { "voodoo-signaling" };
-        let workspace = package_workspace_root();
-        let mut candidates = vec![
-            workspace.join("target").join("release").join(executable_name),
-            workspace.join("target").join("debug").join(executable_name),
-        ];
-        if let Some(parent) = std::env::current_exe().ok().and_then(|path| path.parent().map(Path::to_path_buf)) {
-            candidates.push(parent.join(executable_name));
-        }
-        candidates.into_iter().find(|path| path.is_file()).ok_or_else(|| {
-            "Dedicated server executable not found. Build it first with: cargo build -p voodoo-signaling --release".into()
-        })
-    }
-
     fn start_dedicated_server(&mut self) {
-        if self.dedicated_server.is_some() { return; }
-        #[cfg(target_arch = "wasm32")]
-        {
-            self.dedicated_server_status = "Dedicated server is available in the desktop editor only".into();
+        if self.dedicated_server.is_some() {
             return;
         }
+
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.dedicated_server_status =
+                "Dedicated server is available in the desktop editor only".into();
+            return;
+        }
+
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let executable = match Self::dedicated_server_executable() {
-                Ok(path) => path,
-                Err(error) => { self.dedicated_server_status = error; return; }
-            };
-            let mut command = Command::new(&executable);
-            if let Some(parent) = executable.parent() { command.current_dir(parent); }
-            // Windows gets a dedicated visible console. stdout/stderr are inherited
-            // rather than piped back into the editor's UI.
+            let workspace = package_workspace_root();
+            let mut command = Command::new("cargo");
+            command
+                .current_dir(&workspace)
+                .args(["run", "-p", "voodoo-signaling", "--release"]);
+
+            // Keep the dedicated server in its own visible terminal on Windows.
+            // Cargo performs the release build and then runs voodoo-signaling.
             #[cfg(windows)]
             {
                 use std::os::windows::process::CommandExt;
                 const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
                 command.creation_flags(CREATE_NEW_CONSOLE);
             }
+
             match command.spawn() {
                 Ok(child) => {
                     self.dedicated_server = Some(child);
-                    self.dedicated_server_status = "Starting…".into();
+                    self.dedicated_server_status =
+                        "Building and starting: cargo run -p voodoo-signaling --release".into();
                 }
                 Err(error) => {
-                    self.dedicated_server_status = format!("Could not launch {}: {error}", executable.display());
+                    self.dedicated_server_status =
+                        format!("Could not start dedicated server build: {error}");
                 }
             }
         }
@@ -3543,7 +3536,23 @@ impl VoodooEditorApp {
         {
             if let Some(mut child) = self.dedicated_server.take() {
                 self.dedicated_server_status = "Stopping…".into();
-                self.dedicated_server_status = match child.kill().and_then(|()| child.wait()) {
+                #[cfg(windows)]
+                let kill_result = {
+                    // cargo run owns the signaling executable; terminate the full
+                    // process tree so Stop cannot leave the server orphaned.
+                    let tree_status = Command::new("taskkill")
+                        .args(["/PID", &child.id().to_string(), "/T", "/F"])
+                        .status();
+                    if tree_status.map(|status| status.success()).unwrap_or(false) {
+                        Ok(())
+                    } else {
+                        child.kill()
+                    }
+                };
+                #[cfg(not(windows))]
+                let kill_result = child.kill();
+
+                self.dedicated_server_status = match kill_result.and_then(|()| child.wait()) {
                     Ok(status) => format!("Stopped ({status})"),
                     Err(error) => format!("Could not stop server: {error}"),
                 };
@@ -3563,7 +3572,9 @@ impl VoodooEditorApp {
                 self.dedicated_server = None;
                 self.dedicated_server_status = format!("Inactive · server exited ({status})");
             }
-            Some(Ok(None)) => self.dedicated_server_status = "Active".into(),
+            Some(Ok(None)) => {
+                self.dedicated_server_status = "Build / server process active".into()
+            },
             Some(Err(error)) => self.dedicated_server_status = format!("Status unavailable: {error}"),
             None => {}
         }
@@ -4483,24 +4494,37 @@ impl VoodooEditorApp {
                         }
                     });
 
-                    ui.menu_button("Gameplay", |ui| {
-                        ui.menu_button("Server", |ui| {
-                            if ui.add_enabled(self.dedicated_server.is_none(), egui::Button::new("▶ Start Dedicated Server")).clicked() {
-                                self.start_dedicated_server();
-                                ui.close_menu();
-                            }
-                            if ui.add_enabled(self.dedicated_server.is_some(), egui::Button::new("■ Stop Dedicated Server")).clicked() {
-                                self.stop_dedicated_server();
-                                ui.close_menu();
-                            }
-                            ui.separator();
-                            ui.horizontal(|ui| {
-                                let active = self.dedicated_server.is_some();
-                                let color = if active { egui::Color32::from_rgb(100, 220, 120) } else { egui::Color32::from_rgb(150, 155, 165) };
-                                ui.colored_label(color, if active { "● ACTIVE" } else { "○ INACTIVE" });
-                                ui.label(&self.dedicated_server_status);
-                            });
+                    ui.menu_button("Build", |ui| {
+                        if ui.add_enabled(
+                            self.dedicated_server.is_none(),
+                            egui::Button::new("▶ Build & Start Dedicated Server"),
+                        ).clicked() {
+                            self.start_dedicated_server();
+                            ui.close_menu();
+                        }
+                        if ui.add_enabled(
+                            self.dedicated_server.is_some(),
+                            egui::Button::new("■ Stop Dedicated Server"),
+                        ).clicked() {
+                            self.stop_dedicated_server();
+                            ui.close_menu();
+                        }
+                        ui.separator();
+                        ui.label("Command: cargo run -p voodoo-signaling --release");
+                        ui.separator();
+                        ui.horizontal(|ui| {
+                            let active = self.dedicated_server.is_some();
+                            let color = if active {
+                                egui::Color32::from_rgb(100, 220, 120)
+                            } else {
+                                egui::Color32::from_rgb(150, 155, 165)
+                            };
+                            ui.colored_label(color, if active { "● BUILD / RUNNING" } else { "○ STOPPED" });
                         });
+                        ui.label(&self.dedicated_server_status);
+                    });
+
+                    ui.menu_button("Gameplay", |ui| {
                         ui.menu_button("Select Player Controller", |ui| {
                             for (mode, label, key) in [
                                 (ControllerKind::Orbit, "Orbit", "orbit"),
