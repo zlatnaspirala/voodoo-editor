@@ -990,6 +990,19 @@ impl RhiDevice for WgpuRhiDevice {
         self.resources.write().unwrap().compute_pipelines.insert(Arc::new(cp))
     }
 
+    fn try_create_compute_pipeline(
+        &mut self,
+        desc: &ComputePipelineDescriptor<'_>,
+    ) -> Result<ComputePipelineHandle, RhiError> {
+        self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let handle = self.create_compute_pipeline(desc);
+        if let Some(err) = pollster::block_on(self.device.pop_error_scope()) {
+            self.resources.write().unwrap().compute_pipelines.remove(handle);
+            return Err(RhiError::PipelineCreate(err.to_string()));
+        }
+        Ok(handle)
+    }
+
     fn acquire_surface_view(&mut self) -> Result<TextureViewHandle, RhiError> {
         let frame_res = self.surface.get_current_texture();
         let frame = match frame_res {
