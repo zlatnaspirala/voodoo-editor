@@ -3025,7 +3025,33 @@ impl VoodooEditorApp {
 
     fn open_controller_editor(&mut self, kind: ControllerKind) {
         self.controller_editor_kind = kind;
-        self.show_controller_editor = true;
+        self.controllers.active = kind;
+
+        // Controller configuration belongs to the scene object's sub-editor.
+        // Prefer the already assigned controller; otherwise promote the current
+        // hierarchy selection into the controller scene object.
+        let controller_eid = self.entity_sub_scripts
+            .iter()
+            .find(|(_, sub_script)| sub_script.is_controller)
+            .map(|(eid, _)| *eid)
+            .or(self.hierarchy.selected_entity);
+
+        if let Some(eid) = controller_eid {
+            let name = self.scene.entities.get(eid)
+                .map(|meta| meta.name.clone())
+                .unwrap_or_else(|| "Player Controller".to_string());
+            let sub_script = self.entity_sub_scripts
+                .entry(eid)
+                .or_insert_with(|| SubScriptData::new(&name, true));
+            sub_script.is_controller = true;
+            self.subscript_window.open_for_entity(eid, sub_script);
+            self.project.dirty = true;
+            self.show_controller_editor = false;
+        } else {
+            self.show_controller_editor = false;
+            self.project.status_message =
+                "Select a scene object or mark one as the scene controller before editing controller settings.".into();
+        }
     }
 
     fn draw_controller_editor(&mut self, ctx: &egui::Context) {
@@ -5654,7 +5680,6 @@ impl VoodooEditorApp {
                 &self.mesh_buckets,
                 &mut self.controllers,
             );
-            self.draw_controller_editor(ctx);
 
             let viewport_rect = node_viewport_rect.unwrap_or_else(|| ctx.available_rect());
             let screen_rect = ctx.screen_rect();
