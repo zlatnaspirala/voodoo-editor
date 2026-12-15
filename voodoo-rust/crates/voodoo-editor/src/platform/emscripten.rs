@@ -184,7 +184,7 @@ where
     // reconstruct this Box exactly once after callbacks have quiesced.
     let raw_ptr = Box::into_raw(boxed) as *mut c_void;
     let sel = CString::new("#canvas").unwrap();
-    let doc = CString::new("#document").unwrap();
+    let window_target = CString::new("#window").unwrap();
     unsafe {
         emscripten_set_mousemove_callback_on_thread(
             sel.as_ptr(),
@@ -215,14 +215,14 @@ where
             std::ptr::null_mut(),
         );
         emscripten_set_keydown_callback_on_thread(
-            doc.as_ptr(),
+            window_target.as_ptr(),
             raw_ptr,
             0,
             on_key_down,
             std::ptr::null_mut(),
         );
         emscripten_set_keyup_callback_on_thread(
-            doc.as_ptr(),
+            window_target.as_ptr(),
             raw_ptr,
             0,
             on_key_up,

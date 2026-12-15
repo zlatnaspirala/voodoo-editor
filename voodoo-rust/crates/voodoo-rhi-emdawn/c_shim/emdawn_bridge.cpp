@@ -887,6 +887,9 @@ uint64_t voodoo_emdawn_begin_render_pass(VoodooEmdawnCtx* ctx, uint64_t enc_id, 
     std::vector<WGPURenderPassColorAttachment> catts(color_count);
     for (uint32_t i = 0; i < color_count; ++i) {
         catts[i] = {};
+        // Zero-initialization makes depthSlice == 0, which WebGPU interprets
+        // as a 3D texture slice. These attachments are ordinary 2D views.
+        catts[i].depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
         catts[i].view = ctx->views[color_views[i]];
         catts[i].loadOp = (load_store_flags[i] & 1) ? WGPULoadOp_Clear : WGPULoadOp_Load;
         catts[i].storeOp = (load_store_flags[i] & 2) ? WGPUStoreOp_Store : WGPUStoreOp_Discard;

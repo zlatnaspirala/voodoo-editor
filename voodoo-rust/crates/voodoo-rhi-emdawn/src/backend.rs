@@ -89,7 +89,9 @@ mod em_impl {
                 version: 300,
                 is_webgl: true,
             },
-            writer_flags: naga::back::glsl::WriterFlags::ADJUST_COORDINATE_SPACE,
+            // Preserve WGSL's clip-space orientation in the WebGL2 fallback.
+            // The previous coordinate-space adjustment flipped the entire UI vertically.
+            writer_flags: naga::back::glsl::WriterFlags::empty(),
             ..Default::default()
         };
         let pipe_opts = naga::back::glsl::PipelineOptions {
