@@ -201,6 +201,7 @@ enum PackageTarget {
     Android,
     AndroidTv,
     Web,
+    WebEditor,
     SteamDeck,
     RaspberryPi,
 }
@@ -440,9 +441,13 @@ fn run_platform_package_build(
             Err(e) => return format!("Desktop icon validation failed: {e}"),
         }
     }
-    // All Cargo builds share the workspace target root. Cargo itself keeps
-    // host and cross-target artifacts isolated by target triple and profile.
-    let target_dir = workspace.join("target");
+    // Preserve the existing Web build cache. WebEditor uses an isolated Cargo
+    // target directory so its Emscripten artifacts cannot collide with Web.
+    let target_dir = if target == PackageTarget::WebEditor {
+        workspace.join("target").join("web-editor")
+    } else {
+        workspace.join("target")
+    };
     let mut command = Command::new("cargo");
     command.current_dir(&workspace);
     command.env("CARGO_TARGET_DIR", &target_dir);
@@ -635,7 +640,7 @@ fn run_platform_package_build(
             }
             format!("Signed Android App Bundle ready for Play Console: {}", signed_aab.display())
         }
-        PackageTarget::Web => {
+        PackageTarget::Web | PackageTarget::WebEditor => {
             let emsdk = match config.validate_emsdk() {
                 Ok(path) => path,
                 Err(e) => return format!("Emscripten SDK validation failed: {e}"),
@@ -712,7 +717,12 @@ fn run_platform_package_build(
                 "--profile",
                 "wasm-release",
             ]);
-            if let Err(e) = run_package_command(&mut command, "WebAssembly release build") {
+            let build_label = if target == PackageTarget::WebEditor {
+                "WebEditor WebAssembly release build"
+            } else {
+                "WebAssembly release build"
+            };
+            if let Err(e) = run_package_command(&mut command, build_label) {
                 return e;
             }
             // Emscripten emits the JS loader with the Cargo binary's hyphenated
@@ -776,7 +786,12 @@ fn run_platform_package_build(
                 return format!("Could not write Web shell: {e}");
             }
 
-            format!("Web build completed: shell.html and voodoo-editor-app.js/.wasm/.data copied to {}", output_dir.display())
+            let package_label = if target == PackageTarget::WebEditor {
+                "WebEditor build completed"
+            } else {
+                "Web build completed"
+            };
+            format!("{package_label}: shell.html and voodoo-editor-app.js/.wasm/.data copied to {}", output_dir.display())
         }
         PackageTarget::Linux => {
             if let Err(error) = linux_package_toolchain_status() {
@@ -2852,6 +2867,7 @@ pub struct VoodooEditorApp {
     package_macos_output: String,
     package_android_output: String,
     package_web_output: String,
+    package_web_editor_output: String,
     package_steamdeck_output: String,
     package_android_tv_output: String,
     package_raspberry_pi_output: String,
@@ -3281,6 +3297,7 @@ impl VoodooEditorApp {
                 PackageTarget::Android => self.package_android_output.clone(),
                 PackageTarget::AndroidTv => self.package_android_tv_output.clone(),
                 PackageTarget::Web => self.package_web_output.clone(),
+                PackageTarget::WebEditor => self.package_web_editor_output.clone(),
                 PackageTarget::SteamDeck => self.package_steamdeck_output.clone(),
                 PackageTarget::RaspberryPi => self.package_raspberry_pi_output.clone(),
             },
@@ -3301,7 +3318,7 @@ impl VoodooEditorApp {
                 return;
             }
         }
-        if target == PackageTarget::Web {
+        if matches!(target, PackageTarget::Web | PackageTarget::WebEditor) {
             if let Err(e) = self.package_config.validate_emsdk() {
                 self.package_status = format!("Emscripten SDK: {e}");
                 return;
@@ -3550,6 +3567,7 @@ impl VoodooEditorApp {
             package_macos_output: "packages/macos".into(),
             package_android_output: "packages/android".into(),
             package_web_output: "packages/web".into(),
+            package_web_editor_output: "packages/web-editor".into(),
             package_steamdeck_output: "packages/steamdeck".into(),
             package_android_tv_output: "packages/android-tv".into(),
             package_raspberry_pi_output: "packages/raspberry-pi".into(),
@@ -4557,6 +4575,10 @@ impl VoodooEditorApp {
                                 self.package_target_popup = Some(PackageTarget::Web);
                                 ui.close_menu();
                             }
+                            if ui.button("Build WebEditor…").clicked() {
+                                self.package_target_popup = Some(PackageTarget::WebEditor);
+                                ui.close_menu();
+                            }
                         });
                         let steamdeck_icon = self.package_icon_id(
                             ui.ctx(),
@@ -5308,6 +5330,7 @@ impl VoodooEditorApp {
                     PackageTarget::Android => "Build Android Package",
                     PackageTarget::AndroidTv => "Build Android TV Package",
                     PackageTarget::Web => "Build Web Package",
+                    PackageTarget::WebEditor => "Build WebEditor Package",
                     PackageTarget::SteamDeck => "Build Steam Deck Package",
                     PackageTarget::RaspberryPi => "Build Raspberry Pi Package",
                 };
@@ -5349,6 +5372,11 @@ impl VoodooEditorApp {
                                 include_bytes!("../../../assets/icons/html5.png"),
                                 "HTML5 / Web",
                             ),
+                            PackageTarget::WebEditor => (
+                                "html5",
+                                include_bytes!("../../../assets/icons/html5.png"),
+                                "WebEditor",
+                            ),
                             PackageTarget::SteamDeck => (
                                 "steamdeck",
                                 include_bytes!("../../../assets/icons/steamdeck.png"),
@@ -5375,6 +5403,7 @@ impl VoodooEditorApp {
                             PackageTarget::Android => &mut self.package_android_output,
                             PackageTarget::AndroidTv => &mut self.package_android_tv_output,
                             PackageTarget::Web => &mut self.package_web_output,
+                            PackageTarget::WebEditor => &mut self.package_web_editor_output,
                             PackageTarget::SteamDeck => &mut self.package_steamdeck_output,
                             PackageTarget::RaspberryPi => &mut self.package_raspberry_pi_output,
                         };
@@ -5473,8 +5502,11 @@ impl VoodooEditorApp {
                                     ui.small("Builds Android .so libraries. Configure a Gradle project and enable signing for a Play Store .aab.");
                                 }
                             }
-                            PackageTarget::Web => {
+                            PackageTarget::Web | PackageTarget::WebEditor => {
                                 ui.label("WebAssembly · wasm32-unknown-emscripten · wasm-release");
+                                if target == PackageTarget::WebEditor {
+                                    ui.small("Editor browser build · isolated Cargo cache: target/web-editor");
+                                }
                                 match self.package_config.validate_emsdk() {
                                     Ok(_) => { ui.colored_label(egui::Color32::LIGHT_GREEN, "Emscripten SDK ready"); }
                                     Err(e) => { ui.colored_label(egui::Color32::YELLOW, e); }

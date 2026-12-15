@@ -18,6 +18,11 @@ rustflags = [
     "-C", "link-arg=-sEXPORTED_RUNTIME_METHODS=['ccall','cwrap']",
     "-C", "link-arg=--shell-file=web/shell.html",
     "-C", "link-arg=--preload-file=assets@/assets",
+    # debug
+    "-C", "link-arg=-sSTACK_SIZE=1048576",
+    "-C", "debuginfo=2",
+    "-C", "link-arg=-gsource-map",
+    "-C", "link-arg=-sASSERTIONS=2",
 ]
 
 # Raspberry Pi 4 / Pi 5 (64-bit ARM64 Raspberry Pi OS Bookworm/Trixie)

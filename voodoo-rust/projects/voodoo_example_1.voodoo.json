@@ -1,7 +1,7 @@
 {
   "version": 1,
   "project_name": "voodoo_example_1",
-  "camera_mode": 0,
+  "camera_mode": 1,
   "cinematic_path": {
     "keyframes": [
       {
@@ -35,8 +35,8 @@
     "interpolation": "CatmullRom",
     "loop_mode": "Loop"
   },
-  "camera_yaw": -33.85002,
-  "camera_pitch": -0.435,
+  "camera_yaw": -34.235027,
+  "camera_pitch": -0.22999987,
   "camera_dist": 9.5999775,
   "camera_target": [
     0.0,
@@ -66,7 +66,7 @@
       "transform": {
         "translation": [
           0.100611106,
-          1.25,
+          0.75,
           -0.5820199
         ],
         "rotation": [
@@ -218,16 +218,16 @@
         }
       ],
       "physics": {
-        "shape_kind": 1,
+        "shape_kind": 0,
         "half_extents": [
-          1.25,
-          1.25,
-          1.25
+          0.75,
+          0.75,
+          0.75
         ],
-        "radius": 1.25,
+        "radius": 0.75,
         "motion": 2,
-        "mass": 5.0,
-        "restitution": 0.65
+        "mass": 1.0,
+        "restitution": 0.3
       },
       "vertex_anim": {
         "mode": "None",
@@ -248,7 +248,37 @@
         "billboard_y": false
       },
       "parent_name": null,
-      "sub_script": null
+      "sub_script": {
+        "id": "subscript_herosphere_1797267497026",
+        "name": "HeroSphere_Controller",
+        "is_controller": true,
+        "graph": {
+          "next_id": 2,
+          "nodes": [
+            {
+              "id": 1,
+              "title": "Event: Loaded In Scene",
+              "kind": {
+                "Event": "LoadedInScene"
+              },
+              "pos": [
+                60.0,
+                60.0
+              ],
+              "inputs": [],
+              "outputs": [
+                {
+                  "name": "exec",
+                  "dir": "Output",
+                  "ty": "Exec",
+                  "default_value": "None"
+                }
+              ]
+            }
+          ],
+          "edges": []
+        }
+      }
     },
     {
       "name": "Monolith_0",
@@ -1055,7 +1085,7 @@
         },
         "base_color": [
           0.0,
-          -0.0,
+          0.0,
           0.0,
           1.0
         ],
@@ -1063,7 +1093,7 @@
         "roughness": 1.0,
         "emissive": [
           0.0,
-          -0.0,
+          0.0,
           0.0
         ]
       },
@@ -1092,7 +1122,7 @@
             },
             "base_color": [
               0.0,
-              -0.0,
+              0.0,
               0.0,
               1.0
             ],
@@ -1100,7 +1130,7 @@
             "roughness": 1.0,
             "emissive": [
               0.0,
-              -0.0,
+              0.0,
               0.0
             ]
           },
@@ -1132,7 +1162,7 @@
             },
             "base_color": [
               0.0,
-              -0.0,
+              0.0,
               0.0,
               1.0
             ],
@@ -1140,7 +1170,7 @@
             "roughness": 1.0,
             "emissive": [
               0.0,
-              -0.0,
+              0.0,
               0.0
             ]
           },
