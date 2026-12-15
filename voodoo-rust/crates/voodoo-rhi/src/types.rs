@@ -36,6 +36,7 @@ bitflags! {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TextureFormat {
     Bgra8UnormSrgb,
+    Bgra8Unorm,
     Rgba8UnormSrgb,
     Rgba8Unorm,
     Rgba16Float,

@@ -52,6 +52,7 @@ void voodoo_emdawn_destroy_bg(VoodooEmdawnCtx* ctx, uint64_t bg_id);
 uint64_t voodoo_emdawn_create_compute_pipeline(VoodooEmdawnCtx* ctx, const uint64_t* bgl_ids, uint32_t bgl_count, uint64_t shader_id, const char* entry_ptr, uint32_t entry_len, char* error_buffer, uint32_t error_buffer_capacity);
 uint64_t voodoo_emdawn_create_render_pipeline(
     VoodooEmdawnCtx* ctx,
+    const char* label,
     const uint64_t* bgl_ids,
     uint32_t bgl_count,
     uint64_t vs_id,

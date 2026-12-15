@@ -118,6 +118,7 @@ unsafe extern "C" {
     ) -> u64;
     pub fn voodoo_emdawn_create_render_pipeline(
         ctx: *mut VoodooEmdawnCtx,
+        label: *const c_char,
         bgl_ids: *const u64,
         bgl_count: u32,
         vs_id: u64,

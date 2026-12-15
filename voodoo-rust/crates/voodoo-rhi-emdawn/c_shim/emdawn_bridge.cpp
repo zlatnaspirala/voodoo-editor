@@ -81,6 +81,7 @@ static WGPUTextureFormat map_tex_fmt(uint32_t f) {
         case 5: return WGPUTextureFormat_RG32Float;
         case 6: return WGPUTextureFormat_R32Float;
         case 7: return WGPUTextureFormat_Depth32Float;
+        case 8: return WGPUTextureFormat_BGRA8Unorm;
         default: return WGPUTextureFormat_RGBA8Unorm;
     }
 }
@@ -240,7 +241,13 @@ VoodooEmdawnCtx* voodoo_emdawn_create(const char* canvas_selector, uint32_t widt
         out_caps->indirect_draw_supported = true;
         out_caps->storage_buffers_in_vertex = true;
         out_caps->is_webgl2 = false;
-        out_caps->surface_format = (ctx->surface_format == WGPUTextureFormat_RGBA8UnormSrgb) ? 1 : 0;
+        switch (ctx->surface_format) {
+            case WGPUTextureFormat_RGBA8UnormSrgb: out_caps->surface_format = 1; break;
+            case WGPUTextureFormat_RGBA8Unorm: out_caps->surface_format = 2; break;
+            case WGPUTextureFormat_BGRA8Unorm: out_caps->surface_format = 8; break;
+            case WGPUTextureFormat_BGRA8UnormSrgb:
+            default: out_caps->surface_format = 0; break;
+        }
     }
     EM_ASM({
         window.__VOODOO_ACTIVE_BACKEND = "WebGPU (emdawnwebgpu)";
@@ -701,6 +708,7 @@ uint64_t voodoo_emdawn_create_render_pipeline_glsl(
 
 uint64_t voodoo_emdawn_create_render_pipeline(
     VoodooEmdawnCtx* ctx,
+    const char* label,
     const uint64_t* bgl_ids,
     uint32_t bgl_count,
     uint64_t vs_id,
@@ -746,6 +754,7 @@ uint64_t voodoo_emdawn_create_render_pipeline(
     // returns a null native ID instead of leaking an invalid object to Rust.
     wgpuDevicePushErrorScope(ctx->device, WGPUErrorFilter_Validation);
     WGPUPipelineLayoutDescriptor pld = {};
+    pld.label = { label, std::strlen(label) };
     pld.bindGroupLayoutCount = bgl_count;
     pld.bindGroupLayouts = bgls.data();
     WGPUPipelineLayout pl = wgpuDeviceCreatePipelineLayout(ctx->device, &pld);
@@ -805,6 +814,7 @@ uint64_t voodoo_emdawn_create_render_pipeline(
     }
 
     WGPURenderPipelineDescriptor desc = {};
+    desc.label = { label, std::strlen(label) };
     desc.layout = pl;
     desc.vertex.module = vs_it->second;
     desc.vertex.entryPoint = { vs_entry, std::strlen(vs_entry) };

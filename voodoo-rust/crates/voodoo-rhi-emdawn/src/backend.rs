@@ -39,6 +39,7 @@ mod em_impl {
         match f {
             TextureFormat::Bgra8UnormSrgb => 0,
             TextureFormat::Rgba8UnormSrgb => 1,
+            TextureFormat::Bgra8Unorm => 8,
             TextureFormat::Rgba8Unorm => 2,
             TextureFormat::Rgba16Float => 3,
             TextureFormat::Rg16Float => 4,
@@ -158,10 +159,11 @@ mod em_impl {
                 indirect_draw_supported: raw_caps.indirect_draw_supported,
                 storage_buffers_in_vertex: raw_caps.storage_buffers_in_vertex,
                 backend_name,
-                surface_format: if raw_caps.surface_format == 1 {
-                    TextureFormat::Rgba8UnormSrgb
-                } else {
-                    TextureFormat::Bgra8UnormSrgb
+                surface_format: match raw_caps.surface_format {
+                    1 => TextureFormat::Rgba8UnormSrgb,
+                    2 => TextureFormat::Rgba8Unorm,
+                    8 => TextureFormat::Bgra8Unorm,
+                    _ => TextureFormat::Bgra8UnormSrgb,
                 },
             };
             Ok(Self {
@@ -509,6 +511,7 @@ mod em_impl {
                 None => (-1, false, 0),
             };
             let cull = match desc.cull_mode { CullMode::None => 0, CullMode::Front => 1, CullMode::Back => 2 };
+            let pipeline_label = CString::new(desc.label).unwrap();
 
             if self.is_webgl2 {
                 let vs_src = self.wgsl_sources.get(&desc.vertex_shader).expect("missing VS WGSL source");
@@ -578,7 +581,7 @@ mod em_impl {
             let mut error_buffer = vec![0 as std::ffi::c_char; ERROR_BUFFER_CAPACITY];
             let id = unsafe {
                 voodoo_emdawn_create_render_pipeline(
-                    self.ctx, bgls.as_ptr(), bgls.len() as u32, vs_id, vs_e.as_ptr(), fs_id,
+                    self.ctx, pipeline_label.as_ptr(), bgls.as_ptr(), bgls.len() as u32, vs_id, vs_e.as_ptr(), fs_id,
                     fs_e.as_ref().map(|c| c.as_ptr()).unwrap_or(std::ptr::null()),
                     vdesc.as_ptr(), vdesc.len() as u32, ctargets.as_ptr(), desc.color_targets.len() as u32,
                     df, dw, dc, cull, error_buffer.as_mut_ptr(), error_buffer.len() as u32,
