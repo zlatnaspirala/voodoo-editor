@@ -81,7 +81,6 @@ static WGPUTextureFormat map_tex_fmt(uint32_t f) {
         case 5: return WGPUTextureFormat_RG32Float;
         case 6: return WGPUTextureFormat_R32Float;
         case 7: return WGPUTextureFormat_Depth32Float;
-        case 8: return WGPUTextureFormat_BGRA8Unorm;
         default: return WGPUTextureFormat_RGBA8Unorm;
     }
 }
@@ -241,13 +240,7 @@ VoodooEmdawnCtx* voodoo_emdawn_create(const char* canvas_selector, uint32_t widt
         out_caps->indirect_draw_supported = true;
         out_caps->storage_buffers_in_vertex = true;
         out_caps->is_webgl2 = false;
-        switch (ctx->surface_format) {
-            case WGPUTextureFormat_BGRA8UnormSrgb: out_caps->surface_format = 0; break;
-            case WGPUTextureFormat_RGBA8UnormSrgb: out_caps->surface_format = 1; break;
-            case WGPUTextureFormat_RGBA8Unorm: out_caps->surface_format = 2; break;
-            case WGPUTextureFormat_BGRA8Unorm: out_caps->surface_format = 8; break;
-            default: out_caps->surface_format = 0; break;
-        }
+        out_caps->surface_format = (ctx->surface_format == WGPUTextureFormat_RGBA8UnormSrgb) ? 1 : 0;
     }
     EM_ASM({
         window.__VOODOO_ACTIVE_BACKEND = "WebGPU (emdawnwebgpu)";

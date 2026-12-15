@@ -38,7 +38,6 @@ mod em_impl {
     fn map_fmt(f: TextureFormat) -> u32 {
         match f {
             TextureFormat::Bgra8UnormSrgb => 0,
-            TextureFormat::Bgra8Unorm => 8,
             TextureFormat::Rgba8UnormSrgb => 1,
             TextureFormat::Rgba8Unorm => 2,
             TextureFormat::Rgba16Float => 3,
@@ -159,11 +158,10 @@ mod em_impl {
                 indirect_draw_supported: raw_caps.indirect_draw_supported,
                 storage_buffers_in_vertex: raw_caps.storage_buffers_in_vertex,
                 backend_name,
-                surface_format: match raw_caps.surface_format {
-                    1 => TextureFormat::Rgba8UnormSrgb,
-                    2 => TextureFormat::Rgba8Unorm,
-                    8 => TextureFormat::Bgra8Unorm,
-                    _ => TextureFormat::Bgra8UnormSrgb,
+                surface_format: if raw_caps.surface_format == 1 {
+                    TextureFormat::Rgba8UnormSrgb
+                } else {
+                    TextureFormat::Bgra8UnormSrgb
                 },
             };
             Ok(Self {

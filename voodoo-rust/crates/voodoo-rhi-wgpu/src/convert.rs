@@ -49,7 +49,6 @@ pub fn texture_usage(u: TextureUsage) -> wgpu::TextureUsages {
 pub fn texture_format(f: TextureFormat) -> wgpu::TextureFormat {
     match f {
         TextureFormat::Bgra8UnormSrgb => wgpu::TextureFormat::Bgra8UnormSrgb,
-        TextureFormat::Bgra8Unorm => wgpu::TextureFormat::Bgra8Unorm,
         TextureFormat::Rgba8UnormSrgb => wgpu::TextureFormat::Rgba8UnormSrgb,
         TextureFormat::Rgba8Unorm => wgpu::TextureFormat::Rgba8Unorm,
         TextureFormat::Rgba16Float => wgpu::TextureFormat::Rgba16Float,
@@ -63,7 +62,6 @@ pub fn texture_format(f: TextureFormat) -> wgpu::TextureFormat {
 pub fn from_wgpu_format(f: wgpu::TextureFormat) -> TextureFormat {
     match f {
         wgpu::TextureFormat::Bgra8UnormSrgb => TextureFormat::Bgra8UnormSrgb,
-        wgpu::TextureFormat::Bgra8Unorm => TextureFormat::Bgra8Unorm,
         wgpu::TextureFormat::Rgba8UnormSrgb => TextureFormat::Rgba8UnormSrgb,
         wgpu::TextureFormat::Rgba8Unorm => TextureFormat::Rgba8Unorm,
         wgpu::TextureFormat::Rgba16Float => TextureFormat::Rgba16Float,
