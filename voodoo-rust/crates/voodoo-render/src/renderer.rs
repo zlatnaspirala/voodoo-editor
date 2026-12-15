@@ -1216,7 +1216,6 @@ impl VoodooRenderer {
                         gpu.shadow_pass.shadow_uniform_buf,
                         gpu.shadow_pass.csm_array_view,
                         gpu.shadow_pass.cmp_sampler,
-                        gpu.shadow_pass.raw_sampler,
                         gpu.shadow_pass.contact_view,
                         self.geometry.vertex_buffer,
                         self.sprite_atlas_view,

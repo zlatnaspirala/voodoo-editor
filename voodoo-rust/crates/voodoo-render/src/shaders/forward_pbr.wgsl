@@ -69,7 +69,6 @@ struct ClusterMask {
 @group(0) @binding(6) var<uniform> shadow_u: ShadowUniforms;
 @group(0) @binding(7) var csm_tex: texture_depth_2d_array;
 @group(0) @binding(8) var csm_cmp_sampler: sampler_comparison;
-@group(0) @binding(9) var csm_raw_sampler: sampler;
 @group(0) @binding(10) var contact_shadow_tex: texture_2d<f32>;
 @group(0) @binding(11) var<storage, read> mega_verts_f32: array<f32>;
 @group(0) @binding(12) var sprite_atlas_tex: texture_2d<f32>;
@@ -206,12 +205,16 @@ fn eval_pcss_csm(world_pos: vec3<f32>, n: vec3<f32>, view_z: f32, pixel: vec2<f3
     let rot = mat2x2<f32>(vec2<f32>(cos(angle), -sin(angle)), vec2<f32>(sin(angle), cos(angle)));
     let search_radius = shadow_u.sun_dir_softness.w * 0.004;
 
-    // Stage 1: Blocker Search
+    // Stage 1: Blocker Search. Depth textures use textureLoad for raw depth;
+    // filtering samplers are not compatible with ordinary depth sampling.
+    let shadow_dims = vec2<f32>(textureDimensions(csm_tex, 0));
     var blocker_sum = 0.0;
     var blockers = 0.0;
     for (var i = 0; i < 8; i = i + 1) {
         let off = rot * POISSON_16[i] * search_radius;
-        let d = textureSampleLevel(csm_tex, csm_raw_sampler, uv + off, cascade, 0);
+        let sample_uv = clamp(uv + off, vec2<f32>(0.0), vec2<f32>(1.0) - 1.0 / shadow_dims);
+        let sample_coord = vec2<i32>(sample_uv * shadow_dims);
+        let d = textureLoad(csm_tex, sample_coord, cascade, 0);
         if (d < ndc.z - bias) {
             blocker_sum += d;
             blockers += 1.0;

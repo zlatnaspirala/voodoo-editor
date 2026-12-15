@@ -125,11 +125,6 @@ impl LightingPass {
                     kind: BindingKind::Sampler { comparison: true },
                 },
                 BindGroupLayoutEntry {
-                    binding: 9,
-                    visibility: ShaderStages::FRAGMENT,
-                    kind: BindingKind::Sampler { comparison: false },
-                },
-                BindGroupLayoutEntry {
                     binding: 10,
                     visibility: ShaderStages::FRAGMENT,
                     kind: BindingKind::SampledTexture {
@@ -297,7 +292,6 @@ impl LightingPass {
         shadow_uniform_buf: BufferHandle,
         csm_array_view: TextureViewHandle,
         csm_cmp_sampler: SamplerHandle,
-        csm_raw_sampler: SamplerHandle,
         contact_view: TextureViewHandle,
         vertex_buf: BufferHandle,
         sprite_atlas_view: TextureViewHandle,
@@ -378,10 +372,6 @@ impl LightingPass {
                 BindGroupEntry {
                     binding: 8,
                     resource: BindingResource::Sampler(csm_cmp_sampler),
-                },
-                BindGroupEntry {
-                    binding: 9,
-                    resource: BindingResource::Sampler(csm_raw_sampler),
                 },
                 BindGroupEntry {
                     binding: 10,
