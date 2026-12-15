@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#080b10" />
+  <title>Voodoo Rust — Game Runtime</title>
+  <style>
+    html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #080b10; }
+    canvas#canvas { display: block; width: 100vw; height: 100vh; outline: none; }
+    #runtime-status { position: fixed; left: 12px; bottom: 10px; color: rgba(220,230,245,.55); font: 11px system-ui, sans-serif; pointer-events: none; }
+  </style>
+</head>
+<body>
+  <canvas id="canvas" tabindex="0"></canvas>
+  <div id="runtime-status">VOODOO RUST RUNTIME</div>
+  <script>
+    var canvasEl = document.getElementById('canvas');
+    var Module = {
+      canvas: canvasEl,
+      locateFile: function (path, prefix) {
+        if (path.endsWith('.data') || path.endsWith('.wasm')) return './' + path.split('/').pop();
+        return prefix + path;
+      },
+      print: function (text) { console.log(text); },
+      printErr: function (text) { console.error(text); }
+    };
+  </script>
+  {{{ SCRIPT }}}
+</body>
+</html>
