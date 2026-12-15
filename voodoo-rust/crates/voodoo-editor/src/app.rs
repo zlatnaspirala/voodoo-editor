@@ -441,12 +441,12 @@ fn run_platform_package_build(
             Err(e) => return format!("Desktop icon validation failed: {e}"),
         }
     }
-    // Preserve the existing Web build cache. WebEditor uses an isolated Cargo
-    // target directory so its Emscripten artifacts cannot collide with Web.
-    let target_dir = if target == PackageTarget::WebEditor {
-        workspace.join("target").join("web-editor")
-    } else {
-        workspace.join("target")
+    // Keep all three Cargo caches isolated: desktop/native, standalone Web
+    // runtime, and WebEditor. The Web target must never reuse editor artifacts.
+    let target_dir = match target {
+        PackageTarget::Web => workspace.join("target").join("web-runtime"),
+        PackageTarget::WebEditor => workspace.join("target").join("web-editor"),
+        _ => workspace.join("target"),
     };
     let mut command = Command::new("cargo");
     command.current_dir(&workspace);
@@ -708,31 +708,52 @@ fn run_platform_package_build(
             if let Ok(joined) = std::env::join_paths(paths) {
                 command.env("PATH", joined);
             }
+            let (package_name, binary_name, config_path, build_label, artifacts) =
+                if target == PackageTarget::Web {
+                    (
+                        "voodoo-runtime",
+                        "voodoo-runtime-web",
+                        ".cargo/config-web-runtime.toml",
+                        "Standalone Web Runtime WebAssembly release build",
+                        [
+                            ("voodoo-runtime-web.js", "voodoo-runtime-web.js"),
+                            ("voodoo_runtime_web.wasm", "voodoo_runtime_web.wasm"),
+                            ("voodoo_runtime_web.data", "voodoo_runtime_web.data"),
+                        ],
+                    )
+                } else {
+                    (
+                        "voodoo-editor",
+                        "voodoo-editor-app",
+                        ".cargo/config-web-editor.toml",
+                        "WebEditor WebAssembly release build",
+                        [
+                            ("voodoo-editor-app.js", "voodoo-editor-app.js"),
+                            ("voodoo_editor_app.wasm", "voodoo_editor_app.wasm"),
+                            ("voodoo_editor_app.data", "voodoo_editor_app.data"),
+                        ],
+                    )
+                };
+
+            // The per-target config is essential: it supplies the matching
+            // Emscripten shell and links the emdawnwebgpu port. Without it,
+            // emdawn_bridge.cpp compiles but its wgpu* symbols remain unresolved.
             command.args([
                 "build",
                 "-p",
-                "voodoo-editor",
+                package_name,
+                "--bin",
+                binary_name,
                 "--target",
                 "wasm32-unknown-emscripten",
                 "--profile",
                 "wasm-release",
+                "--config",
+                config_path,
             ]);
-            let build_label = if target == PackageTarget::WebEditor {
-                "WebEditor WebAssembly release build"
-            } else {
-                "WebAssembly release build"
-            };
             if let Err(e) = run_package_command(&mut command, build_label) {
                 return e;
             }
-            // Emscripten emits the JS loader with the Cargo binary's hyphenated
-            // name, but names its linked application companions with underscores.
-            // Preserve those exact basenames because the loader requests them.
-            let artifacts = [
-                ("voodoo-editor-app.js", "voodoo-editor-app.js"),
-                ("voodoo_editor_app.wasm", "voodoo_editor_app.wasm"),
-                ("voodoo_editor_app.data", "voodoo_editor_app.data"),
-            ];
             // Resolve the complete artifact set before touching the previous package.
             // Cargo/Emscripten can leave multiple build-script output directories behind;
             // always select the newest generated copy instead of the first directory entry.
@@ -772,16 +793,21 @@ fn run_platform_package_build(
                 }
             }
 
-            let shell_path = workspace.join("web").join("shell.html");
+            let (shell_name, js_name) = if target == PackageTarget::Web {
+                ("shell-runtime.html", "voodoo-runtime-web.js")
+            } else {
+                ("shell-editor.html", "voodoo-editor-app.js")
+            };
+            let shell_path = workspace.join("web").join(shell_name);
             let shell = match std::fs::read_to_string(&shell_path) {
                 Ok(shell) => shell,
                 Err(e) => return format!("Could not read Web shell {}: {e}", shell_path.display()),
             };
-            let script_tag = r#"<script src="./voodoo-editor-app.js"></script>"#;
+            let script_tag = format!(r#"<script src="./{js_name}"></script>"#);
             if !shell.contains("{{{ SCRIPT }}}") {
                 return "Web shell is missing the Emscripten script placeholder.".into();
             }
-            let shell = shell.replace("{{{ SCRIPT }}}", script_tag);
+            let shell = shell.replace("{{{ SCRIPT }}}", &script_tag);
             if let Err(e) = std::fs::write(output_dir.join("shell.html"), shell) {
                 return format!("Could not write Web shell: {e}");
             }
@@ -791,7 +817,7 @@ fn run_platform_package_build(
             } else {
                 "Web build completed"
             };
-            format!("{package_label}: shell.html and voodoo-editor-app.js/.wasm/.data copied to {}", output_dir.display())
+            format!("{package_label}: shell.html and {js_name}/matching WASM+DATA copied to {}", output_dir.display())
         }
         PackageTarget::Linux => {
             if let Err(error) = linux_package_toolchain_status() {
