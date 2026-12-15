@@ -7,6 +7,7 @@
 #include <vector>
 #include <algorithm>
 #include <unordered_map>
+#include <unordered_set>
 #include <cstring>
 #include <string>
 #include <sstream>
@@ -36,6 +37,8 @@ struct VoodooEmdawnCtx {
     std::unordered_map<uint64_t, WGPURenderPipeline> rpipes;
     std::unordered_map<uint64_t, WGPUCommandEncoder> encoders;
     std::unordered_map<uint64_t, WGPURenderPassEncoder> rpasses;
+    std::unordered_set<uint64_t> render_pass_pipeline_bound;
+    std::unordered_set<uint64_t> render_pass_missing_pipeline_warned;
     std::unordered_map<uint64_t, WGPUComputePassEncoder> cpasses;
 };
 
@@ -615,20 +618,19 @@ void voodoo_emdawn_destroy_bg(VoodooEmdawnCtx* ctx, uint64_t bg_id) {
     if (it != ctx->bgs.end()) { wgpuBindGroupRelease(it->second); ctx->bgs.erase(it); }
 }
 
-uint64_t voodoo_emdawn_create_compute_pipeline(VoodooEmdawnCtx* ctx, const uint64_t* bgl_ids, uint32_t bgl_count, uint64_t shader_id, const char* entry_ptr, uint32_t entry_len) {
-    if (ctx->use_webgl2) {
-        return 0;
-    }
+uint64_t voodoo_emdawn_create_compute_pipeline(VoodooEmdawnCtx* ctx, const uint64_t* bgl_ids, uint32_t bgl_count, uint64_t shader_id, const char* entry_ptr, uint32_t entry_len, char* error_buffer, uint32_t error_buffer_capacity) {
+    if (error_buffer && error_buffer_capacity > 0) error_buffer[0] = '\0';
+    if (ctx->use_webgl2) { write_shader_error(error_buffer, error_buffer_capacity, "Compute pipelines are unavailable on WebGL2"); return 0; }
     const auto shader_it = ctx->shaders.find(shader_id);
     if (shader_id == 0 || shader_it == ctx->shaders.end() || !shader_it->second) {
-        return 0;
+        write_shader_error(error_buffer, error_buffer_capacity, "Compute pipeline references an invalid shader ID"); return 0;
     }
 
     std::vector<WGPUBindGroupLayout> bgls(bgl_count);
     for (uint32_t i = 0; i < bgl_count; ++i) {
         const auto layout_it = ctx->bgls.find(bgl_ids[i]);
         if (layout_it == ctx->bgls.end() || !layout_it->second) {
-            return 0;
+            write_shader_error(error_buffer, error_buffer_capacity, "Compute pipeline references an invalid bind-group layout ID"); return 0;
         }
         bgls[i] = layout_it->second;
     }
@@ -643,6 +645,7 @@ uint64_t voodoo_emdawn_create_compute_pipeline(VoodooEmdawnCtx* ctx, const uint6
     if (!pl) {
         std::string validation_error;
         pop_validation_error_scope(ctx->device, &validation_error);
+        write_shader_error(error_buffer, error_buffer_capacity, validation_error.empty() ? "WebGPU rejected the compute pipeline layout" : validation_error);
         return 0;
     }
 
@@ -657,6 +660,7 @@ uint64_t voodoo_emdawn_create_compute_pipeline(VoodooEmdawnCtx* ctx, const uint6
     if (validation_failed || !pipeline) {
         if (pipeline) wgpuComputePipelineRelease(pipeline);
         wgpuPipelineLayoutRelease(pl);
+        write_shader_error(error_buffer, error_buffer_capacity, validation_error.empty() ? "WebGPU rejected the compute pipeline" : validation_error);
         return 0;
     }
 
@@ -710,22 +714,23 @@ uint64_t voodoo_emdawn_create_render_pipeline(
     int32_t depth_format,
     bool depth_write,
     uint32_t depth_compare,
-    uint32_t cull_mode
+    uint32_t cull_mode,
+    char* error_buffer,
+    uint32_t error_buffer_capacity
 ) {
-    if (ctx->use_webgl2) {
-        return 0;
-    }
+    if (error_buffer && error_buffer_capacity > 0) error_buffer[0] = '\0';
+    if (ctx->use_webgl2) { write_shader_error(error_buffer, error_buffer_capacity, "WGSL render pipelines are unavailable on WebGL2"); return 0; }
     // Never use unordered_map::operator[] for GPU resources: an unknown ID
     // would silently insert a null handle and produce an invalid JS descriptor.
     const auto vs_it = ctx->shaders.find(vs_id);
     if (vs_id == 0 || vs_it == ctx->shaders.end() || !vs_it->second) {
-        return 0;
+        write_shader_error(error_buffer, error_buffer_capacity, "Render pipeline references an invalid vertex shader ID"); return 0;
     }
     auto fs_it = ctx->shaders.end();
     if (fs_id != 0) {
         fs_it = ctx->shaders.find(fs_id);
         if (fs_it == ctx->shaders.end() || !fs_it->second || fs_entry == nullptr) {
-            return 0;
+            write_shader_error(error_buffer, error_buffer_capacity, "Render pipeline references an invalid fragment shader ID or entry point"); return 0;
         }
     }
 
@@ -733,7 +738,7 @@ uint64_t voodoo_emdawn_create_render_pipeline(
     for (uint32_t i = 0; i < bgl_count; ++i) {
         const auto layout_it = ctx->bgls.find(bgl_ids[i]);
         if (layout_it == ctx->bgls.end() || !layout_it->second) {
-            return 0;
+            write_shader_error(error_buffer, error_buffer_capacity, "Render pipeline references an invalid bind-group layout ID"); return 0;
         }
         bgls[i] = layout_it->second;
     }
@@ -747,6 +752,7 @@ uint64_t voodoo_emdawn_create_render_pipeline(
     if (!pl) {
         std::string validation_error;
         pop_validation_error_scope(ctx->device, &validation_error);
+        write_shader_error(error_buffer, error_buffer_capacity, validation_error.empty() ? "WebGPU rejected the render pipeline layout" : validation_error);
         return 0;
     }
 
@@ -837,6 +843,7 @@ uint64_t voodoo_emdawn_create_render_pipeline(
     if (validation_failed || !pipeline) {
         if (pipeline) wgpuRenderPipelineRelease(pipeline);
         wgpuPipelineLayoutRelease(pl);
+        write_shader_error(error_buffer, error_buffer_capacity, validation_error.empty() ? "WebGPU rejected the render pipeline" : validation_error);
         return 0;
     }
 
@@ -917,9 +924,12 @@ void voodoo_emdawn_rp_set_pipeline(VoodooEmdawnCtx* ctx, uint64_t rp_id, uint64_
     const auto pipeline_it = ctx->rpipes.find(pipe_id);
     if (pass_it == ctx->rpasses.end() || !pass_it->second
         || pipeline_it == ctx->rpipes.end() || !pipeline_it->second) {
+        ctx->render_pass_pipeline_bound.erase(rp_id);
         return;
     }
     wgpuRenderPassEncoderSetPipeline(pass_it->second, pipeline_it->second);
+    ctx->render_pass_pipeline_bound.insert(rp_id);
+    ctx->render_pass_missing_pipeline_warned.erase(rp_id);
 }
 void voodoo_emdawn_rp_set_bg(VoodooEmdawnCtx* ctx, uint64_t rp_id, uint32_t slot, uint64_t bg_id) {
     if (ctx->use_webgl2) { ctx->gl2.rp_set_bg(rp_id, slot, bg_id); return; }
@@ -956,7 +966,16 @@ void voodoo_emdawn_rp_draw_indexed(VoodooEmdawnCtx* ctx, uint64_t rp_id, uint32_
 }
 void voodoo_emdawn_rp_draw_indexed_indirect(VoodooEmdawnCtx* ctx, uint64_t rp_id, uint64_t buf_id, uint64_t offset) {
     if (ctx->use_webgl2) return;
-    wgpuRenderPassEncoderDrawIndexedIndirect(ctx->rpasses[rp_id], ctx->buffers[buf_id], offset);
+    const auto pass_it = ctx->rpasses.find(rp_id);
+    const auto buffer_it = ctx->buffers.find(buf_id);
+    if (pass_it == ctx->rpasses.end() || !pass_it->second || buffer_it == ctx->buffers.end() || !buffer_it->second) return;
+    if (ctx->render_pass_pipeline_bound.find(rp_id) == ctx->render_pass_pipeline_bound.end()) {
+        if (ctx->render_pass_missing_pipeline_warned.insert(rp_id).second) {
+            EM_ASM({ console.warn("[Voodoo RHI] Skipping indexed-indirect draw: no valid render pipeline is bound."); });
+        }
+        return;
+    }
+    wgpuRenderPassEncoderDrawIndexedIndirect(pass_it->second, buffer_it->second, offset);
 }
 void voodoo_emdawn_rp_end(VoodooEmdawnCtx* ctx, uint64_t rp_id) {
     if (ctx->use_webgl2) {
@@ -967,6 +986,8 @@ void voodoo_emdawn_rp_end(VoodooEmdawnCtx* ctx, uint64_t rp_id) {
     wgpuRenderPassEncoderEnd(ctx->rpasses[rp_id]);
     wgpuRenderPassEncoderRelease(ctx->rpasses[rp_id]);
     ctx->rpasses.erase(rp_id);
+    ctx->render_pass_pipeline_bound.erase(rp_id);
+    ctx->render_pass_missing_pipeline_warned.erase(rp_id);
 }
 
 uint64_t voodoo_emdawn_begin_compute_pass(VoodooEmdawnCtx* ctx, uint64_t enc_id) {

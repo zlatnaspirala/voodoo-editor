@@ -130,6 +130,7 @@ pub trait RhiDevice {
     fn destroy_bind_group(&mut self, bg: BindGroupHandle);
 
     fn create_render_pipeline(&mut self, desc: &RenderPipelineDescriptor<'_>) -> RenderPipelineHandle;
+    fn try_create_render_pipeline(&mut self, desc: &RenderPipelineDescriptor<'_>) -> Result<RenderPipelineHandle, RhiError> { Ok(self.create_render_pipeline(desc)) }
     fn create_compute_pipeline(&mut self, desc: &ComputePipelineDescriptor<'_>) -> ComputePipelineHandle;
     fn try_create_compute_pipeline(
         &mut self,

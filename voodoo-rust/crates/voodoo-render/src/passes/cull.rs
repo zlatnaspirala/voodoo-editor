@@ -47,12 +47,12 @@ impl CullPass {
         let std_shader = rhi
             .create_shader_wgsl("cull_lod_indirect", include_str!("../shaders/cull_lod_indirect.wgsl"))
             .expect("cull_lod_indirect.wgsl compile");
-        let pipeline_standard = rhi.create_compute_pipeline(&ComputePipelineDescriptor {
+        let pipeline_standard = rhi.try_create_compute_pipeline(&ComputePipelineDescriptor {
             label: "CullLodStandard",
             layouts: &[bgl],
             shader: std_shader,
             entry_point: "cs_cull_standard",
-        });
+        }).unwrap_or_else(|err| panic!("Required standard GPU culling pipeline failed: {err}"));
 
         let pipeline_subgroup = if caps.subgroups {
             match rhi.try_create_shader_wgsl(

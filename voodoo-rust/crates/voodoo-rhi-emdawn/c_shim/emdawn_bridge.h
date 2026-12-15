@@ -49,7 +49,7 @@ uint64_t voodoo_emdawn_create_bgl(VoodooEmdawnCtx* ctx, const uint32_t* packed_e
 uint64_t voodoo_emdawn_create_bg(VoodooEmdawnCtx* ctx, uint64_t bgl_id, const uint64_t* packed_entries, uint32_t count);
 void voodoo_emdawn_destroy_bg(VoodooEmdawnCtx* ctx, uint64_t bg_id);
 
-uint64_t voodoo_emdawn_create_compute_pipeline(VoodooEmdawnCtx* ctx, const uint64_t* bgl_ids, uint32_t bgl_count, uint64_t shader_id, const char* entry_ptr, uint32_t entry_len);
+uint64_t voodoo_emdawn_create_compute_pipeline(VoodooEmdawnCtx* ctx, const uint64_t* bgl_ids, uint32_t bgl_count, uint64_t shader_id, const char* entry_ptr, uint32_t entry_len, char* error_buffer, uint32_t error_buffer_capacity);
 uint64_t voodoo_emdawn_create_render_pipeline(
     VoodooEmdawnCtx* ctx,
     const uint64_t* bgl_ids,
@@ -65,7 +65,9 @@ uint64_t voodoo_emdawn_create_render_pipeline(
     int32_t depth_format,
     bool depth_write,
     uint32_t depth_compare,
-    uint32_t cull_mode
+    uint32_t cull_mode,
+    char* error_buffer,
+    uint32_t error_buffer_capacity
 );
 
 uint64_t voodoo_emdawn_create_render_pipeline_glsl(

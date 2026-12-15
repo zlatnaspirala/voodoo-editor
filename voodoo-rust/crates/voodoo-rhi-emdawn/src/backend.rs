@@ -475,6 +475,10 @@ mod em_impl {
             }
         }
         fn create_render_pipeline(&mut self, desc: &RenderPipelineDescriptor<'_>) -> RenderPipelineHandle {
+            self.try_create_render_pipeline(desc).unwrap_or_else(|err| panic!("Render pipeline creation failed: {err}"))
+        }
+
+        fn try_create_render_pipeline(&mut self, desc: &RenderPipelineDescriptor<'_>) -> Result<RenderPipelineHandle, RhiError> {
             let mut vdesc = Vec::new();
             for vb in desc.vertex_buffers {
                 vdesc.push(vb.array_stride as u32);
@@ -557,7 +561,8 @@ mod em_impl {
                         cull,
                     )
                 };
-                return self.ids.write().unwrap().rpipes.insert(id);
+                if id == 0 { return Err(RhiError::PipelineCreate(format!("{}: WebGL2 compatibility pipeline creation failed", desc.label))); }
+                return Ok(self.ids.write().unwrap().rpipes.insert(id));
             }
 
             let (bgls, vs_id, fs_id) = {
@@ -569,49 +574,51 @@ mod em_impl {
             };
             let vs_e = CString::new(desc.vertex_entry).unwrap();
             let fs_e = desc.fragment_entry.map(|s| CString::new(s).unwrap());
+            const ERROR_BUFFER_CAPACITY: usize = 16 * 1024;
+            let mut error_buffer = vec![0 as std::ffi::c_char; ERROR_BUFFER_CAPACITY];
             let id = unsafe {
                 voodoo_emdawn_create_render_pipeline(
-                    self.ctx, bgls.as_ptr(), bgls.len() as u32,
-                    vs_id, vs_e.as_ptr(),
-                    fs_id,
+                    self.ctx, bgls.as_ptr(), bgls.len() as u32, vs_id, vs_e.as_ptr(), fs_id,
                     fs_e.as_ref().map(|c| c.as_ptr()).unwrap_or(std::ptr::null()),
-                    vdesc.as_ptr(), vdesc.len() as u32,
-                    ctargets.as_ptr(), desc.color_targets.len() as u32,
-                    df, dw, dc, cull,
+                    vdesc.as_ptr(), vdesc.len() as u32, ctargets.as_ptr(), desc.color_targets.len() as u32,
+                    df, dw, dc, cull, error_buffer.as_mut_ptr(), error_buffer.len() as u32,
                 )
             };
-            self.ids.write().unwrap().rpipes.insert(id)
+            if id == 0 {
+                let diagnostic = unsafe { CStr::from_ptr(error_buffer.as_ptr()) }.to_string_lossy().trim().to_string();
+                let diagnostic = if diagnostic.is_empty() { "Emdawn returned a null native render pipeline".to_string() } else { diagnostic };
+                return Err(RhiError::PipelineCreate(format!("{}: {diagnostic}", desc.label)));
+            }
+            Ok(self.ids.write().unwrap().rpipes.insert(id))
         }
         fn create_compute_pipeline(&mut self, desc: &ComputePipelineDescriptor<'_>) -> ComputePipelineHandle {
+            self.try_create_compute_pipeline(desc).unwrap_or_else(|err| panic!("Compute pipeline creation failed: {err}"))
+        }
+
+        fn try_create_compute_pipeline(&mut self, desc: &ComputePipelineDescriptor<'_>) -> Result<ComputePipelineHandle, RhiError> {
             let (bgls, shader_id) = {
                 let ids_guard = self.ids.read().unwrap();
                 let bgls: Vec<u64> = desc.layouts.iter().map(|l| ids_guard.bgls[*l]).collect();
                 let shader_id = ids_guard.shaders[desc.shader];
                 (bgls, shader_id)
             };
+            const ERROR_BUFFER_CAPACITY: usize = 16 * 1024;
+            let mut error_buffer = vec![0 as std::ffi::c_char; ERROR_BUFFER_CAPACITY];
             let id = unsafe {
                 voodoo_emdawn_create_compute_pipeline(
-                    self.ctx, bgls.as_ptr(), bgls.len() as u32,
-                    shader_id, desc.entry_point.as_ptr().cast(), desc.entry_point.len() as u32,
+                    self.ctx, bgls.as_ptr(), bgls.len() as u32, shader_id,
+                    desc.entry_point.as_ptr().cast(), desc.entry_point.len() as u32,
+                    error_buffer.as_mut_ptr(), error_buffer.len() as u32,
                 )
             };
-            self.ids.write().unwrap().cpipes.insert(id)
+            if id == 0 {
+                let diagnostic = unsafe { CStr::from_ptr(error_buffer.as_ptr()) }.to_string_lossy().trim().to_string();
+                let diagnostic = if diagnostic.is_empty() { "Emdawn returned a null native compute pipeline".to_string() } else { diagnostic };
+                return Err(RhiError::PipelineCreate(format!("{}: {diagnostic}", desc.label)));
+            }
+            Ok(self.ids.write().unwrap().cpipes.insert(id))
         }
 
-        fn try_create_compute_pipeline(
-            &mut self,
-            desc: &ComputePipelineDescriptor<'_>,
-        ) -> Result<ComputePipelineHandle, RhiError> {
-            let handle = self.create_compute_pipeline(desc);
-            let id = self.ids.read().unwrap().cpipes[handle];
-            if id == 0 {
-                self.ids.write().unwrap().cpipes.remove(handle);
-                return Err(RhiError::PipelineCreate(
-                    format!("{} returned a null WebGPU pipeline", desc.label),
-                ));
-            }
-            Ok(handle)
-        }
         fn acquire_surface_view(&mut self) -> Result<TextureViewHandle, RhiError> {
             let id = unsafe { voodoo_emdawn_acquire_surface_view(self.ctx) };
             if id == 0 {

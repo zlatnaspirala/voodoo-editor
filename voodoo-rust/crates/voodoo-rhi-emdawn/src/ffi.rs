@@ -113,6 +113,8 @@ unsafe extern "C" {
         shader_id: u64,
         entry_ptr: *const c_char,
         entry_len: u32,
+        error_buffer: *mut c_char,
+        error_buffer_capacity: u32,
     ) -> u64;
     pub fn voodoo_emdawn_create_render_pipeline(
         ctx: *mut VoodooEmdawnCtx,
@@ -130,6 +132,8 @@ unsafe extern "C" {
         depth_write: bool,
         depth_compare: u32,
         cull_mode: u32,
+        error_buffer: *mut c_char,
+        error_buffer_capacity: u32,
     ) -> u64;
     pub fn voodoo_emdawn_create_render_pipeline_glsl(
         ctx: *mut VoodooEmdawnCtx,
