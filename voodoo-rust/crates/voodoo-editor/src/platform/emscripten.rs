@@ -38,6 +38,7 @@ extern "C" fn on_mouse_move(
     ev: *const EmscriptenMouseEvent,
     arg: *mut c_void,
 ) -> c_int {
+    log::info!("VOODOO INPUT: mouse move callback reached");
     let state = unsafe { callback_state(arg) };
     let e = unsafe { &*ev };
     // Document-level listeners receive bubbled canvas events. Client coordinates
