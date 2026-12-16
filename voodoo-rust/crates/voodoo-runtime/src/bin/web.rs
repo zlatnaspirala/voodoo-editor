@@ -244,6 +244,7 @@ mod web {
         let event = unsafe { &*event };
         let x = event.client_x as f32;
         let y = event.client_y as f32;
+        state.look_dragging = event.buttons & 0x03 != 0;
         if state.cursor_initialized && state.look_dragging {
             let dx = x - state.cursor_x;
             let dy = y - state.cursor_y;
@@ -262,10 +263,16 @@ mod web {
     }
 
     extern "C" fn runtime_mouse_button(event_type: c_int, event: *const RuntimeMouseEvent, arg: *mut c_void) -> c_int {
+        static MOUSE_BUTTON_LOGGED: AtomicBool = AtomicBool::new(false);
+        if !MOUSE_BUTTON_LOGGED.swap(true, Ordering::Relaxed) {
+            unsafe {
+                emscripten_console_log(b"VOODOO INPUT: runtime mouse button callback reached\0".as_ptr().cast());
+            }
+        }
         let state = unsafe { state_from_arg(arg) };
         let event = unsafe { &*event };
-        if event.button == 2 {
-            state.look_dragging = event_type == 5;
+        if event.button == 0 || event.button == 2 {
+            state.look_dragging = event_type == 5 || event.buttons & 0x03 != 0;
             state.cursor_x = event.client_x as f32;
             state.cursor_y = event.client_y as f32;
             state.cursor_initialized = true;
@@ -282,6 +289,12 @@ mod web {
     }
 
     fn update_runtime_key(state: &mut RuntimeState, event: *const RuntimeKeyboardEvent, pressed: bool) -> c_int {
+        static KEY_LOGGED: AtomicBool = AtomicBool::new(false);
+        if !KEY_LOGGED.swap(true, Ordering::Relaxed) {
+            unsafe {
+                emscripten_console_log(b"VOODOO INPUT: runtime keyboard callback reached\0".as_ptr().cast());
+            }
+        }
         let event = unsafe { &*event };
         let code = unsafe { CStr::from_ptr(event.code.as_ptr()) }.to_string_lossy();
         let index = match code.as_ref() {
@@ -313,17 +326,16 @@ mod web {
 
     fn register_runtime_input(state_ptr: *mut c_void) {
         let canvas = std::ffi::CString::new("#canvas").unwrap();
-        let document = std::ffi::CString::new("#document").unwrap();
         unsafe {
             let results = [
                 emscripten_set_mousemove_callback_on_thread(canvas.as_ptr(), state_ptr, 1, runtime_mouse_move, std::ptr::null_mut()),
                 emscripten_set_mousedown_callback_on_thread(canvas.as_ptr(), state_ptr, 1, runtime_mouse_button, std::ptr::null_mut()),
                 emscripten_set_mouseup_callback_on_thread(canvas.as_ptr(), state_ptr, 1, runtime_mouse_button, std::ptr::null_mut()),
                 emscripten_set_wheel_callback_on_thread(canvas.as_ptr(), state_ptr, 1, runtime_wheel, std::ptr::null_mut()),
-                emscripten_set_keydown_callback_on_thread(document.as_ptr(), state_ptr, 1, runtime_key_down, std::ptr::null_mut()),
-                emscripten_set_keyup_callback_on_thread(document.as_ptr(), state_ptr, 1, runtime_key_up, std::ptr::null_mut()),
+                emscripten_set_keydown_callback_on_thread(canvas.as_ptr(), state_ptr, 1, runtime_key_down, std::ptr::null_mut()),
+                emscripten_set_keyup_callback_on_thread(canvas.as_ptr(), state_ptr, 1, runtime_key_up, std::ptr::null_mut()),
             ];
-            for (event, result) in ["canvas mousemove", "canvas mousedown", "canvas mouseup", "canvas wheel", "document keydown", "document keyup"].into_iter().zip(results) {
+            for (event, result) in ["canvas mousemove", "canvas mousedown", "canvas mouseup", "canvas wheel", "canvas keydown", "canvas keyup"].into_iter().zip(results) {
                 if result != 0 {
                     let message = CString::new(format!(
                         "VOODOO INPUT: runtime Emscripten {event} callback registration failed: {result}"

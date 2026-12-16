@@ -199,19 +199,19 @@ where
     let raw_ptr = Box::into_raw(boxed) as *mut c_void;
     // Mouse input is bound directly to the WebGPU canvas. The HTML shell uses
     // Pointer Events + setPointerCapture so drags continue to reach this target
-    // after the pointer leaves the canvas. Keyboard remains document-scoped.
+    // after the pointer leaves the canvas. Keyboard is registered on the canvas,
+    // which the shell focuses on startup and pointer interaction.
     let canvas = CString::new("#canvas").unwrap();
-    let doc = CString::new("#document").unwrap();
     unsafe {
         let registrations = [
             emscripten_set_mousemove_callback_on_thread(canvas.as_ptr(), raw_ptr, 1, on_mouse_move, std::ptr::null_mut()),
             emscripten_set_mousedown_callback_on_thread(canvas.as_ptr(), raw_ptr, 1, on_mouse_button, std::ptr::null_mut()),
             emscripten_set_mouseup_callback_on_thread(canvas.as_ptr(), raw_ptr, 1, on_mouse_button, std::ptr::null_mut()),
             emscripten_set_wheel_callback_on_thread(canvas.as_ptr(), raw_ptr, 1, on_wheel, std::ptr::null_mut()),
-            emscripten_set_keydown_callback_on_thread(doc.as_ptr(), raw_ptr, 1, on_key_down, std::ptr::null_mut()),
-            emscripten_set_keyup_callback_on_thread(doc.as_ptr(), raw_ptr, 1, on_key_up, std::ptr::null_mut()),
+            emscripten_set_keydown_callback_on_thread(canvas.as_ptr(), raw_ptr, 1, on_key_down, std::ptr::null_mut()),
+            emscripten_set_keyup_callback_on_thread(canvas.as_ptr(), raw_ptr, 1, on_key_up, std::ptr::null_mut()),
         ];
-        for (event, result) in ["canvas mousemove", "canvas mousedown", "canvas mouseup", "canvas wheel", "document keydown", "document keyup"].into_iter().zip(registrations) {
+        for (event, result) in ["canvas mousemove", "canvas mousedown", "canvas mouseup", "canvas wheel", "canvas keydown", "canvas keyup"].into_iter().zip(registrations) {
             if result != 0 {
                 let message = CString::new(format!(
                     "VOODOO INPUT: Emscripten {event} callback registration failed: {result}"
