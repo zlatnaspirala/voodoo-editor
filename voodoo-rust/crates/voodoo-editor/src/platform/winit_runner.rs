@@ -22,8 +22,8 @@ pub struct WinitAppRunner {
     last_frame: Instant,
     events: Vec<egui::Event>,
     cursor: egui::Pos2,
+    cursor_initialized: bool,
     orbit_dragging: bool,
-    fps_left_dragging: bool,
     active_touch_id: Option<u64>,
     egui_modifiers: egui::Modifiers,
 }
@@ -52,8 +52,8 @@ impl WinitAppRunner {
             last_frame: Instant::now(),
             events: Vec::new(),
             cursor: egui::Pos2::ZERO,
+            cursor_initialized: false,
             orbit_dragging: false,
-            fps_left_dragging: false,
             active_touch_id: None,
             egui_modifiers: egui::Modifiers::default(),
         }
@@ -302,10 +302,13 @@ impl ApplicationHandler for WinitAppRunner {
                 let pos = egui::pos2(position.x as f32, position.y as f32);
                 let delta = pos - self.cursor;
                 self.cursor = pos;
+                let cursor_was_initialized = self.cursor_initialized;
+                self.cursor_initialized = true;
                 if let Some(app) = self.app.as_mut() {
-                    let look_active = (self.orbit_dragging
-                        || (self.fps_left_dragging
-                            && app.controllers.active == CameraControlMode::FirstPerson))
+                    let fps_look = app.controllers.active == CameraControlMode::FirstPerson
+                        && !app.is_pointer_over_ui();
+                    let look_active = cursor_was_initialized
+                        && (self.orbit_dragging || fps_look)
                         && !app.gizmo.is_dragging();
                     if look_active && app.controllers.active != CameraControlMode::Ortho2D {
                         app.controllers.orbit.yaw -= delta.x * 0.005;
@@ -323,9 +326,6 @@ impl ApplicationHandler for WinitAppRunner {
                     .unwrap_or(false);
                 if button == MouseButton::Right {
                     self.orbit_dragging = pressed && !ui_blocked;
-                }
-                if button == MouseButton::Left {
-                    self.fps_left_dragging = pressed && !ui_blocked;
                 }
                 let btn = match button {
                     MouseButton::Left => Some(egui::PointerButton::Primary),

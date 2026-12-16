@@ -79,3 +79,66 @@ pub fn execute_sub_script_event<H: EngineScriptHost>(
         vm.execute(program, event, host);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use glam::Vec3;
+    use voodoo_graph::{OpCode, Value};
+
+    #[derive(Default)]
+    struct MockHost {
+        rotations: usize,
+    }
+
+    impl EngineScriptHost for MockHost {
+        fn time_sec(&self) -> f32 {
+            0.0
+        }
+        fn delta_time(&self) -> f32 {
+            0.016
+        }
+        fn rotate_entity(&mut self, _slot: usize, _axis: Vec3, _angle_rad: f32) {
+            self.rotations += 1;
+        }
+        fn apply_impulse(&mut self, _slot: usize, _impulse: Vec3) {}
+        fn set_sun_intensity(&mut self, _intensity: f32) {}
+    }
+
+    #[test]
+    fn main_script_dispatches_start_once_and_ticks_each_frame() {
+        let rotate = vec![
+            OpCode::LoadConst {
+                dst: 0,
+                val: Value::Float(0.0),
+            },
+            OpCode::LoadConst {
+                dst: 1,
+                val: Value::Vec3(Vec3::Y),
+            },
+            OpCode::LoadConst {
+                dst: 2,
+                val: Value::Float(1.0),
+            },
+            OpCode::RotateEntity {
+                slot_reg: 0,
+                axis_reg: 1,
+                angle_reg: 2,
+            },
+        ];
+        let program = CompiledProgram {
+            on_start: rotate.clone(),
+            on_tick: rotate,
+            ..Default::default()
+        };
+        let mut vm = ScriptVm::new();
+        let mut started = false;
+        let mut host = MockHost::default();
+
+        for _ in 0..2 {
+            execute_main_script_frame(&mut vm, &program, &mut started, false, false, &mut host);
+        }
+
+        assert_eq!(host.rotations, 3);
+    }
+}

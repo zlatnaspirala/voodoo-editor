@@ -25,8 +25,8 @@ struct EmState {
     last_ms: f64,
     events: Vec<egui::Event>,
     cursor: egui::Pos2,
+    cursor_initialized: bool,
     orbit_dragging: bool,
-    fps_left_dragging: bool,
 }
 
 /// # Safety
@@ -55,8 +55,12 @@ extern "C" fn on_mouse_move(
     let pos = egui::pos2(e.client_x as f32, e.client_y as f32);
     let delta = pos - state.cursor;
     state.cursor = pos;
-    let look_active = (state.orbit_dragging
-        || (state.fps_left_dragging && state.app.controllers.active == CameraControlMode::FirstPerson))
+    let cursor_was_initialized = state.cursor_initialized;
+    state.cursor_initialized = true;
+    let fps_look = state.app.controllers.active == CameraControlMode::FirstPerson
+        && !state.app.is_pointer_over_ui();
+    let look_active = cursor_was_initialized
+        && (state.orbit_dragging || fps_look)
         && !state.app.gizmo.is_dragging();
     if look_active && state.app.controllers.active != CameraControlMode::Ortho2D {
         state.app.controllers.orbit.yaw -= delta.x * 0.005;
@@ -76,12 +80,10 @@ extern "C" fn on_mouse_button(
     let pressed = event_type == 5;
     let ui_blocked = state.app.is_pointer_over_ui();
     state.cursor = egui::pos2(e.client_x as f32, e.client_y as f32);
+    state.cursor_initialized = true;
     state.events.push(egui::Event::PointerMoved(state.cursor));
     if e.button == 2 {
         state.orbit_dragging = pressed && !ui_blocked;
-    }
-    if e.button == 0 {
-        state.fps_left_dragging = pressed && !ui_blocked;
     }
     let btn = match e.button {
         0 => Some(egui::PointerButton::Primary),
@@ -190,8 +192,8 @@ where
         last_ms: unsafe { emscripten_get_now() },
         events: Vec::new(),
         cursor: egui::Pos2::ZERO,
+        cursor_initialized: false,
         orbit_dragging: false,
-        fps_left_dragging: false,
     });
     // The main loop is registered as non-returning and owns this state for its
     // full lifetime. A future stoppable loop must unregister all callbacks and

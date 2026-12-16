@@ -20,7 +20,11 @@ Both builds preload the repository's assets/ directory into their own generated
 Emscripten data package. The build scripts stage the JavaScript, WebAssembly,
 data package, and matching shell into separate output directories.
 
-In the game runtime, drag with the left or right mouse button to look, use the
+The game runtime compiles the project's Visual Script graph and dispatches its
+`OnStart` event once, followed by `OnTick` each frame. Runtime-created procedural
+meshes and GLB/OBJ/PLY assets are added to the rendered scene. In first-person
+camera mode, use mouse movement to look and WASD/arrows plus Space/Shift to move
+and jump/sprint. In free-fly mode, drag with a mouse button to look, use the
 wheel to move forward or backward, and use WASD/arrows plus Q/E to fly.
 
 ## Runtime dependency boundary
@@ -30,8 +34,7 @@ systems and does not depend on voodoo-editor, egui, winit, or a graphics
 backend implementation. The standalone Emscripten binary adds only the
 Emscripten RHI backend as a target-specific dependency.
 
-The initial standalone Web entry point creates a runtime scene and drives the
-renderer without constructing the editor application. Project deserialization,
-game-specific startup configuration, and input/gameplay host registration
-remain the next extraction from the editor's current application composition
-root; they are deliberately not coupled into this bootstrap.
+The standalone Web entry point creates a runtime scene and drives the renderer
+without constructing the editor application. The runtime has a lightweight
+visual-script host for scene transforms and runtime mesh/asset creation; editor
+UI and physics operations remain editor-owned.

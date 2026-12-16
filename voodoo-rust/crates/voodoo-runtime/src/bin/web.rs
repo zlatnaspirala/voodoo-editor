@@ -1,21 +1,26 @@
 //! Standalone Emscripten game-runtime entry point.
- //!
- //! This binary owns runtime systems only. It does not import the editor app,
- //! egui, winit, editor project panels, or packaging code.
+//!
+//! This binary owns runtime systems only. It does not import the editor app,
+//! egui, winit, editor project panels, or packaging code.
 
 #[cfg(target_os = "emscripten")]
 mod web {
     use std::collections::HashMap;
-    use std::ffi::{c_char, c_int, c_void, CStr, CString};
+    use std::ffi::{CStr, CString, c_char, c_int, c_void};
     use std::sync::atomic::{AtomicBool, Ordering};
 
-    use glam::Vec3;
-    use voodoo_core::{ProjectionMode, Scene};
-    use voodoo_gltf::{create_box, create_icosphere, create_plane, PbrMaterialAsset};
+    use glam::{EulerRot, Mat4, Quat, Vec3};
+    use voodoo_core::{EntityId, ProjectionMode, Scene, Transform};
+    use voodoo_gltf::{
+        PbrMaterialAsset, SceneImport, create_box, create_icosphere, create_named_geometry,
+        create_plane, load_glb_bytes, load_obj_bytes, load_ply_bytes,
+    };
+    use voodoo_graph::{CompiledProgram, EngineScriptHost, ScriptVm, compile_visual_script};
     use voodoo_render::VoodooRenderer;
     use voodoo_rhi::RhiDevice;
-    use voodoo_runtime::project::{SavedPrimitiveKind, SavedProjectFile};
     use voodoo_rhi_emdawn::EmdawnRhiDevice;
+    use voodoo_runtime::execute_main_script_frame;
+    use voodoo_runtime::project::{SavedPrimitiveKind, SavedProjectFile};
 
     unsafe extern "C" {
         fn emscripten_set_main_loop_arg(
@@ -27,32 +32,44 @@ mod web {
         fn emscripten_get_now() -> f64;
         fn emscripten_console_log(message: *const c_char);
         fn emscripten_set_mousemove_callback_on_thread(
-            target: *const c_char, user_data: *mut c_void, use_capture: c_int,
+            target: *const c_char,
+            user_data: *mut c_void,
+            use_capture: c_int,
             callback: extern "C" fn(c_int, *const RuntimeMouseEvent, *mut c_void) -> c_int,
             thread: *mut c_void,
         ) -> c_int;
         fn emscripten_set_mousedown_callback_on_thread(
-            target: *const c_char, user_data: *mut c_void, use_capture: c_int,
+            target: *const c_char,
+            user_data: *mut c_void,
+            use_capture: c_int,
             callback: extern "C" fn(c_int, *const RuntimeMouseEvent, *mut c_void) -> c_int,
             thread: *mut c_void,
         ) -> c_int;
         fn emscripten_set_mouseup_callback_on_thread(
-            target: *const c_char, user_data: *mut c_void, use_capture: c_int,
+            target: *const c_char,
+            user_data: *mut c_void,
+            use_capture: c_int,
             callback: extern "C" fn(c_int, *const RuntimeMouseEvent, *mut c_void) -> c_int,
             thread: *mut c_void,
         ) -> c_int;
         fn emscripten_set_wheel_callback_on_thread(
-            target: *const c_char, user_data: *mut c_void, use_capture: c_int,
+            target: *const c_char,
+            user_data: *mut c_void,
+            use_capture: c_int,
             callback: extern "C" fn(c_int, *const RuntimeWheelEvent, *mut c_void) -> c_int,
             thread: *mut c_void,
         ) -> c_int;
         fn emscripten_set_keydown_callback_on_thread(
-            target: *const c_char, user_data: *mut c_void, use_capture: c_int,
+            target: *const c_char,
+            user_data: *mut c_void,
+            use_capture: c_int,
             callback: extern "C" fn(c_int, *const RuntimeKeyboardEvent, *mut c_void) -> c_int,
             thread: *mut c_void,
         ) -> c_int;
         fn emscripten_set_keyup_callback_on_thread(
-            target: *const c_char, user_data: *mut c_void, use_capture: c_int,
+            target: *const c_char,
+            user_data: *mut c_void,
+            use_capture: c_int,
             callback: extern "C" fn(c_int, *const RuntimeKeyboardEvent, *mut c_void) -> c_int,
             thread: *mut c_void,
         ) -> c_int;
@@ -60,25 +77,48 @@ mod web {
 
     #[repr(C)]
     struct RuntimeMouseEvent {
-        timestamp: f64, screen_x: c_int, screen_y: c_int,
-        client_x: c_int, client_y: c_int, ctrl_key: c_int,
-        shift_key: c_int, alt_key: c_int, meta_key: c_int,
-        button: u16, buttons: u16, movement_x: c_int, movement_y: c_int,
-        target_x: c_int, target_y: c_int, padding: c_int,
+        timestamp: f64,
+        screen_x: c_int,
+        screen_y: c_int,
+        client_x: c_int,
+        client_y: c_int,
+        ctrl_key: c_int,
+        shift_key: c_int,
+        alt_key: c_int,
+        meta_key: c_int,
+        button: u16,
+        buttons: u16,
+        movement_x: c_int,
+        movement_y: c_int,
+        target_x: c_int,
+        target_y: c_int,
+        padding: c_int,
     }
 
     #[repr(C)]
     struct RuntimeWheelEvent {
         mouse: RuntimeMouseEvent,
-        delta_x: f64, delta_y: f64, delta_z: f64, delta_mode: u32,
+        delta_x: f64,
+        delta_y: f64,
+        delta_z: f64,
+        delta_mode: u32,
     }
 
     #[repr(C)]
     struct RuntimeKeyboardEvent {
-        timestamp: f64, location: u32, ctrl_key: c_int, shift_key: c_int,
-        alt_key: c_int, meta_key: c_int, repeat: c_int,
-        key: [c_char; 32], code: [c_char; 32], char_value: [c_char; 32],
-        char_code: u32, key_code: u32, which: u32,
+        timestamp: f64,
+        location: u32,
+        ctrl_key: c_int,
+        shift_key: c_int,
+        alt_key: c_int,
+        meta_key: c_int,
+        repeat: c_int,
+        key: [c_char; 32],
+        code: [c_char; 32],
+        char_value: [c_char; 32],
+        char_code: u32,
+        key_code: u32,
+        which: u32,
     }
 
     const PROJECT_PATH: &str = "/projects/voodoo-runtime-project.json";
@@ -86,10 +126,12 @@ mod web {
     fn load_project(
         rhi: &mut dyn RhiDevice,
         renderer: &mut VoodooRenderer,
-    ) -> Result<(Scene, u8), String> {
+    ) -> Result<(Scene, u8, CompiledProgram), String> {
         let json = std::fs::read_to_string(PROJECT_PATH)
             .map_err(|error| format!("Could not read packaged project {PROJECT_PATH}: {error}"))?;
         let doc = SavedProjectFile::from_json(&json)?;
+        let script = compile_visual_script(&doc.script_graph)
+            .map_err(|error| format!("Could not compile project visual script: {error}"))?;
 
         let mut scene = Scene::new();
         scene.entities.clear();
@@ -107,8 +149,12 @@ mod web {
             scene.probes.insert(*probe);
         }
 
-        let buckets: Vec<_> = doc.mesh_geometries.iter().cloned()
-            .map(|geometry| geometry.into_bucket()).collect();
+        let buckets: Vec<_> = doc
+            .mesh_geometries
+            .iter()
+            .cloned()
+            .map(|geometry| geometry.into_bucket())
+            .collect();
         let mut uploaded_meshes = HashMap::new();
         let mut entities_by_name = HashMap::new();
 
@@ -142,22 +188,32 @@ mod web {
                         saved.name, slot.geometry_index
                     ));
                 };
-                let mesh = *uploaded_meshes.entry(slot.geometry_index)
+                let mesh = *uploaded_meshes
+                    .entry(slot.geometry_index)
                     .or_insert_with(|| renderer.geometry.push_geometry(bucket));
                 let material_data = slot.material.as_ref().or(saved.material.as_ref());
-                let material = renderer.push_material(rhi, &PbrMaterialAsset {
-                    name: format!("{}_material_{}", saved.name, slot.slot_index),
-                    base_color: material_data.map(|m| m.base_color).unwrap_or([0.8, 0.84, 0.9, 1.0]),
-                    metallic: material_data.map(|m| m.metallic).unwrap_or(0.3),
-                    roughness: material_data.map(|m| m.roughness).unwrap_or(0.35),
-                    emissive: material_data.map(|m| m.emissive).unwrap_or([0.0; 3]),
-                    ior: 1.5,
-                    transmission: 0.0,
-                });
+                let material = renderer.push_material(
+                    rhi,
+                    &PbrMaterialAsset {
+                        name: format!("{}_material_{}", saved.name, slot.slot_index),
+                        base_color: material_data
+                            .map(|m| m.base_color)
+                            .unwrap_or([0.8, 0.84, 0.9, 1.0]),
+                        metallic: material_data.map(|m| m.metallic).unwrap_or(0.3),
+                        roughness: material_data.map(|m| m.roughness).unwrap_or(0.35),
+                        emissive: material_data.map(|m| m.emissive).unwrap_or([0.0; 3]),
+                        ior: 1.5,
+                        transmission: 0.0,
+                    },
+                );
                 scene.attach_mesh(entity, mesh, material, bucket.bounds);
                 if let Some(instance) = scene.instances.last_mut() {
-                    if let Some(anim) = slot.vertex_anim { instance.vertex_anim = anim; }
-                    if let Some(sprite) = slot.sprite { instance.sprite = sprite; }
+                    if let Some(anim) = slot.vertex_anim {
+                        instance.vertex_anim = anim;
+                    }
+                    if let Some(sprite) = slot.sprite {
+                        instance.sprite = sprite;
+                    }
                     instance.cast_shadows = slot.cast_shadows;
                     instance.visible = slot.visible;
                 }
@@ -172,15 +228,26 @@ mod web {
                 };
                 if let Some(bucket) = geometry {
                     let mesh = renderer.geometry.push_geometry(&bucket);
-                    let material = renderer.push_material(rhi, &PbrMaterialAsset {
-                        name: format!("{}_default", saved.name),
-                        base_color: saved.material.as_ref().map(|m| m.base_color).unwrap_or([0.8, 0.84, 0.9, 1.0]),
-                        metallic: saved.material.as_ref().map(|m| m.metallic).unwrap_or(0.3),
-                        roughness: saved.material.as_ref().map(|m| m.roughness).unwrap_or(0.35),
-                        emissive: saved.material.as_ref().map(|m| m.emissive).unwrap_or([0.0; 3]),
-                        ior: 1.5,
-                        transmission: 0.0,
-                    });
+                    let material = renderer.push_material(
+                        rhi,
+                        &PbrMaterialAsset {
+                            name: format!("{}_default", saved.name),
+                            base_color: saved
+                                .material
+                                .as_ref()
+                                .map(|m| m.base_color)
+                                .unwrap_or([0.8, 0.84, 0.9, 1.0]),
+                            metallic: saved.material.as_ref().map(|m| m.metallic).unwrap_or(0.3),
+                            roughness: saved.material.as_ref().map(|m| m.roughness).unwrap_or(0.35),
+                            emissive: saved
+                                .material
+                                .as_ref()
+                                .map(|m| m.emissive)
+                                .unwrap_or([0.0; 3]),
+                            ior: 1.5,
+                            transmission: 0.0,
+                        },
+                    );
                     scene.attach_mesh(entity, mesh, material, bucket.bounds);
                 }
             }
@@ -206,7 +273,8 @@ mod web {
             pitch.cos() * yaw.sin(),
             pitch.sin(),
             pitch.cos() * yaw.cos(),
-        ).normalize_or_zero();
+        )
+        .normalize_or_zero();
         // Match the editor orbit controller: the camera sits behind the target
         // and looks along the saved orbit direction toward the scene.
         scene.camera.position = target - direction * distance;
@@ -229,15 +297,457 @@ mod web {
         renderer.settings.bloom_strength = doc.render.bloom_strength;
         renderer.settings.motion_blur_strength = doc.render.motion_blur_strength;
         renderer.settings.exposure = doc.render.exposure;
-        Ok((scene, doc.camera_mode))
+        Ok((scene, doc.camera_mode, script))
     }
 
+    struct RuntimeScriptHost<'a> {
+        scene: &'a mut Scene,
+        renderer: &'a mut VoodooRenderer,
+        rhi: &'a mut dyn RhiDevice,
+        dt: f32,
+    }
 
-    extern "C" fn runtime_mouse_move(_: c_int, event: *const RuntimeMouseEvent, arg: *mut c_void) -> c_int {
+    impl RuntimeScriptHost<'_> {
+        fn slot_entity(&self, slot: usize) -> Option<EntityId> {
+            (slot < self.scene.transforms.len()).then(|| self.scene.transforms.entity_at_slot(slot))
+        }
+
+        fn asset_bytes(path: &str) -> Result<Vec<u8>, String> {
+            let path = path.trim().trim_start_matches('/');
+            let path = path.strip_prefix("assets/").unwrap_or(path);
+            if path.is_empty() || path.split('/').any(|part| part == "." || part == "..") {
+                return Err(format!("Invalid asset path: {path}"));
+            }
+            std::fs::read(std::path::Path::new("/assets").join(path))
+                .map_err(|error| format!("Could not read visual-script asset '{path}': {error}"))
+        }
+
+        fn spawn_asset(
+            &mut self,
+            asset_path: &str,
+            name: &str,
+            position: Vec3,
+            rotation_deg: Vec3,
+            scale: Vec3,
+        ) -> usize {
+            let bytes = match Self::asset_bytes(asset_path) {
+                Ok(bytes) => bytes,
+                Err(error) => {
+                    log::warn!("[VisualScript] {error}");
+                    return 0;
+                }
+            };
+            let lower = asset_path.to_ascii_lowercase();
+            let imported = if lower.ends_with(".obj") {
+                load_obj_bytes(&bytes)
+            } else if lower.ends_with(".ply") {
+                load_ply_bytes(&bytes)
+            } else {
+                load_glb_bytes(&bytes)
+            };
+            let imported = match imported {
+                Ok(imported) => imported,
+                Err(error) => {
+                    log::warn!("[VisualScript] Could not decode '{asset_path}': {error}");
+                    return 0;
+                }
+            };
+            self.spawn_imported(imported, name, position, rotation_deg, scale)
+        }
+
+        fn spawn_imported(
+            &mut self,
+            imported: SceneImport,
+            name: &str,
+            position: Vec3,
+            rotation_deg: Vec3,
+            scale: Vec3,
+        ) -> usize {
+            let material_assets = if imported.materials.is_empty() {
+                vec![default_material(name, [0.8, 0.84, 0.9, 1.0], 0.3, 0.35)]
+            } else {
+                imported.materials.clone()
+            };
+            let material_ids: Vec<_> = material_assets
+                .iter()
+                .map(|material| self.renderer.push_material(self.rhi, material))
+                .collect();
+            let mesh_ids: Vec<_> = imported
+                .meshes
+                .iter()
+                .map(|mesh| self.renderer.geometry.push_geometry(&mesh.geometry))
+                .collect();
+            let splat_ids: Vec<_> = imported
+                .splats
+                .iter()
+                .map(|splat| self.renderer.splats.push_cloud(&splat.splats, splat.bounds))
+                .collect();
+            let root_rotation = Quat::from_euler(
+                EulerRot::XYZ,
+                rotation_deg.x.to_radians(),
+                rotation_deg.y.to_radians(),
+                rotation_deg.z.to_radians(),
+            );
+
+            if imported.nodes.is_empty() {
+                let root = self.scene.spawn_entity(
+                    name.to_owned(),
+                    Transform {
+                        translation: position,
+                        rotation: root_rotation,
+                        scale,
+                    },
+                    None,
+                );
+                for (index, mesh) in imported.meshes.iter().enumerate() {
+                    if let (Some(&mesh_id), Some(&material_id)) = (
+                        mesh_ids.get(index),
+                        material_ids.get(mesh.material_index.min(material_ids.len() - 1)),
+                    ) {
+                        self.scene
+                            .attach_mesh(root, mesh_id, material_id, mesh.geometry.bounds);
+                    }
+                }
+                for (index, splat) in imported.splats.iter().enumerate() {
+                    if let Some(&splat_id) = splat_ids.get(index) {
+                        self.scene.attach_splat(root, splat_id, splat.bounds);
+                    }
+                }
+                return self.scene.transforms.slot_of(root).unwrap_or(0);
+            }
+
+            let mut entities = vec![None; imported.nodes.len()];
+            let mut root_entity = None;
+            for (index, node) in imported.nodes.iter().enumerate() {
+                let parent = node
+                    .parent
+                    .and_then(|parent| entities.get(parent).copied().flatten());
+                let mut transform = node.transform;
+                let entity_name = if parent.is_none() && root_entity.is_none() {
+                    transform.translation += position;
+                    transform.rotation = (root_rotation * transform.rotation).normalize();
+                    transform.scale *= scale;
+                    name.to_owned()
+                } else {
+                    node.name.clone()
+                };
+                let entity = self.scene.spawn_entity(entity_name, transform, parent);
+                root_entity.get_or_insert(entity);
+                entities[index] = Some(entity);
+                for &mesh_index in &node.mesh_indices {
+                    let Some(mesh) = imported.meshes.get(mesh_index) else {
+                        continue;
+                    };
+                    let Some(&mesh_id) = mesh_ids.get(mesh_index) else {
+                        continue;
+                    };
+                    let material_index = mesh.material_index.min(material_ids.len() - 1);
+                    if let Some(&material_id) = material_ids.get(material_index) {
+                        self.scene
+                            .attach_mesh(entity, mesh_id, material_id, mesh.geometry.bounds);
+                    }
+                }
+                for &splat_index in &node.splat_indices {
+                    if let (Some(splat), Some(&splat_id)) =
+                        (imported.splats.get(splat_index), splat_ids.get(splat_index))
+                    {
+                        self.scene.attach_splat(entity, splat_id, splat.bounds);
+                    }
+                }
+            }
+            root_entity
+                .and_then(|entity| self.scene.transforms.slot_of(entity))
+                .unwrap_or(0)
+        }
+    }
+
+    fn default_material(
+        name: &str,
+        base_color: [f32; 4],
+        metallic: f32,
+        roughness: f32,
+    ) -> PbrMaterialAsset {
+        PbrMaterialAsset {
+            name: format!("{name}_material"),
+            base_color,
+            metallic,
+            roughness,
+            emissive: [0.0; 3],
+            ior: 1.5,
+            transmission: 0.0,
+        }
+    }
+
+    impl EngineScriptHost for RuntimeScriptHost<'_> {
+        fn time_sec(&self) -> f32 {
+            self.scene.time_sec
+        }
+        fn delta_time(&self) -> f32 {
+            self.dt
+        }
+
+        fn get_scene_object(&self, name: &str) -> (usize, bool) {
+            let entity = if name.trim().is_empty() || name.trim() == "*" {
+                if self.scene.transforms.is_empty() {
+                    return (0, false);
+                }
+                self.scene.transforms.entity_at_slot(0)
+            } else {
+                match self.scene.find_entity_by_name(name.trim()) {
+                    Some(entity) => entity,
+                    None => return (0, false),
+                }
+            };
+            self.scene
+                .transforms
+                .slot_of(entity)
+                .map(|slot| (slot, true))
+                .unwrap_or((0, false))
+        }
+
+        fn get_entity_count(&self) -> usize {
+            self.scene.transforms.len()
+        }
+
+        fn get_position(&self, slot: usize) -> Vec3 {
+            self.slot_entity(slot)
+                .and_then(|entity| self.scene.transforms.local(entity))
+                .map(|transform| transform.translation)
+                .unwrap_or(Vec3::ZERO)
+        }
+
+        fn get_rotation_euler(&self, slot: usize) -> (Vec3, Vec3) {
+            let Some(transform) = self
+                .slot_entity(slot)
+                .and_then(|entity| self.scene.transforms.local(entity))
+            else {
+                return (Vec3::ZERO, Vec3::ZERO);
+            };
+            let (x, y, z) = transform.rotation.to_euler(EulerRot::XYZ);
+            let radians = Vec3::new(x, y, z);
+            (
+                Vec3::new(x.to_degrees(), y.to_degrees(), z.to_degrees()),
+                radians,
+            )
+        }
+
+        fn get_scale(&self, slot: usize) -> Vec3 {
+            self.slot_entity(slot)
+                .and_then(|entity| self.scene.transforms.local(entity))
+                .map(|transform| transform.scale)
+                .unwrap_or(Vec3::ONE)
+        }
+
+        fn get_camera_position(&self) -> Vec3 {
+            self.scene.camera.position
+        }
+
+        fn get_sun_intensity(&self) -> f32 {
+            self.scene
+                .lights
+                .iter()
+                .next()
+                .map(|(_, light)| light.intensity)
+                .unwrap_or(4.5)
+        }
+
+        fn set_position(&mut self, slot: usize, position: Vec3) {
+            if let Some(entity) = self.slot_entity(slot) {
+                if let Some(mut transform) = self.scene.transforms.local(entity) {
+                    transform.translation = position;
+                    self.scene.transforms.set_local(entity, transform);
+                }
+            }
+        }
+
+        fn translate_entity(&mut self, slot: usize, delta: Vec3) {
+            if let Some(entity) = self.slot_entity(slot) {
+                if let Some(mut transform) = self.scene.transforms.local(entity) {
+                    transform.translation += delta;
+                    self.scene.transforms.set_local(entity, transform);
+                }
+            }
+        }
+
+        fn rotate_entity(&mut self, slot: usize, axis: Vec3, angle_rad: f32) {
+            let Some(entity) = self.slot_entity(slot) else {
+                return;
+            };
+            let Some(mut transform) = self.scene.transforms.local(entity) else {
+                return;
+            };
+            let axis = axis.normalize_or_zero();
+            if axis.length_squared() > 1e-6 {
+                transform.rotation =
+                    (Quat::from_axis_angle(axis, angle_rad) * transform.rotation).normalize();
+                self.scene.transforms.set_local(entity, transform);
+            }
+        }
+
+        fn set_rotation_euler(&mut self, slot: usize, degrees: Vec3) {
+            if let Some(entity) = self.slot_entity(slot) {
+                if let Some(mut transform) = self.scene.transforms.local(entity) {
+                    transform.rotation = Quat::from_euler(
+                        EulerRot::XYZ,
+                        degrees.x.to_radians(),
+                        degrees.y.to_radians(),
+                        degrees.z.to_radians(),
+                    );
+                    self.scene.transforms.set_local(entity, transform);
+                }
+            }
+        }
+
+        fn rotate_euler(&mut self, slot: usize, delta_degrees: Vec3) {
+            if let Some(entity) = self.slot_entity(slot) {
+                if let Some(mut transform) = self.scene.transforms.local(entity) {
+                    let delta = Quat::from_euler(
+                        EulerRot::XYZ,
+                        delta_degrees.x.to_radians(),
+                        delta_degrees.y.to_radians(),
+                        delta_degrees.z.to_radians(),
+                    );
+                    transform.rotation = (delta * transform.rotation).normalize();
+                    self.scene.transforms.set_local(entity, transform);
+                }
+            }
+        }
+
+        fn look_at(&mut self, slot: usize, target: Vec3) {
+            if let Some(entity) = self.slot_entity(slot) {
+                if let Some(mut transform) = self.scene.transforms.local(entity) {
+                    let forward = (target - transform.translation).normalize_or_zero();
+                    if forward.length_squared() > 1e-6 {
+                        let matrix = Mat4::look_to_rh(Vec3::ZERO, forward, Vec3::Y).inverse();
+                        transform.rotation = matrix.to_scale_rotation_translation().1.normalize();
+                        self.scene.transforms.set_local(entity, transform);
+                    }
+                }
+            }
+        }
+
+        fn set_scale(&mut self, slot: usize, scale: Vec3) {
+            if let Some(entity) = self.slot_entity(slot) {
+                if let Some(mut transform) = self.scene.transforms.local(entity) {
+                    transform.scale = scale;
+                    self.scene.transforms.set_local(entity, transform);
+                }
+            }
+        }
+
+        fn scale_entity(&mut self, slot: usize, factor: Vec3) {
+            if let Some(entity) = self.slot_entity(slot) {
+                if let Some(mut transform) = self.scene.transforms.local(entity) {
+                    transform.scale *= factor;
+                    self.scene.transforms.set_local(entity, transform);
+                }
+            }
+        }
+
+        fn add_scale(&mut self, slot: usize, delta: Vec3) {
+            if let Some(entity) = self.slot_entity(slot) {
+                if let Some(mut transform) = self.scene.transforms.local(entity) {
+                    transform.scale = (transform.scale + delta).max(Vec3::splat(0.01));
+                    self.scene.transforms.set_local(entity, transform);
+                }
+            }
+        }
+
+        fn despawn_entity(&mut self, slot: usize) {
+            if let Some(entity) = self.slot_entity(slot) {
+                self.scene.despawn_entity(entity);
+            }
+        }
+
+        fn apply_impulse(&mut self, _slot: usize, _impulse: Vec3) {
+            log::warn!(
+                "[VisualScript] Physics impulses are not available in the standalone web runtime"
+            );
+        }
+
+        fn add_mesh(
+            &mut self,
+            name: &str,
+            source: &str,
+            position: Vec3,
+            rotation_deg: Vec3,
+            scale: Vec3,
+            color: Vec3,
+            metallic: f32,
+            roughness: f32,
+        ) -> usize {
+            let source_lower = source.trim().to_ascii_lowercase();
+            if [".glb", ".gltf", ".obj", ".ply"]
+                .iter()
+                .any(|extension| source_lower.ends_with(extension))
+            {
+                return self.spawn_asset(source, name, position, rotation_deg, scale);
+            }
+            let geometry_name = match source_lower.as_str() {
+                "torus_knot" | "knot" => "torusKnot",
+                "torus" | "ring" => "ring",
+                "plane" | "quad" => "quad",
+                "pbr_sphere" | "icosphere" | "ico" => "sphere",
+                _ => source.trim(),
+            };
+            let geometry = create_named_geometry(geometry_name);
+            let mesh = self.renderer.geometry.push_geometry(&geometry);
+            let material = self.renderer.push_material(
+                self.rhi,
+                &default_material(
+                    name,
+                    [color.x, color.y, color.z, 1.0],
+                    metallic.clamp(0.0, 1.0),
+                    roughness.clamp(0.04, 1.0),
+                ),
+            );
+            let transform = Transform {
+                translation: position,
+                rotation: Quat::from_euler(
+                    EulerRot::XYZ,
+                    rotation_deg.x.to_radians(),
+                    rotation_deg.y.to_radians(),
+                    rotation_deg.z.to_radians(),
+                ),
+                scale,
+            };
+            let entity = self.scene.spawn_entity(name.to_owned(), transform, None);
+            self.scene
+                .attach_mesh(entity, mesh, material, geometry.bounds);
+            self.scene.transforms.slot_of(entity).unwrap_or(0)
+        }
+
+        fn add_glb(
+            &mut self,
+            asset_path: &str,
+            name: &str,
+            position: Vec3,
+            rotation_deg: Vec3,
+            scale: Vec3,
+        ) -> usize {
+            self.spawn_asset(asset_path, name, position, rotation_deg, scale)
+        }
+
+        fn set_sun_intensity(&mut self, intensity: f32) {
+            if let Some((_, light)) = self.scene.lights.iter_mut().next() {
+                light.intensity = intensity.max(0.0);
+            }
+        }
+    }
+
+    extern "C" fn runtime_mouse_move(
+        _: c_int,
+        event: *const RuntimeMouseEvent,
+        arg: *mut c_void,
+    ) -> c_int {
         static MOUSE_MOVE_LOGGED: AtomicBool = AtomicBool::new(false);
         if !MOUSE_MOVE_LOGGED.swap(true, Ordering::Relaxed) {
             unsafe {
-                emscripten_console_log(b"VOODOO INPUT: runtime mouse move callback reached\0".as_ptr().cast());
+                emscripten_console_log(
+                    b"VOODOO INPUT: runtime mouse move callback reached\0"
+                        .as_ptr()
+                        .cast(),
+                );
             }
         }
         let state = unsafe { state_from_arg(arg) };
@@ -245,7 +755,8 @@ mod web {
         let x = event.client_x as f32;
         let y = event.client_y as f32;
         state.look_dragging = event.buttons & 0x03 != 0;
-        if state.cursor_initialized && state.look_dragging {
+        let look_active = state.camera_mode == 1 || state.look_dragging;
+        if state.cursor_initialized && look_active {
             let dx = x - state.cursor_x;
             let dy = y - state.cursor_y;
             state.camera_yaw -= dx * 0.005;
@@ -254,7 +765,8 @@ mod web {
                 state.camera_pitch.cos() * state.camera_yaw.sin(),
                 state.camera_pitch.sin(),
                 state.camera_pitch.cos() * state.camera_yaw.cos(),
-            ).normalize_or_zero();
+            )
+            .normalize_or_zero();
         }
         state.cursor_x = x;
         state.cursor_y = y;
@@ -276,7 +788,11 @@ mod web {
         0
     }
 
-    extern "C" fn runtime_wheel(_: c_int, event: *const RuntimeWheelEvent, arg: *mut c_void) -> c_int {
+    extern "C" fn runtime_wheel(
+        _: c_int,
+        event: *const RuntimeWheelEvent,
+        arg: *mut c_void,
+    ) -> c_int {
         let state = unsafe { state_from_arg(arg) };
         if state.camera_mode == 1 {
             return 0;
@@ -287,11 +803,19 @@ mod web {
         0
     }
 
-    fn update_runtime_key(state: &mut RuntimeState, event: *const RuntimeKeyboardEvent, pressed: bool) -> c_int {
+    fn update_runtime_key(
+        state: &mut RuntimeState,
+        event: *const RuntimeKeyboardEvent,
+        pressed: bool,
+    ) -> c_int {
         static KEY_LOGGED: AtomicBool = AtomicBool::new(false);
         if !KEY_LOGGED.swap(true, Ordering::Relaxed) {
             unsafe {
-                emscripten_console_log(b"VOODOO INPUT: runtime keyboard callback reached\0".as_ptr().cast());
+                emscripten_console_log(
+                    b"VOODOO INPUT: runtime keyboard callback reached\0"
+                        .as_ptr()
+                        .cast(),
+                );
             }
         }
         let event = unsafe { &*event };
@@ -315,12 +839,20 @@ mod web {
         }
     }
 
-    extern "C" fn runtime_key_down(_: c_int, event: *const RuntimeKeyboardEvent, arg: *mut c_void) -> c_int {
+    extern "C" fn runtime_key_down(
+        _: c_int,
+        event: *const RuntimeKeyboardEvent,
+        arg: *mut c_void,
+    ) -> c_int {
         let state = unsafe { state_from_arg(arg) };
         update_runtime_key(state, event, true)
     }
 
-    extern "C" fn runtime_key_up(_: c_int, event: *const RuntimeKeyboardEvent, arg: *mut c_void) -> c_int {
+    extern "C" fn runtime_key_up(
+        _: c_int,
+        event: *const RuntimeKeyboardEvent,
+        arg: *mut c_void,
+    ) -> c_int {
         let state = unsafe { state_from_arg(arg) };
         update_runtime_key(state, event, false)
     }
@@ -329,14 +861,60 @@ mod web {
         let canvas = std::ffi::CString::new("#canvas").unwrap();
         unsafe {
             let results = [
-                emscripten_set_mousemove_callback_on_thread(canvas.as_ptr(), state_ptr, 1, runtime_mouse_move, std::ptr::null_mut()),
-                emscripten_set_mousedown_callback_on_thread(canvas.as_ptr(), state_ptr, 1, runtime_mouse_button, std::ptr::null_mut()),
-                emscripten_set_mouseup_callback_on_thread(canvas.as_ptr(), state_ptr, 1, runtime_mouse_button, std::ptr::null_mut()),
-                emscripten_set_wheel_callback_on_thread(canvas.as_ptr(), state_ptr, 1, runtime_wheel, std::ptr::null_mut()),
-                emscripten_set_keydown_callback_on_thread(canvas.as_ptr(), state_ptr, 1, runtime_key_down, std::ptr::null_mut()),
-                emscripten_set_keyup_callback_on_thread(canvas.as_ptr(), state_ptr, 1, runtime_key_up, std::ptr::null_mut()),
+                emscripten_set_mousemove_callback_on_thread(
+                    canvas.as_ptr(),
+                    state_ptr,
+                    1,
+                    runtime_mouse_move,
+                    std::ptr::null_mut(),
+                ),
+                emscripten_set_mousedown_callback_on_thread(
+                    canvas.as_ptr(),
+                    state_ptr,
+                    1,
+                    runtime_mouse_button,
+                    std::ptr::null_mut(),
+                ),
+                emscripten_set_mouseup_callback_on_thread(
+                    canvas.as_ptr(),
+                    state_ptr,
+                    1,
+                    runtime_mouse_button,
+                    std::ptr::null_mut(),
+                ),
+                emscripten_set_wheel_callback_on_thread(
+                    canvas.as_ptr(),
+                    state_ptr,
+                    1,
+                    runtime_wheel,
+                    std::ptr::null_mut(),
+                ),
+                emscripten_set_keydown_callback_on_thread(
+                    canvas.as_ptr(),
+                    state_ptr,
+                    1,
+                    runtime_key_down,
+                    std::ptr::null_mut(),
+                ),
+                emscripten_set_keyup_callback_on_thread(
+                    canvas.as_ptr(),
+                    state_ptr,
+                    1,
+                    runtime_key_up,
+                    std::ptr::null_mut(),
+                ),
             ];
-            for (event, result) in ["canvas mousemove", "canvas mousedown", "canvas mouseup", "canvas wheel", "canvas keydown", "canvas keyup"].into_iter().zip(results) {
+            for (event, result) in [
+                "canvas mousemove",
+                "canvas mousedown",
+                "canvas mouseup",
+                "canvas wheel",
+                "canvas keydown",
+                "canvas keyup",
+            ]
+            .into_iter()
+            .zip(results)
+            {
                 if result != 0 {
                     let message = CString::new(format!(
                         "VOODOO INPUT: runtime Emscripten {event} callback registration failed: {result}"
@@ -363,6 +941,9 @@ mod web {
         look_dragging: bool,
         keys: [bool; 8],
         camera_mode: u8,
+        script: CompiledProgram,
+        script_vm: ScriptVm,
+        script_started: bool,
         fps_feet: Vec3,
         fps_velocity: Vec3,
         fps_grounded: bool,
@@ -394,11 +975,28 @@ mod web {
 
         state.scene.time_sec += dt;
         state.scene.camera.aspect = width as f32 / height as f32;
+        {
+            let mut host = RuntimeScriptHost {
+                scene: &mut state.scene,
+                renderer: &mut state.renderer,
+                rhi: &mut state.rhi,
+                dt,
+            };
+            execute_main_script_frame(
+                &mut state.script_vm,
+                &state.script,
+                &mut state.script_started,
+                false,
+                false,
+                &mut host,
+            );
+        }
+        state.scene.transforms.propagate();
 
         let forward = state.scene.camera.forward.normalize_or_zero();
         if state.camera_mode == 1 {
-            let yaw_forward = Vec3::new(state.camera_yaw.sin(), 0.0, state.camera_yaw.cos())
-                .normalize_or_zero();
+            let yaw_forward =
+                Vec3::new(state.camera_yaw.sin(), 0.0, state.camera_yaw.cos()).normalize_or_zero();
             let right = yaw_forward.cross(Vec3::Y).normalize_or_zero();
             let move_x = (state.keys[3] as i8 - state.keys[2] as i8) as f32;
             let move_z = (state.keys[0] as i8 - state.keys[1] as i8) as f32;
@@ -447,12 +1045,24 @@ mod web {
             // Q/E vertically, Shift to sprint, and wheel to dolly.
             let right = Vec3::new(forward.z, 0.0, -forward.x).normalize_or_zero();
             let speed = 6.0 * dt * if state.keys[6] { 1.65 } else { 1.0 };
-            if state.keys[0] { state.scene.camera.position += forward * speed; }
-            if state.keys[1] { state.scene.camera.position -= forward * speed; }
-            if state.keys[2] { state.scene.camera.position -= right * speed; }
-            if state.keys[3] { state.scene.camera.position += right * speed; }
-            if state.keys[4] { state.scene.camera.position.y -= speed; }
-            if state.keys[5] { state.scene.camera.position.y += speed; }
+            if state.keys[0] {
+                state.scene.camera.position += forward * speed;
+            }
+            if state.keys[1] {
+                state.scene.camera.position -= forward * speed;
+            }
+            if state.keys[2] {
+                state.scene.camera.position -= right * speed;
+            }
+            if state.keys[3] {
+                state.scene.camera.position += right * speed;
+            }
+            if state.keys[4] {
+                state.scene.camera.position.y -= speed;
+            }
+            if state.keys[5] {
+                state.scene.camera.position.y += speed;
+            }
         }
 
         let surface_view = match state.rhi.acquire_surface_view() {
@@ -463,21 +1073,18 @@ mod web {
             }
         };
         let mut encoder = state.rhi.create_command_encoder("Voodoo Runtime Frame");
-        state.renderer.render_frame(
-            &mut state.rhi,
-            &state.scene,
-            surface_view,
-            encoder.as_mut(),
-        );
+        state
+            .renderer
+            .render_frame(&mut state.rhi, &state.scene, surface_view, encoder.as_mut());
         state.rhi.submit_and_present(encoder, surface_view);
     }
 
     pub fn run() {
-        let mut rhi = EmdawnRhiDevice::new("#canvas", 1280, 720)
-            .expect("initialize Voodoo Emscripten RHI");
+        let mut rhi =
+            EmdawnRhiDevice::new("#canvas", 1280, 720).expect("initialize Voodoo Emscripten RHI");
         let (width, height) = rhi.surface_size();
         let mut renderer = VoodooRenderer::new(&mut rhi);
-        let (scene, camera_mode) = match load_project(&mut rhi, &mut renderer) {
+        let (scene, camera_mode, script) = match load_project(&mut rhi, &mut renderer) {
             Ok(project) => project,
             Err(error) => {
                 panic!("Voodoo Runtime project startup failed: {error}");
@@ -489,6 +1096,9 @@ mod web {
             rhi,
             renderer,
             scene,
+            script,
+            script_vm: ScriptVm::new(),
+            script_started: false,
             last_ms: unsafe { emscripten_get_now() },
             width,
             height,
