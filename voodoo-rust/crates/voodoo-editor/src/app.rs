@@ -282,6 +282,7 @@ impl PackageTarget {
 #[derive(Debug, Clone)]
 struct PackageBuildOptions {
     output_dir: String,
+    web_project_json: Option<String>,
     use_jolt: bool,
     android_arm64: bool,
     android_armv7: bool,
@@ -448,6 +449,22 @@ fn run_platform_package_build(
         PackageTarget::WebEditor => workspace.join("target").join("web-editor"),
         _ => workspace.join("target"),
     };
+    // The standalone runtime must receive the exact project currently open in the editor.
+    // Emscripten embeds this file in its virtual filesystem through config-web-runtime.toml.
+    if target == PackageTarget::Web {
+        let Some(project_json) = options.web_project_json.as_deref() else {
+            return "Web Runtime packaging requires an open project snapshot.".into();
+        };
+        let project_dir = workspace.join("projects");
+        if let Err(error) = std::fs::create_dir_all(&project_dir) {
+            return format!("Could not create runtime project staging directory: {error}");
+        }
+        let staged_project = project_dir.join("voodoo-runtime-project.json");
+        if let Err(error) = std::fs::write(&staged_project, project_json) {
+            return format!("Could not stage the open project for Web Runtime: {error}");
+        }
+    }
+
     let mut command = Command::new("cargo");
     command.current_dir(&workspace);
     command.env("CARGO_TARGET_DIR", &target_dir);
@@ -3315,7 +3332,19 @@ impl VoodooEditorApp {
         if self.package_build_running {
             return;
         }
+        let web_project_json = if target == PackageTarget::Web {
+            match self.capture_snapshot().to_json() {
+                Ok(json) => Some(json),
+                Err(error) => {
+                    self.package_status = format!("Could not serialize the open project for Web Runtime: {error}");
+                    return;
+                }
+            }
+        } else {
+            None
+        };
         let options = PackageBuildOptions {
+            web_project_json,
             output_dir: match target {
                 PackageTarget::Windows => self.package_windows_output.clone(),
                 PackageTarget::Linux => self.package_linux_output.clone(),
