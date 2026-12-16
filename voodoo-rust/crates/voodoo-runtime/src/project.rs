@@ -1,0 +1,327 @@
+//! Versioned, editor-independent project document format shared by tools and game runtimes.
+
+use serde::{Deserialize, Serialize};
+use voodoo_core::{LightData, ReflectionProbeData, SpriteSheetAnim, Transform, VertexAnimParams, WaterPlaneData};
+use voodoo_graph::{NodeGraph, ScriptNodeKind, ScriptVariable, ShaderNodeKind};
+use voodoo_gltf::geometry::compute_bounds;
+use voodoo_gltf::{GeometryBucket, Meshlet64, PackedVertex};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+pub enum CameraPathInterpolation {
+    Linear,
+    #[default]
+    CatmullRom,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+pub enum CameraPathLoopMode {
+    #[default]
+    Once,
+    Loop,
+    PingPong,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct CameraPathKeyframe {
+    pub position: [f32; 3],
+    pub look_at: [f32; 3],
+    pub fov_deg: f32,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct CinematicCameraPath {
+    pub keyframes: Vec<CameraPathKeyframe>,
+    pub duration_sec: f32,
+    pub interpolation: CameraPathInterpolation,
+    pub loop_mode: CameraPathLoopMode,
+}
+
+impl Default for CinematicCameraPath {
+    fn default() -> Self {
+        Self {
+            keyframes: Vec::new(),
+            duration_sec: 8.0,
+            interpolation: CameraPathInterpolation::CatmullRom,
+            loop_mode: CameraPathLoopMode::Once,
+        }
+    }
+}
+
+
+use serde::{Deserialize, Serialize};
+use voodoo_core::{
+    LightData, ReflectionProbeData, SpriteSheetAnim, Transform, VertexAnimParams, WaterPlaneData,
+};
+use voodoo_graph::{NodeGraph, ScriptNodeKind, ScriptVariable, ShaderNodeKind};
+use voodoo_gltf::geometry::compute_bounds;
+use voodoo_gltf::{GeometryBucket, Meshlet64, PackedVertex};
+
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum SavedPrimitiveKind {
+    #[default]
+    Empty,
+    Sphere,
+    Box,
+    Plane,
+    PlanarWater,
+    Light,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SavedMaterial {
+    #[serde(default)]
+    pub textures: voodoo_gltf::PbrMaterialTextureSet,
+    pub base_color: [f32; 4],
+    pub metallic: f32,
+    pub roughness: f32,
+    pub emissive: [f32; 3],
+}
+
+/// Material assignment for one mesh slot on a scene entity.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SavedMeshMaterial {
+    pub slot_index: usize,
+    #[serde(default)]
+    pub material: Option<SavedMaterial>,
+    #[serde(default)]
+    pub material_asset: Option<String>,
+}
+
+/// Serializable CPU geometry for one scene mesh. GPU handles are deliberately not persisted.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SavedMeshGeometry {
+    pub vertices: Vec<SavedMeshVertex>,
+    pub lod_indices: [Vec<u32>; 4],
+    pub lod_thresholds: [f32; 4],
+    pub meshlets: Vec<SavedMeshlet64>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct SavedMeshlet64 {
+    pub index_offset: u32,
+    pub index_count: u32,
+    pub base_vertex: i32,
+    pub _pad: u32,
+    pub bounding_sphere: [f32; 4],
+    pub cone_axis_cutoff: [f32; 4],
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct SavedMeshVertex {
+    pub position: [f32; 3],
+    pub normal: [f32; 3],
+    pub tangent: [f32; 4],
+    pub uv: [f32; 2],
+}
+
+impl SavedMeshGeometry {
+    pub fn from_bucket(bucket: &GeometryBucket) -> Self {
+        Self {
+            vertices: bucket.vertices.iter().map(|vertex| SavedMeshVertex {
+                position: vertex.position,
+                normal: vertex.normal,
+                tangent: vertex.tangent,
+                uv: vertex.uv,
+            }).collect(),
+            lod_indices: bucket.lod_indices.clone(),
+            lod_thresholds: bucket.lod_thresholds,
+            meshlets: bucket.meshlets.iter().map(|meshlet| SavedMeshlet64 {
+                index_offset: meshlet.index_offset,
+                index_count: meshlet.index_count,
+                base_vertex: meshlet.base_vertex,
+                _pad: meshlet._pad,
+                bounding_sphere: meshlet.bounding_sphere,
+                cone_axis_cutoff: meshlet.cone_axis_cutoff,
+            }).collect(),
+        }
+    }
+
+    pub fn into_bucket(self) -> GeometryBucket {
+        let vertices: Vec<PackedVertex> = self.vertices.into_iter().map(|vertex| PackedVertex {
+            position: vertex.position,
+            normal: vertex.normal,
+            tangent: vertex.tangent,
+            uv: vertex.uv,
+        }).collect();
+        let meshlets: Vec<Meshlet64> = self.meshlets.into_iter().map(|meshlet| Meshlet64 {
+            index_offset: meshlet.index_offset,
+            index_count: meshlet.index_count,
+            base_vertex: meshlet.base_vertex,
+            _pad: meshlet._pad,
+            bounding_sphere: meshlet.bounding_sphere,
+            cone_axis_cutoff: meshlet.cone_axis_cutoff,
+        }).collect();
+        let bounds = compute_bounds(&vertices);
+        GeometryBucket {
+            vertices,
+            lod_indices: self.lod_indices,
+            lod_thresholds: self.lod_thresholds,
+            meshlets,
+            bounds,
+        }
+    }
+}
+
+/// Complete persisted state for one attached mesh instance.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SavedMeshSlot {
+    pub slot_index: usize,
+    pub geometry_index: usize,
+    #[serde(default)]
+    pub material: Option<SavedMaterial>,
+    #[serde(default)]
+    pub material_asset: Option<String>,
+    #[serde(default)]
+    pub vertex_anim: Option<VertexAnimParams>,
+    #[serde(default)]
+    pub sprite: Option<SpriteSheetAnim>,
+    #[serde(default = "default_true")]
+    pub cast_shadows: bool,
+    #[serde(default = "default_true")]
+    pub visible: bool,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct SavedPhysics {
+    /// 0 = Box, 1 = Sphere
+    pub shape_kind: u8,
+    pub half_extents: [f32; 3],
+    pub radius: f32,
+    /// 0 = Static, 1 = Kinematic, 2 = Dynamic
+    pub motion: u8,
+    pub mass: f32,
+    pub restitution: f32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SubScriptData {
+    pub id: String,
+    pub name: String,
+    pub is_controller: bool,
+    pub graph: NodeGraph<ScriptNodeKind>,
+}
+
+impl SubScriptData {
+    pub fn new(owner_name: &str, is_controller: bool) -> Self {
+        let ts = {
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_millis())
+                    .unwrap_or(0)
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                0
+            }
+        };
+        let clean_owner = owner_name.to_lowercase().replace(' ', "_");
+        let id = format!("subscript_{clean_owner}_{ts}");
+        let name = if is_controller {
+            format!("{owner_name}_Controller")
+        } else {
+            format!("{owner_name}_SubScript")
+        };
+        let graph = voodoo_graph::create_subscript_graph(owner_name, is_controller);
+        Self {
+            id,
+            name,
+            is_controller,
+            graph,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SavedEntity {
+    pub name: String,
+    pub active: bool,
+    pub transform: Transform,
+    pub primitive: SavedPrimitiveKind,
+    pub water: Option<WaterPlaneData>,
+    #[serde(default)]
+    pub light: Option<LightData>,
+    pub material: Option<SavedMaterial>,
+    /// Optional shared material asset path, relative to the project's assets root.
+    #[serde(default)]
+    pub material_asset: Option<String>,
+    /// Per-mesh material assignments; legacy material fields above remain as fallback.
+    #[serde(default)]
+    pub material_slots: Vec<SavedMeshMaterial>,
+    /// Geometry and render state for every attached mesh instance.
+    #[serde(default)]
+    pub mesh_slots: Vec<SavedMeshSlot>,
+    pub physics: Option<SavedPhysics>,
+    pub vertex_anim: Option<VertexAnimParams>,
+    pub sprite: Option<SpriteSheetAnim>,
+    #[serde(default)]
+    pub parent_name: Option<String>,
+    #[serde(default)]
+    pub sub_script: Option<SubScriptData>,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_motion_blur_strength() -> f32 {
+    0.5
+}
+
+fn default_next_script_variable_id() -> u64 {
+    1
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SavedRenderSettings {
+    pub enable_hiz_occlusion: bool,
+    pub enable_ssr: bool,
+    pub enable_contact_shadows: bool,
+    pub enable_planar_water: bool,
+    #[serde(default = "default_true")]
+    pub enable_postfx: bool,
+    pub enable_bloom: bool,
+    #[serde(default = "default_true")]
+    pub enable_fxaa: bool,
+    #[serde(default = "default_true")]
+    pub enable_motion_blur: bool,
+    pub pcss_softness: f32,
+    pub bloom_strength: f32,
+    #[serde(default = "default_motion_blur_strength")]
+    pub motion_blur_strength: f32,
+    pub exposure: f32,
+    pub cull_meshlet64: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SavedProjectFile {
+    pub version: u32,
+    pub project_name: String,
+    pub camera_mode: u8,
+    #[serde(default)]
+    pub cinematic_path: CinematicCameraPath,
+    pub camera_yaw: f32,
+    pub camera_pitch: f32,
+    pub camera_dist: f32,
+    pub camera_target: [f32; 3],
+    pub ortho_height: f32,
+    pub render: SavedRenderSettings,
+    pub entities: Vec<SavedEntity>,
+    /// Deduplicated geometry table; mesh slots reference entries by index.
+    #[serde(default)]
+    pub mesh_geometries: Vec<SavedMeshGeometry>,
+    pub lights: Vec<LightData>,
+    pub probes: Vec<ReflectionProbeData>,
+    pub shader_graph: NodeGraph<ShaderNodeKind>,
+    pub script_graph: NodeGraph<ScriptNodeKind>,
+    #[serde(default)]
+    pub script_variables: Vec<ScriptVariable>,
+    #[serde(default = "default_next_script_variable_id")]
+    pub next_script_variable_id: u64,
+    #[serde(default)]
+    pub ui_canvas: Option<voodoo_ui::UiCanvas>,
+}
+
