@@ -17,3 +17,4 @@ voodoo-rust/packages/
 voodoo-rust/Cargo.lock
 voodoo-rust/Cargo.lock
 docs/package-lock.json
+voodoo-rust/target/CACHEDIR.TAG

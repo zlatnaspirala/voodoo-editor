@@ -2950,6 +2950,9 @@ name = "voodoo-runtime"
 version = "0.1.0"
 dependencies = [
  "glam",
+ "log",
+ "serde",
+ "serde_json",
  "voodoo-core",
  "voodoo-gltf",
  "voodoo-graph",
@@ -2957,6 +2960,7 @@ dependencies = [
  "voodoo-physics",
  "voodoo-render",
  "voodoo-rhi",
+ "voodoo-rhi-emdawn",
  "voodoo-ui",
 ]
 
