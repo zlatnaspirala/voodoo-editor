@@ -20,6 +20,9 @@ Both builds preload the repository's assets/ directory into their own generated
 Emscripten data package. The build scripts stage the JavaScript, WebAssembly,
 data package, and matching shell into separate output directories.
 
+In the game runtime, drag with the left or right mouse button to look, use the
+wheel to move forward or backward, and use WASD/arrows plus Q/E to fly.
+
 ## Runtime dependency boundary
 
 The voodoo-runtime library remains backend-independent. It exposes engine

@@ -262,21 +262,17 @@ mod web {
         0
     }
 
-    extern "C" fn runtime_mouse_button(event_type: c_int, event: *const RuntimeMouseEvent, arg: *mut c_void) -> c_int {
-        static MOUSE_BUTTON_LOGGED: AtomicBool = AtomicBool::new(false);
-        if !MOUSE_BUTTON_LOGGED.swap(true, Ordering::Relaxed) {
-            unsafe {
-                emscripten_console_log(b"VOODOO INPUT: runtime mouse button callback reached\0".as_ptr().cast());
-            }
-        }
+    extern "C" fn runtime_mouse_button(
+        _: c_int,
+        event: *const RuntimeMouseEvent,
+        arg: *mut c_void,
+    ) -> c_int {
         let state = unsafe { state_from_arg(arg) };
         let event = unsafe { &*event };
-        if event.button == 0 || event.button == 2 {
-            state.look_dragging = event_type == 5 || event.buttons & 0x03 != 0;
-            state.cursor_x = event.client_x as f32;
-            state.cursor_y = event.client_y as f32;
-            state.cursor_initialized = true;
-        }
+        state.look_dragging = (event.buttons & 0b011) != 0;
+        state.cursor_x = event.client_x as f32;
+        state.cursor_y = event.client_y as f32;
+        state.cursor_initialized = true;
         0
     }
 
