@@ -9,7 +9,7 @@ mod web {
     use std::ffi::c_void;
 
     use glam::Vec3;
-    use voodoo_core::{ProjectionMode, Scene, Transform};
+    use voodoo_core::{ProjectionMode, Scene};
     use voodoo_gltf::{create_box, create_icosphere, create_plane, PbrMaterialAsset};
     use voodoo_render::VoodooRenderer;
     use voodoo_rhi::RhiDevice;
