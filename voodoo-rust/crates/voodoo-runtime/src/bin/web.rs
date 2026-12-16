@@ -389,8 +389,8 @@ mod web {
         state.scene.time_sec += dt;
         state.scene.camera.aspect = width as f32 / height as f32;
 
-        // Lightweight free-fly controls: right mouse drag to look, WASD/arrows
-        // to move, Q/E for vertical movement, and wheel to dolly forward/back.
+        // Lightweight free-fly controls: left/right mouse drag to look,
+        // WASD/arrows to move, Q/E for vertical movement, wheel to dolly.
         let forward = state.scene.camera.forward.normalize_or_zero();
         let right = Vec3::new(forward.z, 0.0, -forward.x).normalize_or_zero();
         let speed = 6.0 * dt;
