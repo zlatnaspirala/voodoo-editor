@@ -6994,14 +6994,14 @@ impl VoodooEditorApp {
 
     fn save_current_project(&mut self) {
         let doc = self.capture_snapshot();
-        match serde_json::to_string_pretty(&doc) {
+        match doc.to_json() {
             Ok(json) => {
                 if let Err(err) = self.project.save_json(&json) {
                     self.project.status_message = err;
                 }
             }
             Err(err) => {
-                self.project.status_message = format!("Serialize error: {err}");
+                self.project.status_message = err;
             }
         }
     }
@@ -7365,10 +7365,10 @@ impl VoodooEditorApp {
                 return;
             }
         };
-        let doc: SavedProjectFile = match serde_json::from_str(&json) {
+        let doc: SavedProjectFile = match SavedProjectFile::from_json(&json) {
             Ok(d) => d,
             Err(e) => {
-                self.project.status_message = format!("Parse error: {e}");
+                self.project.status_message = e;
                 return;
             }
         };
