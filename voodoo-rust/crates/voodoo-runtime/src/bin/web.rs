@@ -147,14 +147,16 @@ mod web {
         let yaw = doc.camera_yaw;
         let pitch = doc.camera_pitch;
         let distance = doc.camera_dist.max(0.1);
-        let offset = Vec3::new(
-            yaw.sin() * pitch.cos(),
+        let direction = Vec3::new(
+            pitch.cos() * yaw.sin(),
             pitch.sin(),
-            yaw.cos() * pitch.cos(),
-        ) * distance;
-        scene.camera.position = target + offset;
-        scene.camera.forward = (target - scene.camera.position).normalize_or_zero();
-        scene.camera.projection = if doc.camera_mode == 2 {
+            pitch.cos() * yaw.cos(),
+        ).normalize_or_zero();
+        // Match the editor orbit controller: the camera sits behind the target
+        // and looks along the saved orbit direction toward the scene.
+        scene.camera.position = target - direction * distance;
+        scene.camera.forward = direction;
+        scene.camera.projection = if matches!(doc.camera_mode, 2 | 5) {
             ProjectionMode::Orthographic
         } else {
             ProjectionMode::Perspective
