@@ -317,7 +317,7 @@ fn clear_editor_release_build() -> Result<String, String> {
 
     if !output.status.success() {
         return Err(format!(
-            "Cargo cleanup failed ({}).\\n{}\\n{}",
+            "Cargo cleanup failed ({}).\n{}\n{}",
             output.status,
             String::from_utf8_lossy(&output.stdout),
             String::from_utf8_lossy(&output.stderr),
