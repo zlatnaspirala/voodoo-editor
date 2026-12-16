@@ -6,7 +6,7 @@
 #[cfg(target_os = "emscripten")]
 mod web {
     use std::collections::HashMap;
-    use std::ffi::c_void;
+    use std::ffi::{c_char, c_int, c_void, CStr};
 
     use glam::Vec3;
     use voodoo_core::{ProjectionMode, Scene};
@@ -24,6 +24,59 @@ mod web {
             simulate_infinite_loop: i32,
         );
         fn emscripten_get_now() -> f64;
+        fn emscripten_set_mousemove_callback_on_thread(
+            target: *const c_char, user_data: *mut c_void, use_capture: c_int,
+            callback: extern "C" fn(c_int, *const RuntimeMouseEvent, *mut c_void) -> c_int,
+            thread: *mut c_void,
+        ) -> c_int;
+        fn emscripten_set_mousedown_callback_on_thread(
+            target: *const c_char, user_data: *mut c_void, use_capture: c_int,
+            callback: extern "C" fn(c_int, *const RuntimeMouseEvent, *mut c_void) -> c_int,
+            thread: *mut c_void,
+        ) -> c_int;
+        fn emscripten_set_mouseup_callback_on_thread(
+            target: *const c_char, user_data: *mut c_void, use_capture: c_int,
+            callback: extern "C" fn(c_int, *const RuntimeMouseEvent, *mut c_void) -> c_int,
+            thread: *mut c_void,
+        ) -> c_int;
+        fn emscripten_set_wheel_callback_on_thread(
+            target: *const c_char, user_data: *mut c_void, use_capture: c_int,
+            callback: extern "C" fn(c_int, *const RuntimeWheelEvent, *mut c_void) -> c_int,
+            thread: *mut c_void,
+        ) -> c_int;
+        fn emscripten_set_keydown_callback_on_thread(
+            target: *const c_char, user_data: *mut c_void, use_capture: c_int,
+            callback: extern "C" fn(c_int, *const RuntimeKeyboardEvent, *mut c_void) -> c_int,
+            thread: *mut c_void,
+        ) -> c_int;
+        fn emscripten_set_keyup_callback_on_thread(
+            target: *const c_char, user_data: *mut c_void, use_capture: c_int,
+            callback: extern "C" fn(c_int, *const RuntimeKeyboardEvent, *mut c_void) -> c_int,
+            thread: *mut c_void,
+        ) -> c_int;
+    }
+
+    #[repr(C)]
+    struct RuntimeMouseEvent {
+        timestamp: f64, screen_x: c_int, screen_y: c_int,
+        client_x: c_int, client_y: c_int, ctrl_key: c_int,
+        shift_key: c_int, alt_key: c_int, meta_key: c_int,
+        button: u16, buttons: u16, movement_x: c_int, movement_y: c_int,
+        target_x: c_int, target_y: c_int, padding: c_int,
+    }
+
+    #[repr(C)]
+    struct RuntimeWheelEvent {
+        mouse: RuntimeMouseEvent,
+        delta_x: f64, delta_y: f64, delta_z: f64, delta_mode: u32,
+    }
+
+    #[repr(C)]
+    struct RuntimeKeyboardEvent {
+        timestamp: f64, location: u32, ctrl_key: c_int, shift_key: c_int,
+        alt_key: c_int, meta_key: c_int, repeat: c_int,
+        key: [c_char; 32], code: [c_char; 32], char_value: [c_char; 32],
+        char_code: u32, key_code: u32, which: u32,
     }
 
     const PROJECT_PATH: &str = "/projects/voodoo-runtime-project.json";
@@ -177,6 +230,96 @@ mod web {
         Ok(scene)
     }
 
+
+    extern "C" fn runtime_mouse_move(_: c_int, event: *const RuntimeMouseEvent, arg: *mut c_void) -> c_int {
+        let state = unsafe { state_from_arg(arg) };
+        let event = unsafe { &*event };
+        let x = event.client_x as f32;
+        let y = event.client_y as f32;
+        if state.cursor_initialized && state.look_dragging {
+            let dx = x - state.cursor_x;
+            let dy = y - state.cursor_y;
+            state.camera_yaw -= dx * 0.005;
+            state.camera_pitch = (state.camera_pitch - dy * 0.005).clamp(-1.52, 1.52);
+            state.scene.camera.forward = Vec3::new(
+                state.camera_pitch.cos() * state.camera_yaw.sin(),
+                state.camera_pitch.sin(),
+                state.camera_pitch.cos() * state.camera_yaw.cos(),
+            ).normalize_or_zero();
+        }
+        state.cursor_x = x;
+        state.cursor_y = y;
+        state.cursor_initialized = true;
+        0
+    }
+
+    extern "C" fn runtime_mouse_button(event_type: c_int, event: *const RuntimeMouseEvent, arg: *mut c_void) -> c_int {
+        let state = unsafe { state_from_arg(arg) };
+        let event = unsafe { &*event };
+        if event.button == 2 {
+            state.look_dragging = event_type == 5;
+            state.cursor_x = event.client_x as f32;
+            state.cursor_y = event.client_y as f32;
+            state.cursor_initialized = true;
+        }
+        0
+    }
+
+    extern "C" fn runtime_wheel(_: c_int, event: *const RuntimeWheelEvent, arg: *mut c_void) -> c_int {
+        let state = unsafe { state_from_arg(arg) };
+        let event = unsafe { &*event };
+        let forward = state.scene.camera.forward.normalize_or_zero();
+        state.scene.camera.position += forward * (-(event.delta_y as f32) * 0.01).clamp(-2.0, 2.0);
+        0
+    }
+
+    fn update_runtime_key(state: &mut RuntimeState, event: *const RuntimeKeyboardEvent, pressed: bool) -> c_int {
+        let event = unsafe { &*event };
+        let code = unsafe { CStr::from_ptr(event.code.as_ptr()) }.to_string_lossy();
+        let index = match code.as_ref() {
+            "KeyW" | "ArrowUp" => Some(0),
+            "KeyS" | "ArrowDown" => Some(1),
+            "KeyA" | "ArrowLeft" => Some(2),
+            "KeyD" | "ArrowRight" => Some(3),
+            "KeyQ" => Some(4),
+            "KeyE" => Some(5),
+            _ => None,
+        };
+        if let Some(index) = index {
+            state.keys[index] = pressed;
+            1
+        } else {
+            0
+        }
+    }
+
+    extern "C" fn runtime_key_down(_: c_int, event: *const RuntimeKeyboardEvent, arg: *mut c_void) -> c_int {
+        let state = unsafe { state_from_arg(arg) };
+        update_runtime_key(state, event, true)
+    }
+
+    extern "C" fn runtime_key_up(_: c_int, event: *const RuntimeKeyboardEvent, arg: *mut c_void) -> c_int {
+        let state = unsafe { state_from_arg(arg) };
+        update_runtime_key(state, event, false)
+    }
+
+    fn register_runtime_input(state_ptr: *mut c_void) {
+        let document = std::ffi::CString::new("#document").unwrap();
+        unsafe {
+            let results = [
+                emscripten_set_mousemove_callback_on_thread(document.as_ptr(), state_ptr, 1, runtime_mouse_move, std::ptr::null_mut()),
+                emscripten_set_mousedown_callback_on_thread(document.as_ptr(), state_ptr, 1, runtime_mouse_button, std::ptr::null_mut()),
+                emscripten_set_mouseup_callback_on_thread(document.as_ptr(), state_ptr, 1, runtime_mouse_button, std::ptr::null_mut()),
+                emscripten_set_wheel_callback_on_thread(document.as_ptr(), state_ptr, 1, runtime_wheel, std::ptr::null_mut()),
+                emscripten_set_keydown_callback_on_thread(document.as_ptr(), state_ptr, 1, runtime_key_down, std::ptr::null_mut()),
+                emscripten_set_keyup_callback_on_thread(document.as_ptr(), state_ptr, 1, runtime_key_up, std::ptr::null_mut()),
+            ];
+            for (event, result) in ["mousemove", "mousedown", "mouseup", "wheel", "keydown", "keyup"].into_iter().zip(results) {
+                if result != 0 { log::warn!("Runtime Emscripten {event} callback registration failed: {result}"); }
+            }
+        }
+    }
+
     struct RuntimeState {
         rhi: EmdawnRhiDevice,
         renderer: VoodooRenderer,
@@ -184,6 +327,13 @@ mod web {
         last_ms: f64,
         width: u32,
         height: u32,
+        camera_yaw: f32,
+        camera_pitch: f32,
+        cursor_x: f32,
+        cursor_y: f32,
+        cursor_initialized: bool,
+        look_dragging: bool,
+        keys: [bool; 6],
     }
 
     /// # Safety
@@ -211,6 +361,18 @@ mod web {
 
         state.scene.time_sec += dt;
         state.scene.camera.aspect = width as f32 / height as f32;
+
+        // Lightweight free-fly controls: right mouse drag to look, WASD/arrows
+        // to move, Q/E for vertical movement, and wheel to dolly forward/back.
+        let forward = state.scene.camera.forward.normalize_or_zero();
+        let right = Vec3::new(forward.z, 0.0, -forward.x).normalize_or_zero();
+        let speed = 6.0 * dt;
+        if state.keys[0] { state.scene.camera.position += forward * speed; }
+        if state.keys[1] { state.scene.camera.position -= forward * speed; }
+        if state.keys[2] { state.scene.camera.position -= right * speed; }
+        if state.keys[3] { state.scene.camera.position += right * speed; }
+        if state.keys[4] { state.scene.camera.position.y -= speed; }
+        if state.keys[5] { state.scene.camera.position.y += speed; }
 
         let surface_view = match state.rhi.acquire_surface_view() {
             Ok(view) => view,
@@ -240,6 +402,7 @@ mod web {
                 panic!("Voodoo Runtime project startup failed: {error}");
             }
         };
+        let forward = scene.camera.forward.normalize_or_zero();
         let boxed = Box::new(RuntimeState {
             rhi,
             renderer,
@@ -247,8 +410,16 @@ mod web {
             last_ms: unsafe { emscripten_get_now() },
             width,
             height,
+            camera_yaw: forward.x.atan2(forward.z),
+            camera_pitch: forward.y.clamp(-1.0, 1.0).asin(),
+            cursor_x: 0.0,
+            cursor_y: 0.0,
+            cursor_initialized: false,
+            look_dragging: false,
+            keys: [false; 6],
         });
         let state_ptr = Box::into_raw(boxed) as *mut c_void;
+        register_runtime_input(state_ptr);
         unsafe {
             emscripten_set_main_loop_arg(frame, state_ptr, 0, 1);
         }
