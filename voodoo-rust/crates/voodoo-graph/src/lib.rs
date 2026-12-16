@@ -13,7 +13,8 @@ pub use node::{
 };
 pub use script_bytecode::{CompiledProgram, EventKind, OpCode, Value};
 pub use script_compiler::{
-    ScriptNodeCategory, ScriptNodeKind, add_script_node, compile_visual_script,
+    ScriptNodeCategory, ScriptNodeKind, ScriptValue, ScriptVariable, ScriptVariableType,
+    add_script_node, compile_visual_script,
     create_subscript_graph, demo_visual_script, script_node_catalog, script_node_category,
     script_node_spec,
 };
@@ -21,8 +22,9 @@ pub use script_vm::{EngineScriptHost, ScriptVm};
 
 #[cfg(feature = "shader-authoring")]
 pub use shader_graph::{
-    ShaderNodeKind, StaticPbrSurface, add_shader_node, compile_shader_graph_wgsl,
-    demo_shader_graph, evaluate_static_pbr_graph, shader_node_catalog, shader_node_spec,
+    ShaderNodeKind, ShaderTextureBinding, StaticPbrSurface, add_shader_node, compile_shader_graph_wgsl,
+    default_material_shader_graph, demo_shader_graph, evaluate_static_pbr_graph, shader_graph_texture_bindings,
+    shader_node_catalog, shader_node_spec,
 };
 #[cfg(feature = "shader-authoring")]
 pub use wgsl_validate::{WgslValidationReport, validate_wgsl};

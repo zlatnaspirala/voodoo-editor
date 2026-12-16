@@ -78,6 +78,8 @@ struct FrameTargets {
     ssr_view: Option<TextureViewHandle>,
     ssr_hist_tex: Option<TextureHandle>,
     ssr_hist_view: Option<TextureViewHandle>,
+    ssr_composite_tex: Option<TextureHandle>,
+    ssr_composite_view: Option<TextureViewHandle>,
     post_ldr_tex: TextureHandle,
     post_ldr_view: TextureViewHandle,
 }
@@ -250,6 +252,8 @@ impl FrameTargets {
             ssr_view: None,
             ssr_hist_tex: None,
             ssr_hist_view: None,
+            ssr_composite_tex: None,
+            ssr_composite_view: None,
             post_ldr_tex,
             post_ldr_view,
         }
@@ -262,8 +266,8 @@ impl FrameTargets {
             return;
         }
 
-        let width = self.width;
-        let height = self.height;
+        let width = self.width.div_ceil(2).max(1);
+        let height = self.height.div_ceil(2).max(1);
         let create_hdr = |rhi: &mut dyn RhiDevice, label: &str| {
             let texture = rhi.create_texture(&TextureDescriptor {
                 label,
@@ -295,9 +299,23 @@ impl FrameTargets {
             self.ssr_view = Some(view);
         }
         if self.ssr_hist_view.is_none() {
-            let (texture, view) = create_hdr(rhi, "SceneSSRHistory");
+            let (texture, view) = create_hdr(rhi, "SceneSSRHistoryHalf");
             self.ssr_hist_tex = Some(texture);
             self.ssr_hist_view = Some(view);
+        }
+        if self.ssr_composite_view.is_none() {
+            let texture = rhi.create_texture(&TextureDescriptor {
+                label: "SceneSSRComposite", width: self.width, height: self.height,
+                depth_or_layers: 1, mip_levels: 1, format: TextureFormat::Rgba16Float,
+                usage: TextureUsage::STORAGE_BINDING | TextureUsage::SAMPLED | TextureUsage::RENDER_TARGET,
+                dimension: TextureDimension::D2,
+            });
+            let view = rhi.create_texture_view(&TextureViewDescriptor {
+                label: "SceneSSRCompositeView", texture, base_mip_level: 0, mip_level_count: 1,
+                base_array_layer: 0, array_layer_count: 1, dimension: TextureDimension::D2,
+            });
+            self.ssr_composite_tex = Some(texture);
+            self.ssr_composite_view = Some(view);
         }
     }
 
@@ -327,6 +345,8 @@ impl FrameTargets {
         if let Some(texture) = self.ssr_hist_tex {
             rhi.destroy_texture(texture);
         }
+        if let Some(view) = self.ssr_composite_view { rhi.destroy_texture_view(view); }
+        if let Some(texture) = self.ssr_composite_tex { rhi.destroy_texture(texture); }
         rhi.destroy_texture_view(self.post_ldr_view);
         rhi.destroy_texture(self.post_ldr_tex);
     }
@@ -407,6 +427,8 @@ pub struct VoodooRenderer {
     sprite_atlas_view: TextureViewHandle,
     material_atlas_tex: TextureHandle,
     material_atlas_view: TextureViewHandle,
+    material_atlas_width: u32,
+    material_atlas_height: u32,
     material_atlas_sampler: SamplerHandle,
     prev_view_proj: Mat4,
     backend_path: ActiveBackendPath,
@@ -596,6 +618,8 @@ impl VoodooRenderer {
             sprite_atlas_view,
             material_atlas_tex,
             material_atlas_view,
+            material_atlas_width: 1,
+            material_atlas_height: 1,
             material_atlas_sampler,
             prev_view_proj: Mat4::IDENTITY,
             backend_path,
@@ -678,18 +702,33 @@ impl VoodooRenderer {
             return;
         }
 
-        rhi.destroy_texture_view(self.material_atlas_view);
-        rhi.destroy_texture(self.material_atlas_tex);
-        self.material_atlas_tex = rhi.create_texture(&TextureDescriptor {
-            label: "MaterialTextureAtlas",
-            width,
-            height,
-            depth_or_layers: 1,
-            mip_levels: 1,
-            format: TextureFormat::Rgba8Unorm,
-            usage: TextureUsage::SAMPLED | TextureUsage::COPY_DST,
-            dimension: TextureDimension::D2,
-        });
+        // Keep the atlas texture/view handles stable when its dimensions are unchanged.
+        // Updating pixels in place preserves the renderer's cached bind groups.
+        if width != self.material_atlas_width || height != self.material_atlas_height {
+            rhi.destroy_texture_view(self.material_atlas_view);
+            rhi.destroy_texture(self.material_atlas_tex);
+            self.material_atlas_tex = rhi.create_texture(&TextureDescriptor {
+                label: "MaterialTextureAtlas",
+                width,
+                height,
+                depth_or_layers: 1,
+                mip_levels: 1,
+                format: TextureFormat::Rgba8Unorm,
+                usage: TextureUsage::SAMPLED | TextureUsage::COPY_DST,
+                dimension: TextureDimension::D2,
+            });
+            self.material_atlas_view = rhi.create_texture_view(&TextureViewDescriptor {
+                label: "MaterialTextureAtlasView",
+                texture: self.material_atlas_tex,
+                base_mip_level: 0,
+                mip_level_count: 1,
+                base_array_layer: 0,
+                array_layer_count: 1,
+                dimension: TextureDimension::D2,
+            });
+            self.material_atlas_width = width;
+            self.material_atlas_height = height;
+        }
         rhi.write_texture_2d(
             self.material_atlas_tex,
             0,
@@ -699,15 +738,6 @@ impl VoodooRenderer {
             width * 4,
             &atlas.rgba8,
         );
-        self.material_atlas_view = rhi.create_texture_view(&TextureViewDescriptor {
-            label: "MaterialTextureAtlasView",
-            texture: self.material_atlas_tex,
-            base_mip_level: 0,
-            mip_level_count: 1,
-            base_array_layer: 0,
-            array_layer_count: 1,
-            dimension: TextureDimension::D2,
-        });
 
         for (material_id, textures) in material_sets {
             let Some(material) = self.materials.get_mut(material_id.0 as usize) else {
@@ -931,8 +961,7 @@ impl VoodooRenderer {
                 gpu.gpu_instances_scratch.clear();
                 let inst_cap = scene.instances.len().min(MAX_GPU_INSTANCES);
                 if gpu.gpu_instances_scratch.capacity() < inst_cap {
-                    gpu.gpu_instances_scratch
-                        .reserve(inst_cap - gpu.gpu_instances_scratch.capacity());
+                    gpu.gpu_instances_scratch.reserve(inst_cap);
                 }
                 for inst in scene.instances.iter().take(MAX_GPU_INSTANCES) {
                     let mut world = scene.transforms.world(inst.entity).unwrap_or(Mat4::IDENTITY);
@@ -1187,7 +1216,6 @@ impl VoodooRenderer {
                         gpu.shadow_pass.shadow_uniform_buf,
                         gpu.shadow_pass.csm_array_view,
                         gpu.shadow_pass.cmp_sampler,
-                        gpu.shadow_pass.raw_sampler,
                         gpu.shadow_pass.contact_view,
                         self.geometry.vertex_buffer,
                         self.sprite_atlas_view,
@@ -1217,11 +1245,12 @@ impl VoodooRenderer {
                             targets.hdr_view,
                             targets.ssr_hist_view.expect("SSR history target initialized"),
                             targets.ssr_view.expect("SSR output target initialized"),
+                            targets.ssr_composite_view.expect("SSR composite target initialized"),
                             targets.width,
                             targets.height,
                         );
                     });
-                    targets.ssr_view.expect("SSR output target initialized")
+                    targets.ssr_composite_view.expect("SSR composite target initialized")
                 } else {
                     targets.hdr_view
                 };

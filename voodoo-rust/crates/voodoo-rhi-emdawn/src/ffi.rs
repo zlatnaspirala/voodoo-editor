@@ -91,6 +91,8 @@ unsafe extern "C" {
         ctx: *mut VoodooEmdawnCtx,
         wgsl_ptr: *const c_char,
         wgsl_len: u32,
+        error_buffer: *mut c_char,
+        error_buffer_capacity: u32,
     ) -> u64;
     pub fn voodoo_emdawn_create_bgl(
         ctx: *mut VoodooEmdawnCtx,
@@ -111,9 +113,12 @@ unsafe extern "C" {
         shader_id: u64,
         entry_ptr: *const c_char,
         entry_len: u32,
+        error_buffer: *mut c_char,
+        error_buffer_capacity: u32,
     ) -> u64;
     pub fn voodoo_emdawn_create_render_pipeline(
         ctx: *mut VoodooEmdawnCtx,
+        label: *const c_char,
         bgl_ids: *const u64,
         bgl_count: u32,
         vs_id: u64,
@@ -128,6 +133,8 @@ unsafe extern "C" {
         depth_write: bool,
         depth_compare: u32,
         cull_mode: u32,
+        error_buffer: *mut c_char,
+        error_buffer_capacity: u32,
     ) -> u64;
     pub fn voodoo_emdawn_create_render_pipeline_glsl(
         ctx: *mut VoodooEmdawnCtx,

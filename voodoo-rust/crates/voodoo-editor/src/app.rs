@@ -1,4 +1,4 @@
-use crate::assets::{AssetKind, AssetRegistry};
+use crate::assets::{AssetKind, AssetRegistry, PbrMaterialDocument};
 use crate::egui_rhi::EguiRhiRenderer;
 use crate::input::{ControllerKind, ControllerRuntime, KeyboardState};
 use crate::project::{
@@ -36,23 +36,17 @@ use voodoo_gltf::{
 };
 use voodoo_graph::{EngineScriptHost, EventKind, ScriptVm};
 use voodoo_net::{NetEmitMask, NetTransport, NetworkSession, ReplicationPacket};
-use voodoo_physics::{BodyDesc, BodyShape, MotionType, PhysicsWorld};
+use voodoo_physics::{BodyDesc, BodyShape, CollisionEvent, MotionType, PhysicsWorld};
 use voodoo_render::{CullModeKind, VoodooRenderer};
 use voodoo_rhi::RhiDevice;
 use std::collections::{HashMap, HashSet};
 #[cfg(target_os = "emscripten")]
 use std::ffi::{c_char, CStr};
 
-#[cfg(not(target_arch = "wasm32"))]
-use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
-#[cfg(not(target_arch = "wasm32"))]
-use std::thread;
-#[cfg(all(unix, not(target_arch = "wasm32")))]
-use std::time::Duration;
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
@@ -207,6 +201,7 @@ enum PackageTarget {
     Android,
     AndroidTv,
     Web,
+    WebEditor,
     SteamDeck,
     RaspberryPi,
 }
@@ -287,6 +282,7 @@ impl PackageTarget {
 #[derive(Debug, Clone)]
 struct PackageBuildOptions {
     output_dir: String,
+    web_project_json: Option<String>,
     use_jolt: bool,
     android_arm64: bool,
     android_armv7: bool,
@@ -306,138 +302,6 @@ pub fn desktop_start_fullscreen() -> bool {
 
 fn package_workspace_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-const VOODOO_SIGNALING_PORT: u16 = 9090;
-
-#[cfg(not(target_arch = "wasm32"))]
-fn prepare_signaling_port(workspace: &Path) -> Result<(), String> {
-    let executable = workspace.join("target").join("release").join(if cfg!(windows) {
-        "voodoo-signaling.exe"
-    } else {
-        "voodoo-signaling"
-    });
-    let target = std::fs::canonicalize(&executable).unwrap_or(executable);
-    let target = target.to_string_lossy().into_owned();
-
-    #[cfg(windows)]
-    {
-        // Do not silently treat a failed port inspection as an unused port.
-        // Get-NetTCPConnection is preferred; netstat is a fallback for hosts
-        // where the NetTCPIP cmdlet is unavailable or returns no listener rows.
-        let target = target.replace('\'', "''");
-        let script = format!(
-            "$ErrorActionPreference = 'Stop'; \
-             $expectedPath = [IO.Path]::GetFullPath('{target}'); \
-             $expectedName = [IO.Path]::GetFileName($expectedPath); \
-             function Get-VoodooPortPids {{ \
-                 $found = @(); \
-                 if (Get-Command Get-NetTCPConnection -ErrorAction SilentlyContinue) {{ \
-                     try {{ $found = @(Get-NetTCPConnection -LocalPort {VOODOO_SIGNALING_PORT} -State Listen -ErrorAction Stop | Select-Object -ExpandProperty OwningProcess -Unique) }} catch {{ $found = @() }} \
-                 }}; \
-                 if ($found.Count -eq 0) {{ \
-                     $netstat = & \"$env:SystemRoot\\System32\\netstat.exe\" -ano -p tcp; \
-                     foreach ($line in $netstat) {{ \
-                         if ($line -match '^\\s*TCP\\s+\\S+:{VOODOO_SIGNALING_PORT}\\s+\\S+\\s+LISTENING\\s+(\\d+)\\s*$') {{ $found += [int]$Matches[1] }} \
-                     }} \
-                 }}; \
-                 return @($found | Sort-Object -Unique) \
-             }}; \
-             $pids = @(Get-VoodooPortPids); \
-             if ($pids.Count -eq 0) {{ exit 0 }}; \
-             $procs = @(); \
-             foreach ($processId in $pids) {{ \
-                 $proc = Get-CimInstance Win32_Process -Filter \"ProcessId=$processId\" -ErrorAction Stop; \
-                 if (!$proc -or $proc.Name -ine $expectedName) {{ \
-                     throw \"Port {VOODOO_SIGNALING_PORT} is occupied by a non-Voodoo or unverifiable process (PID $processId); leaving it untouched.\" \
-                 }}; \
-                 $verified = $false; \
-                 if ($proc.ExecutablePath) {{ \
-                     $actualPath = [IO.Path]::GetFullPath($proc.ExecutablePath); \
-                     $verified = [IO.Path]::GetFileName($actualPath).Equals($expectedName, [StringComparison]::OrdinalIgnoreCase); \
-                     if ($actualPath.Equals($expectedPath, [StringComparison]::OrdinalIgnoreCase)) {{ $verified = $true }} \
-                 }} elseif ($proc.CommandLine -and $proc.CommandLine -match '(?i)voodoo-signaling(?:\\.exe)?') {{ \
-                     $verified = $true \
-                 }}; \
-                 if (!$verified) {{ \
-                     throw \"Port {VOODOO_SIGNALING_PORT} is occupied by a Voodoo-named but unverified executable (PID $processId); leaving it untouched.\" \
-                 }}; \
-                 $procs += $proc \
-             }}; \
-             foreach ($proc in $procs) {{ \
-                 & \"$env:SystemRoot\\System32\\taskkill.exe\" /PID $proc.ProcessId /T /F | Out-Null; \
-                 if ($LASTEXITCODE -ne 0 -and (Get-Process -Id $proc.ProcessId -ErrorAction SilentlyContinue)) {{ \
-                     throw \"taskkill failed for Voodoo signaling process PID $($proc.ProcessId) (exit $LASTEXITCODE).\" \
-                 }} \
-             }}; \
-             $deadline = (Get-Date).AddSeconds(10); \
-             do {{ \
-                 Start-Sleep -Milliseconds 200; \
-                 $remaining = @(Get-VoodooPortPids); \
-                 if ($remaining.Count -eq 0) {{ exit 0 }} \
-             }} while ((Get-Date) -lt $deadline); \
-             throw \"Port {VOODOO_SIGNALING_PORT} is still listening after verified Voodoo signaling process termination (PID(s): $($remaining -join ', ')).\""
-        );
-        let output = Command::new("powershell")
-            .args(["-NoProfile", "-NonInteractive", "-Command", &script])
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .output()
-            .map_err(|error| format!("could not inspect signaling port {VOODOO_SIGNALING_PORT}: {error}"))?;
-        if !output.status.success() {
-            let detail = String::from_utf8_lossy(&output.stderr).trim().to_string();
-            return Err(if detail.is_empty() {
-                format!("could not prepare signaling port {VOODOO_SIGNALING_PORT} ({})", output.status)
-            } else {
-                detail
-            });
-        }
-    }
-
-    #[cfg(unix)]
-    {
-        let listeners = Command::new("lsof")
-            .args(["-nP", "-t", &format!("-iTCP:{VOODOO_SIGNALING_PORT}"), "-sTCP:LISTEN"])
-            .output()
-            .map_err(|error| format!("could not inspect signaling port {VOODOO_SIGNALING_PORT} (install lsof): {error}"))?;
-        for pid in String::from_utf8_lossy(&listeners.stdout).lines().filter(|pid| !pid.trim().is_empty()) {
-            let executable_info = Command::new("lsof")
-                .args(["-a", "-p", pid, "-d", "txt", "-Fn"])
-                .output()
-                .map_err(|error| format!("could not verify process {pid}: {error}"))?;
-            let owns_expected_binary = String::from_utf8_lossy(&executable_info.stdout)
-                .lines()
-                .filter_map(|line| line.strip_prefix('n'))
-                .any(|path| path == target);
-            if !owns_expected_binary {
-                return Err(format!(
-                    "Port {VOODOO_SIGNALING_PORT} is occupied by another or unverifiable process (PID {pid}); leaving it untouched."
-                ));
-            }
-            let status = Command::new("kill")
-                .args(["-TERM", pid])
-                .status()
-                .map_err(|error| format!("could not stop previous signaling server (PID {pid}): {error}"))?;
-            if !status.success() {
-                return Err(format!("could not stop previous signaling server (PID {pid})"));
-            }
-        }
-        for _ in 0..20 {
-            let check = Command::new("lsof")
-                .args(["-nP", "-t", &format!("-iTCP:{VOODOO_SIGNALING_PORT}"), "-sTCP:LISTEN"])
-                .output()
-                .map_err(|error| format!("could not recheck signaling port {VOODOO_SIGNALING_PORT}: {error}"))?;
-            if String::from_utf8_lossy(&check.stdout).trim().is_empty() {
-                return Ok(());
-            }
-            thread::sleep(Duration::from_millis(100));
-        }
-        return Err(format!("signaling port {VOODOO_SIGNALING_PORT} is still occupied"));
-    }
-
-    #[cfg(windows)]
-    Ok(())
 }
 
 fn package_path_status(path: &str) -> Result<(), String> {
@@ -501,6 +365,40 @@ fn find_package_artifact(root: &Path, file_name: &str) -> Option<PathBuf> {
     None
 }
 
+fn find_newest_package_artifact(root: &Path, file_name: &str) -> Option<PathBuf> {
+    fn visit(
+        root: &Path,
+        file_name: &str,
+        newest: &mut Option<(std::time::SystemTime, PathBuf)>,
+    ) {
+        let Ok(entries) = std::fs::read_dir(root) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_file()
+                && path.file_name().and_then(|name| name.to_str()) == Some(file_name)
+            {
+                if let Ok(modified) = entry.metadata().and_then(|metadata| metadata.modified()) {
+                    let should_replace = newest
+                        .as_ref()
+                        .map(|(current, _)| modified > *current)
+                        .unwrap_or(true);
+                    if should_replace {
+                        *newest = Some((modified, path));
+                    }
+                }
+            } else if path.is_dir() {
+                visit(&path, file_name, newest);
+            }
+        }
+    }
+
+    let mut newest = None;
+    visit(root, file_name, &mut newest);
+    newest.map(|(_, path)| path)
+}
+
 fn run_platform_package_build(
     target: PackageTarget,
     options: PackageBuildOptions,
@@ -544,17 +442,29 @@ fn run_platform_package_build(
             Err(e) => return format!("Desktop icon validation failed: {e}"),
         }
     }
-    let target_name = match target {
-        PackageTarget::Windows => "windows",
-        PackageTarget::Linux => "linux",
-        PackageTarget::MacOS => "macos",
-        PackageTarget::Android => "android",
-        PackageTarget::AndroidTv => "androidtv",
-        PackageTarget::Web => "web",
-        PackageTarget::SteamDeck => "steamdeck",
-        PackageTarget::RaspberryPi => "raspberry-pi",
+    // Keep all three Cargo caches isolated: desktop/native, standalone Web
+    // runtime, and WebEditor. The Web target must never reuse editor artifacts.
+    let target_dir = match target {
+        PackageTarget::Web => workspace.join("target").join("web-runtime"),
+        PackageTarget::WebEditor => workspace.join("target").join("web-editor"),
+        _ => workspace.join("target"),
     };
-    let target_dir = output_dir.join(".voodoo-build").join(target_name);
+    // The standalone runtime must receive the exact project currently open in the editor.
+    // Emscripten embeds this file in its virtual filesystem through config-web-runtime.toml.
+    if target == PackageTarget::Web {
+        let Some(project_json) = options.web_project_json.as_deref() else {
+            return "Web Runtime packaging requires an open project snapshot.".into();
+        };
+        let project_dir = workspace.join("projects");
+        if let Err(error) = std::fs::create_dir_all(&project_dir) {
+            return format!("Could not create runtime project staging directory: {error}");
+        }
+        let staged_project = project_dir.join("voodoo-runtime-project.json");
+        if let Err(error) = std::fs::write(&staged_project, project_json) {
+            return format!("Could not stage the open project for Web Runtime: {error}");
+        }
+    }
+
     let mut command = Command::new("cargo");
     command.current_dir(&workspace);
     command.env("CARGO_TARGET_DIR", &target_dir);
@@ -747,7 +657,7 @@ fn run_platform_package_build(
             }
             format!("Signed Android App Bundle ready for Play Console: {}", signed_aab.display())
         }
-        PackageTarget::Web => {
+        PackageTarget::Web | PackageTarget::WebEditor => {
             let emsdk = match config.validate_emsdk() {
                 Ok(path) => path,
                 Err(e) => return format!("Emscripten SDK validation failed: {e}"),
@@ -779,10 +689,19 @@ fn run_platform_package_build(
                     emscripten_bin.display()
                 );
             };
-            let Some(emar) = find_compiler("emar") else {
+            let emar = find_compiler("emar").or_else(|| {
+                let llvm_ar = emsdk.join("upstream").join("bin").join(if cfg!(windows) {
+                    "llvm-ar.exe"
+                } else {
+                    "llvm-ar"
+                });
+                llvm_ar.is_file().then_some(llvm_ar)
+            });
+            let Some(emar) = emar else {
                 return format!(
-                    "Emscripten archiver not found in {} (checked emar.exe, emar.bat and emar)",
-                    emscripten_bin.display()
+                    "Emscripten archiver not found. Checked emar.exe/emar.bat/emar in {} and llvm-ar in {}",
+                    emscripten_bin.display(),
+                    emsdk.join("upstream").join("bin").display()
                 );
             };
             // cc-rs build scripts do not reliably resolve Emscripten tools
@@ -794,7 +713,7 @@ fn run_platform_package_build(
             }
             command.env("CARGO_TARGET_WASM32_UNKNOWN_EMSCRIPTEN_LINKER", &emxx);
             let old_path = std::env::var_os("PATH").unwrap_or_default();
-            let mut paths = vec![emscripten_bin];
+            let mut paths = vec![emscripten_bin, emsdk.join("upstream").join("bin")];
             if let Some(node_bin) = std::fs::read_dir(emsdk.join("node"))
                 .ok()
                 .and_then(|entries| entries.filter_map(Result::ok).map(|entry| entry.path())
@@ -806,51 +725,116 @@ fn run_platform_package_build(
             if let Ok(joined) = std::env::join_paths(paths) {
                 command.env("PATH", joined);
             }
+            let (package_name, binary_name, config_path, build_label, artifacts) =
+                if target == PackageTarget::Web {
+                    (
+                        "voodoo-runtime",
+                        "voodoo-runtime-web",
+                        ".cargo/config-web-runtime.toml",
+                        "Standalone Web Runtime WebAssembly release build",
+                        [
+                            ("voodoo-runtime-web.js", "voodoo-runtime-web.js"),
+                            ("voodoo_runtime_web.wasm", "voodoo_runtime_web.wasm"),
+                            ("voodoo_runtime_web.data", "voodoo_runtime_web.data"),
+                        ],
+                    )
+                } else {
+                    (
+                        "voodoo-editor",
+                        "voodoo-editor-app",
+                        ".cargo/config-web-editor.toml",
+                        "WebEditor WebAssembly release build",
+                        [
+                            ("voodoo-editor-app.js", "voodoo-editor-app.js"),
+                            ("voodoo_editor_app.wasm", "voodoo_editor_app.wasm"),
+                            ("voodoo_editor_app.data", "voodoo_editor_app.data"),
+                        ],
+                    )
+                };
+
+            // The per-target config is essential: it supplies the matching
+            // Emscripten shell and links the emdawnwebgpu port. Without it,
+            // emdawn_bridge.cpp compiles but its wgpu* symbols remain unresolved.
             command.args([
                 "build",
                 "-p",
-                "voodoo-editor",
+                package_name,
+                "--bin",
+                binary_name,
                 "--target",
                 "wasm32-unknown-emscripten",
                 "--profile",
                 "wasm-release",
+                "--config",
+                config_path,
             ]);
-            if let Err(e) = run_package_command(&mut command, "WebAssembly release build") {
+            if let Err(e) = run_package_command(&mut command, build_label) {
                 return e;
             }
-            let artifacts = [
-                ("voodoo_editor.js", "voodoo-editor.js"),
-                ("voodoo_editor.wasm", "voodoo_editor.wasm"),
-                ("voodoo_editor.data", "voodoo_editor.data"),
-            ];
+            // Resolve the complete artifact set before touching the previous package.
+            // Cargo/Emscripten can leave multiple build-script output directories behind;
+            // always select the newest generated copy instead of the first directory entry.
+            let mut resolved_artifacts = Vec::with_capacity(artifacts.len());
             for (source_name, output_name) in artifacts {
-                let Some(src) = find_package_artifact(&target_dir, source_name) else {
+                let Some(src) = find_newest_package_artifact(&target_dir, source_name) else {
                     return format!(
                         "Build completed, but required Web artifact '{}' was not found under {}",
                         source_name,
                         target_dir.display()
                     );
                 };
-                if let Err(e) = std::fs::copy(&src, output_dir.join(output_name)) {
-                    return format!("Could not copy {}: {e}", src.display());
+                resolved_artifacts.push((src, output_name));
+            }
+
+            // Remove old package files only after every new source has been found. This
+            // prevents a failed/incomplete build from silently leaving a mixed JS/WASM/DATA set.
+            for (_, output_name) in &resolved_artifacts {
+                let destination = output_dir.join(output_name);
+                if destination.exists() {
+                    if let Err(e) = std::fs::remove_file(&destination) {
+                        return format!(
+                            "Could not remove stale Web artifact {}: {e}",
+                            destination.display()
+                        );
+                    }
+                }
+            }
+            for (src, output_name) in resolved_artifacts {
+                let destination = output_dir.join(output_name);
+                if let Err(e) = std::fs::copy(&src, &destination) {
+                    return format!(
+                        "Could not copy fresh Web artifact {} to {}: {e}",
+                        src.display(),
+                        destination.display()
+                    );
                 }
             }
 
-            let shell_path = workspace.join("web").join("shell.html");
+            let (shell_name, js_name) = if target == PackageTarget::Web {
+                ("shell-runtime.html", "voodoo-runtime-web.js")
+            } else {
+                ("shell-editor.html", "voodoo-editor-app.js")
+            };
+            let shell_path = workspace.join("web").join(shell_name);
             let shell = match std::fs::read_to_string(&shell_path) {
                 Ok(shell) => shell,
                 Err(e) => return format!("Could not read Web shell {}: {e}", shell_path.display()),
             };
-            let script_tag = r#"<script src="./voodoo-editor.js"></script>"#;
+            let script_tag = format!(r#"<script src="./{js_name}"></script>"#);
             if !shell.contains("{{{ SCRIPT }}}") {
                 return "Web shell is missing the Emscripten script placeholder.".into();
             }
-            let shell = shell.replace("{{{ SCRIPT }}}", script_tag);
+            let shell = shell.replace("{{{ SCRIPT }}}", &script_tag);
             if let Err(e) = std::fs::write(output_dir.join("shell.html"), shell) {
                 return format!("Could not write Web shell: {e}");
             }
 
-            format!("Web build completed: shell.html, voodoo-editor.js, voodoo_editor.data and voodoo_editor.wasm copied to {}", output_dir.display())
+            let package_label = if target == PackageTarget::WebEditor {
+                "WebEditor build completed"
+            } else {
+                "Web build completed"
+            };
+            format!("{package_label}: shell.html and {js_name}/matching WASM+DATA copied to {}", output_dir.display())
         }
         PackageTarget::Linux => {
             if let Err(error) = linux_package_toolchain_status() {
@@ -1881,7 +1865,7 @@ impl<'a> EngineScriptHost for AppScriptHost<'a> {
         let Some(kid) = self.scene.kinematic.find_by_entity(eid) else {
             return (false, false);
         };
-        let res = self.scene.kinematic.move_and_slide(kid, delta);
+        let res = self.scene.kinematic.move_and_slide_fast(kid, delta);
         if let Some(mut tr) = self.scene.transforms.local(eid) {
             tr.translation = res.new_center;
             self.scene.transforms.set_local(eid, tr);
@@ -1912,8 +1896,8 @@ impl<'a> EngineScriptHost for AppScriptHost<'a> {
             half_extents.abs().max(Vec3::splat(0.01)),
         );
         let effective_mask = if mask == 0 { u32::MAX } else { mask };
-        let hits = self.scene.kinematic.overlap_aabb(query, effective_mask, None);
-        (!hits.is_empty(), hits.len())
+        let hit_count = self.scene.kinematic.overlap_aabb_count(query, effective_mask, None);
+        (hit_count > 0, hit_count)
     }
 
     fn set_material(
@@ -2024,6 +2008,13 @@ impl<'a> EngineScriptHost for AppScriptHost<'a> {
             }
         } else {
             self.controllers.cinematic.stop();
+        }
+
+        // Preserve the current view when entering a movement controller.
+        if matches!(next, ControllerKind::FirstPerson | ControllerKind::FlyMachine) {
+            self.controllers.fps.feet_pos =
+                self.scene.camera.position - Vec3::Y * self.controllers.fps.eye_height;
+            self.controllers.fps.vel = Vec3::ZERO;
         }
         self.controllers.active = next;
     }
@@ -2891,21 +2882,26 @@ pub struct VoodooEditorApp {
     pub hierarchy_hidden_entities: HashSet<EntityId>,
     pub keys: KeyboardState,
     pub controllers: ControllerRuntime,
+    show_controller_editor: bool,
+    controller_editor_kind: ControllerKind,
     pub show_panels: bool,
     pub show_hierarchy: bool,
     pub show_render_panel: bool,
     pub show_node_canvas: bool,
+    node_canvas_panel_height: f32,
     pub show_assets_panel: bool,
     pub show_about_popup: bool,
     pub show_package_popup: bool,
+    show_customize_editor_popup: bool,
+    editor_theme: String,
+    editor_font: String,
+    editor_font_size: f32,
     pub should_exit: bool,
     pub package_output_dir: String,
     pub package_include_assets: bool,
     pub package_status: String,
     pub dedicated_server_status: String,
     dedicated_server: Option<Child>,
-    signaling_log: Vec<String>,
-    signaling_log_rx: Option<Receiver<String>>,
     package_config: PackageConfig,
     show_package_config_popup: bool,
     package_target_popup: Option<PackageTarget>,
@@ -2914,6 +2910,7 @@ pub struct VoodooEditorApp {
     package_macos_output: String,
     package_android_output: String,
     package_web_output: String,
+    package_web_editor_output: String,
     package_steamdeck_output: String,
     package_android_tv_output: String,
     package_raspberry_pi_output: String,
@@ -2945,6 +2942,7 @@ pub struct VoodooEditorApp {
     pointer_pos: Option<egui::Pos2>,
     last_hovered: Option<(EntityId, usize, Vec3, f32)>,
     pending_ui_events: Vec<UiInteractionEvent>,
+    ui_abs_rects_scratch: HashMap<u32, egui::Rect>,
     last_ui_event_name: String,
     last_ui_event_checked: bool,
     last_ui_event_value: f32,
@@ -2959,14 +2957,74 @@ pub struct VoodooEditorApp {
     pub entity_sub_script_vms: HashMap<EntityId, ScriptVm>,
     sub_scripts_dispatched_loaded: std::collections::HashSet<EntityId>,
     sub_script_id_scratch: Vec<EntityId>,
+    collision_events_scratch: Vec<CollisionEvent>,
     imported_asset_cache: HashMap<String, CachedModelAsset>,
     pub tick_hook: Option<AppTickHook>,
     pub gpu_tick_hook: Option<AppGpuTickHook>,
     pub hud_hook: Option<AppHudHook>,
 }
 
-impl Drop for VoodooEditorApp {
-    fn drop(&mut self) { self.stop_dedicated_server(); }
+/// Applies the graph's live base-color override without replacing the renderer material.
+/// Returns true only when the effective texture path actually changes.
+fn set_graph_base_color_texture(
+    textures: &mut voodoo_gltf::PbrMaterialTextureSet,
+    graph_texture: Option<&str>,
+    original_texture: Option<&str>,
+) -> bool {
+    let next = graph_texture.or(original_texture).map(str::to_owned);
+    if textures.base_color == next {
+        return false;
+    }
+    textures.base_color = next;
+    true
+}
+
+/// Extracts the first supported live texture path from a direct
+/// Texture Sample -> PBR Albedo connection. The UV input must be driven by
+/// the mesh UV node because the compatibility bridge uses the standard PBR UV path.
+fn shader_graph_base_color_texture(
+    graph: &voodoo_graph::NodeGraph<voodoo_graph::ShaderNodeKind>,
+) -> Result<Option<String>, String> {
+    use voodoo_graph::{PinDefault, ShaderNodeKind};
+
+    let outputs: Vec<_> = graph.nodes.iter()
+        .filter(|node| matches!(node.kind, ShaderNodeKind::PbrOutput))
+        .collect();
+    if outputs.len() > 1 {
+        return Err("Texture Sample bridge currently supports one PBR Output node".into());
+    }
+    let Some(output) = outputs.first() else {
+        return Ok(None);
+    };
+    let Some(albedo_edge) = graph.input_source(output.id, 0) else {
+        return Ok(None);
+    };
+    if albedo_edge.from_pin != 0 {
+        return Err("Texture Sample must use its Color output".into());
+    }
+    let Some(sample) = graph.node(albedo_edge.from_node) else {
+        return Err("PBR Albedo references a missing graph node".into());
+    };
+    if !matches!(sample.kind, ShaderNodeKind::TextureSample) {
+        return Ok(None);
+    }
+
+    let Some(uv_edge) = graph.input_source(sample.id, 1) else {
+        return Err("Connect a UV node to Texture Sample → UV".into());
+    };
+    let Some(uv_node) = graph.node(uv_edge.from_node) else {
+        return Err("Texture Sample UV references a missing graph node".into());
+    };
+    if !matches!(uv_node.kind, ShaderNodeKind::Uv) || uv_edge.from_pin != 0 {
+        return Err("Texture Sample currently requires the mesh UV node as its UV source".into());
+    }
+
+    let path = sample.inputs.first().and_then(|pin| match &pin.default_value {
+        PinDefault::String(path) => Some(path.trim()),
+        _ => None,
+    }).filter(|path| !path.is_empty())
+        .ok_or_else(|| "Choose a texture asset in the Texture Sample node".to_string())?;
+    Ok(Some(path.to_string()))
 }
 
 fn apply_static_material_graph(
@@ -2995,8 +3053,146 @@ fn apply_static_material_graph(
     Ok(())
 }
 
+#[cfg(test)]
+mod shader_graph_texture_bridge_tests {
+    use super::*;
+    use voodoo_graph::{add_shader_node, NodeGraph, ShaderNodeKind};
+
+    #[test]
+    fn material_atlas_update_is_requested_only_for_effective_texture_changes() {
+        let mut textures = voodoo_gltf::PbrMaterialTextureSet::default();
+        assert!(set_graph_base_color_texture(
+            &mut textures, Some("textures/checker.png"), None
+        ));
+        assert!(!set_graph_base_color_texture(
+            &mut textures, Some("textures/checker.png"), None
+        ));
+        assert!(set_graph_base_color_texture(
+            &mut textures, None, Some("textures/original.png")
+        ));
+        assert_eq!(
+            textures.base_color.as_deref(),
+            Some("textures/original.png")
+        );
+        assert!(!set_graph_base_color_texture(
+            &mut textures, None, Some("textures/original.png")
+        ));
+        assert!(set_graph_base_color_texture(&mut textures, None, None));
+        assert!(textures.base_color.is_none());
+    }
+
+    #[test]
+    fn extracts_texture_sample_connected_to_albedo_and_mesh_uv() {
+        let mut graph = NodeGraph::new();
+        let uv = add_shader_node(&mut graph, ShaderNodeKind::Uv, [0.0, 0.0]);
+        let sample = add_shader_node(&mut graph, ShaderNodeKind::TextureSample, [100.0, 0.0]);
+        let output = add_shader_node(&mut graph, ShaderNodeKind::PbrOutput, [200.0, 0.0]);
+        graph.node_mut(sample).unwrap().inputs[0].default_value =
+            voodoo_graph::PinDefault::String("textures/checker.png".into());
+        graph.connect(uv, 0, sample, 1).unwrap();
+        graph.connect(sample, 0, output, 0).unwrap();
+
+        assert_eq!(
+            shader_graph_base_color_texture(&graph).unwrap().as_deref(),
+            Some("textures/checker.png")
+        );
+    }
+
+    #[test]
+    fn ignores_texture_sample_not_connected_to_albedo() {
+        let mut graph = NodeGraph::new();
+        add_shader_node(&mut graph, ShaderNodeKind::TextureSample, [0.0, 0.0]);
+        add_shader_node(&mut graph, ShaderNodeKind::PbrOutput, [200.0, 0.0]);
+
+        assert_eq!(shader_graph_base_color_texture(&graph).unwrap(), None);
+    }
+
+    #[test]
+    fn rejects_texture_sample_without_mesh_uv_connection() {
+        let mut graph = NodeGraph::new();
+        let sample = add_shader_node(&mut graph, ShaderNodeKind::TextureSample, [0.0, 0.0]);
+        let output = add_shader_node(&mut graph, ShaderNodeKind::PbrOutput, [200.0, 0.0]);
+        graph.node_mut(sample).unwrap().inputs[0].default_value =
+            voodoo_graph::PinDefault::String("textures/checker.png".into());
+        graph.connect(sample, 0, output, 0).unwrap();
+
+        assert!(shader_graph_base_color_texture(&graph).is_err());
+    }
+}
+
 impl VoodooEditorApp {
+    fn switch_controller(&mut self, name: &str) {
+        let next = ControllerKind::from_name(name);
+        if next == ControllerKind::Cinematic {
+            self.controllers.cinematic.play();
+            if !self.controllers.cinematic.playing {
+                return;
+            }
+        } else {
+            self.controllers.cinematic.stop();
+        }
+
+        // Preserve the current view when entering a movement controller.
+        if matches!(next, ControllerKind::FirstPerson | ControllerKind::FlyMachine) {
+            self.controllers.fps.feet_pos =
+                self.scene.camera.position - Vec3::Y * self.controllers.fps.eye_height;
+            self.controllers.fps.vel = Vec3::ZERO;
+        }
+        self.controllers.active = next;
+    }
+
+    fn open_controller_editor(&mut self, kind: ControllerKind) {
+        self.controller_editor_kind = kind;
+        self.controllers.active = kind;
+
+        // Controller configuration belongs to the scene object's sub-editor.
+        // Prefer the already assigned controller; otherwise promote the current
+        // hierarchy selection into the controller scene object.
+        let controller_eid = self.entity_sub_scripts
+            .iter()
+            .find(|(_, sub_script)| sub_script.is_controller)
+            .map(|(eid, _)| *eid)
+            .or(self.hierarchy.selected_entity);
+
+        if let Some(eid) = controller_eid {
+            let name = self.scene.entities.get(eid)
+                .map(|meta| meta.name.clone())
+                .unwrap_or_else(|| "Player Controller".to_string());
+            let sub_script = self.entity_sub_scripts
+                .entry(eid)
+                .or_insert_with(|| SubScriptData::new(&name, true));
+            sub_script.is_controller = true;
+            self.subscript_window.open_for_entity(eid, sub_script);
+            self.project.dirty = true;
+            self.show_controller_editor = false;
+        } else {
+            self.show_controller_editor = false;
+            self.project.status_message =
+                "Select a scene object or mark one as the scene controller before editing controller settings.".into();
+        }
+    }
+
+
     fn despawn_entity_full(&mut self, eid: EntityId) {
+        for instance in self.scene.instances.iter().filter(|instance| instance.entity == eid) {
+            let material_id = instance.material;
+            self.hierarchy.material_assets.remove(&(eid, material_id));
+            let material_still_used = self.scene.instances.iter().any(|other| {
+                other.entity != eid && other.material == material_id
+            });
+            if !material_still_used {
+                self.hierarchy.material_textures.remove(&material_id);
+            }
+
+            let mesh_id = instance.mesh;
+            let mesh_still_used = self.scene.instances.iter().any(|other| {
+                other.entity != eid && other.mesh == mesh_id
+            });
+            if !mesh_still_used {
+                self.mesh_hull_points.remove(&mesh_id);
+                self.mesh_buckets.remove(&mesh_id);
+            }
+        }
         self.physics.remove_entity(eid);
         self.hierarchy_hidden_entities.remove(&eid);
         self.entity_physics_desc.remove(&eid);
@@ -3136,7 +3332,19 @@ impl VoodooEditorApp {
         if self.package_build_running {
             return;
         }
+        let web_project_json = if target == PackageTarget::Web {
+            match self.capture_snapshot().to_json() {
+                Ok(json) => Some(json),
+                Err(error) => {
+                    self.package_status = format!("Could not serialize the open project for Web Runtime: {error}");
+                    return;
+                }
+            }
+        } else {
+            None
+        };
         let options = PackageBuildOptions {
+            web_project_json,
             output_dir: match target {
                 PackageTarget::Windows => self.package_windows_output.clone(),
                 PackageTarget::Linux => self.package_linux_output.clone(),
@@ -3144,6 +3352,7 @@ impl VoodooEditorApp {
                 PackageTarget::Android => self.package_android_output.clone(),
                 PackageTarget::AndroidTv => self.package_android_tv_output.clone(),
                 PackageTarget::Web => self.package_web_output.clone(),
+                PackageTarget::WebEditor => self.package_web_editor_output.clone(),
                 PackageTarget::SteamDeck => self.package_steamdeck_output.clone(),
                 PackageTarget::RaspberryPi => self.package_raspberry_pi_output.clone(),
             },
@@ -3164,7 +3373,7 @@ impl VoodooEditorApp {
                 return;
             }
         }
-        if target == PackageTarget::Web {
+        if matches!(target, PackageTarget::Web | PackageTarget::WebEditor) {
             if let Err(e) = self.package_config.validate_emsdk() {
                 self.package_status = format!("Emscripten SDK: {e}");
                 return;
@@ -3212,124 +3421,111 @@ impl VoodooEditorApp {
     }
 
     fn start_dedicated_server(&mut self) {
-        if self.dedicated_server.is_some() { return; }
+        if self.dedicated_server.is_some() {
+            return;
+        }
+
         #[cfg(target_arch = "wasm32")]
-        { self.dedicated_server_status = "WebRTC signaling service requires the desktop editor".into(); return; }
+        {
+            self.dedicated_server_status =
+                "Dedicated server is available in the desktop editor only".into();
+            return;
+        }
+
         #[cfg(not(target_arch = "wasm32"))]
         {
             let workspace = package_workspace_root();
-            if let Err(error) = prepare_signaling_port(&workspace) {
-                self.dedicated_server_status = format!("Could not start dedicated server: {error}");
-                return;
-            }
             let mut command = Command::new("cargo");
-            command.args(["run", "-p", "voodoo-signaling", "--release"])
-                .current_dir(&workspace).stdout(Stdio::piped()).stderr(Stdio::piped());
+            command
+                .current_dir(&workspace)
+                .args(["run", "-p", "voodoo-signaling", "--release"]);
+
+            // Keep the dedicated server in its own visible terminal on Windows.
+            // Cargo performs the release build and then runs voodoo-signaling.
             #[cfg(windows)]
             {
                 use std::os::windows::process::CommandExt;
-                const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
-                command.creation_flags(CREATE_NEW_PROCESS_GROUP);
+                const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
+                command.creation_flags(CREATE_NEW_CONSOLE);
             }
             #[cfg(unix)]
             {
                 use std::os::unix::process::CommandExt;
+                // Give Cargo and the signaling child a dedicated process group,
+                // allowing Stop to terminate both instead of orphaning the server.
                 command.process_group(0);
             }
+
             match command.spawn() {
-                Ok(mut child) => {
-                    let (tx, rx) = mpsc::channel();
-                    if let Some(stdout) = child.stdout.take() {
-                        let tx = tx.clone();
-                        thread::spawn(move || {
-                            for line in BufReader::new(stdout).lines().flatten() { let _ = tx.send(line); }
-                        });
-                    }
-                    if let Some(stderr) = child.stderr.take() {
-                        thread::spawn(move || {
-                            for line in BufReader::new(stderr).lines().flatten() { let _ = tx.send(format!("[stderr] {line}")); }
-                        });
-                    }
-                    self.signaling_log.clear();
-                    self.signaling_log_rx = Some(rx);
+                Ok(child) => {
                     self.dedicated_server = Some(child);
-                    self.dedicated_server_status = format!("Starting WebRTC signaling service on port {VOODOO_SIGNALING_PORT}…");
+                    self.dedicated_server_status =
+                        "Building and starting: cargo run -p voodoo-signaling --release".into();
                 }
-                Err(e) => self.dedicated_server_status = format!("Could not start dedicated server: {e}"),
+                Err(error) => {
+                    self.dedicated_server_status =
+                        format!("Could not start dedicated server build: {error}");
+                }
             }
         }
     }
 
     fn stop_dedicated_server(&mut self) {
         #[cfg(not(target_arch = "wasm32"))]
-        let mut cleanup_error: Option<String> = None;
-        if let Some(mut child) = self.dedicated_server.take() {
-            #[cfg(windows)]
-            {
-                let _ = Command::new("taskkill")
-                    .args(["/PID", &child.id().to_string(), "/T", "/F"])
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .status();
-            }
-            #[cfg(unix)]
-            {
-                let group = format!("-{}", child.id());
-                let _ = Command::new("kill")
-                    .args(["-TERM", "--", &group])
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .status();
-            }
-            let _ = child.kill();
-            let _ = child.wait();
-            #[cfg(not(target_arch = "wasm32"))]
-            if let Err(error) = prepare_signaling_port(&package_workspace_root()) {
-                cleanup_error = Some(error);
-            }
-        }
-        #[cfg(not(target_arch = "wasm32"))]
         {
-            self.dedicated_server_status = match cleanup_error {
-                Some(error) => format!("WebRTC signaling stop incomplete: {error}"),
-                None => "WebRTC signaling service stopped".into(),
-            };
+            if let Some(mut child) = self.dedicated_server.take() {
+                self.dedicated_server_status = "Stopping…".into();
+                #[cfg(windows)]
+                let kill_result = {
+                    // cargo run owns the signaling executable; terminate the full
+                    // process tree so Stop cannot leave the server orphaned.
+                    let tree_status = Command::new("taskkill")
+                        .args(["/PID", &child.id().to_string(), "/T", "/F"])
+                        .status();
+                    if tree_status.map(|status| status.success()).unwrap_or(false) {
+                        Ok(())
+                    } else {
+                        child.kill()
+                    }
+                };
+                #[cfg(unix)]
+                let kill_result = {
+                    let group_status = Command::new("kill")
+                        .args(["-TERM", &format!("-{}", child.id())])
+                        .status();
+                    if group_status.map(|status| status.success()).unwrap_or(false) {
+                        Ok(())
+                    } else {
+                        child.kill()
+                    }
+                };
+                #[cfg(not(any(windows, unix)))]
+                let kill_result = child.kill();
+
+                self.dedicated_server_status = match kill_result.and_then(|()| child.wait()) {
+                    Ok(status) => format!("Stopped ({status})"),
+                    Err(error) => format!("Could not stop server: {error}"),
+                };
+            } else {
+                self.dedicated_server_status = "Inactive".into();
+            }
         }
         #[cfg(target_arch = "wasm32")]
         {
-            self.dedicated_server_status = "WebRTC signaling service stopped".into();
+            self.dedicated_server_status = "Dedicated server is available in the desktop editor only".into();
         }
-        self.signaling_log_rx = None;
     }
 
     fn poll_dedicated_server(&mut self) {
-        let mut new_lines = Vec::new();
-        if let Some(rx) = &self.signaling_log_rx {
-            while let Ok(line) = rx.try_recv() { new_lines.push(line); }
-        }
-        self.signaling_log.extend(new_lines);
-        if self.signaling_log.len() > 500 {
-            let excess = self.signaling_log.len() - 500;
-            self.signaling_log.drain(..excess);
-        }
-        let result = self.dedicated_server.as_mut().map(Child::try_wait);
-        match result {
+        match self.dedicated_server.as_mut().map(Child::try_wait) {
             Some(Ok(Some(status))) => {
                 self.dedicated_server = None;
-                #[cfg(not(target_arch = "wasm32"))]
-                {
-                    self.dedicated_server_status = match prepare_signaling_port(&package_workspace_root()) {
-                        Ok(()) => format!("WebRTC signaling service exited ({status})"),
-                        Err(error) => format!("Server exited ({status}), but port cleanup failed: {error}"),
-                    };
-                }
-                #[cfg(target_arch = "wasm32")]
-                {
-                    self.dedicated_server_status = format!("WebRTC signaling service exited ({status})");
-                }
+                self.dedicated_server_status = format!("Inactive · server exited ({status})");
             }
-            Some(Ok(None)) => self.dedicated_server_status = "WebRTC signaling service running · ws://127.0.0.1:9090/ws".into(),
-            Some(Err(e)) => self.dedicated_server_status = format!("Server process check failed: {e}"),
+            Some(Ok(None)) => {
+                self.dedicated_server_status = "Build / server process active".into()
+            },
+            Some(Err(error)) => self.dedicated_server_status = format!("Status unavailable: {error}"),
             None => {}
         }
     }
@@ -3347,13 +3543,10 @@ impl VoodooEditorApp {
 
     pub fn new_blank(rhi: &mut dyn RhiDevice) -> Self {
         #[cfg(not(target_arch = "wasm32"))]
-        let dedicated_server_status = match prepare_signaling_port(&package_workspace_root()) {
-            Ok(()) => "Dedicated server stopped".into(),
-            Err(error) => format!("Port {VOODOO_SIGNALING_PORT} cleanup failed: {error}"),
-        };
+        let dedicated_server_status = "Inactive".to_string();
         #[cfg(target_arch = "wasm32")]
         let dedicated_server_status =
-            "WebRTC signaling service requires the desktop editor".into();
+            "Dedicated server is available in the desktop editor only".to_string();
 
         let egui_ctx = egui::Context::default();
         let mut visuals = egui::Visuals::dark();
@@ -3401,21 +3594,26 @@ impl VoodooEditorApp {
             hierarchy_hidden_entities: HashSet::new(),
             keys: KeyboardState::default(),
             controllers: ControllerRuntime::default(),
+            show_controller_editor: false,
+            controller_editor_kind: ControllerKind::Orbit,
             show_panels: true,
             show_hierarchy: true,
             show_render_panel: true,
             show_node_canvas: true,
+            node_canvas_panel_height: 285.0,
             show_assets_panel: true,
             show_about_popup: false,
             show_package_popup: false,
+            show_customize_editor_popup: false,
+            editor_theme: "Dark".into(),
+            editor_font: "Proportional".into(),
+            editor_font_size: 14.0,
             should_exit: false,
             package_output_dir: "packages".into(),
             package_include_assets: true,
             package_status: String::new(),
             dedicated_server_status,
             dedicated_server: None,
-            signaling_log: Vec::new(),
-            signaling_log_rx: None,
             package_config: PackageConfig::load(),
             show_package_config_popup: false,
             package_target_popup: None,
@@ -3424,6 +3622,7 @@ impl VoodooEditorApp {
             package_macos_output: "packages/macos".into(),
             package_android_output: "packages/android".into(),
             package_web_output: "packages/web".into(),
+            package_web_editor_output: "packages/web-editor".into(),
             package_steamdeck_output: "packages/steamdeck".into(),
             package_android_tv_output: "packages/android-tv".into(),
             package_raspberry_pi_output: "packages/raspberry-pi".into(),
@@ -3457,6 +3656,7 @@ impl VoodooEditorApp {
             pointer_pos: None,
             last_hovered: None,
             pending_ui_events: Vec::new(),
+            ui_abs_rects_scratch: HashMap::with_capacity(16),
             last_ui_event_name: String::new(),
             last_ui_event_checked: false,
             last_ui_event_value: 0.0,
@@ -3471,6 +3671,7 @@ impl VoodooEditorApp {
             entity_sub_script_vms: HashMap::new(),
             sub_scripts_dispatched_loaded: std::collections::HashSet::new(),
             sub_script_id_scratch: Vec::with_capacity(16),
+            collision_events_scratch: Vec::with_capacity(64),
             imported_asset_cache: HashMap::new(),
             tick_hook: None,
             gpu_tick_hook: None,
@@ -3740,7 +3941,11 @@ impl VoodooEditorApp {
         }
 
         // 1. Physics & Visual Scripting VM tick
-        let collisions = self.physics.step_and_sync(dt, &mut self.scene.transforms);
+        self.physics.step_and_sync_into(
+            dt,
+            &mut self.scene.transforms,
+            &mut self.collision_events_scratch,
+        );
         let incoming_net = self.net.poll_packets();
         {
             let (scene, physics, renderer) =
@@ -3792,7 +3997,7 @@ impl VoodooEditorApp {
                 &mut self.script_vm,
                 &self.node_canvas.compiled_script,
                 &mut self.on_start_dispatched,
-                !collisions.is_empty(),
+                !self.collision_events_scratch.is_empty(),
                 !incoming_net.is_empty(),
                 &mut host,
             );
@@ -3810,7 +4015,7 @@ impl VoodooEditorApp {
                 &mut self.entity_sub_script_vms,
                 &mut self.sub_scripts_dispatched_loaded,
                 &self.sub_script_id_scratch,
-                !collisions.is_empty(),
+                !self.collision_events_scratch.is_empty(),
                 !incoming_net.is_empty(),
                 &mut host,
             );
@@ -4007,6 +4212,10 @@ impl VoodooEditorApp {
                         });
                         if ui.button("Save Project").clicked() {
                             self.pending_save_project = true;
+                            ui.close_menu();
+                        }
+                        if ui.button("Customize Editor…").clicked() {
+                            self.show_customize_editor_popup = true;
                             ui.close_menu();
                         }
                         ui.separator();
@@ -4244,174 +4453,87 @@ impl VoodooEditorApp {
                         }
                     });
 
-                    ui.menu_button("Gameplay", |ui| {
-                        ui.menu_button("Server", |ui| {
-                            if ui.add_enabled(self.dedicated_server.is_none(), egui::Button::new("▶ Run WebRTC Signaling Service")).clicked() {
-                                self.start_dedicated_server();
-                                ui.close_menu();
-                            }
-                            if ui.add_enabled(self.dedicated_server.is_some(), egui::Button::new("■ Stop WebRTC Signaling Service")).clicked() {
-                                self.stop_dedicated_server();
-                                ui.close_menu();
-                            }
-                            ui.separator();
-                            ui.label(&self.dedicated_server_status);
+                    ui.menu_button("Build", |ui| {
+                        if ui.add_enabled(
+                            self.dedicated_server.is_none(),
+                            egui::Button::new("▶ Build & Start Dedicated Server"),
+                        ).clicked() {
+                            self.start_dedicated_server();
+                            ui.close_menu();
+                        }
+                        if ui.add_enabled(
+                            self.dedicated_server.is_some(),
+                            egui::Button::new("■ Stop Dedicated Server"),
+                        ).clicked() {
+                            self.stop_dedicated_server();
+                            ui.close_menu();
+                        }
+                        ui.separator();
+                        ui.label("Command: cargo run -p voodoo-signaling --release");
+                        ui.separator();
+                        ui.horizontal(|ui| {
+                            let active = self.dedicated_server.is_some();
+                            let color = if active {
+                                egui::Color32::from_rgb(100, 220, 120)
+                            } else {
+                                egui::Color32::from_rgb(150, 155, 165)
+                            };
+                            ui.colored_label(color, if active { "● BUILD / RUNNING" } else { "○ STOPPED" });
                         });
-                        ui.menu_button("Controllers", |ui| {
-                            for (mode, label) in [
-                                (ControllerKind::FirstPerson, "FirstPerson"),
-                                (ControllerKind::ThirdPerson, "ThirdPerson"),
-                                (ControllerKind::FlyMachine, "FlyMachine"),
-                                (ControllerKind::Platformer2D, "Platformer (pseudo 2D)"),
-                                (ControllerKind::Cinematic, "Cinematic Camera"),
+                        ui.label(&self.dedicated_server_status);
+                    });
+
+                    ui.menu_button("Gameplay", |ui| {
+                        ui.menu_button("Select Player Controller", |ui| {
+                            for (mode, label, key) in [
+                                (ControllerKind::Orbit, "Orbit", "orbit"),
+                                (ControllerKind::FirstPerson, "First Person (FPS)", "fps"),
+                                (ControllerKind::ThirdPerson, "Third Person", "thirdperson"),
+                                (ControllerKind::FlyMachine, "Fly Machine", "fly"),
+                                (ControllerKind::Platformer2D, "Platformer 2D", "platformer"),
+                                (ControllerKind::Ortho2D, "Ortho 2D", "ortho"),
+                                (ControllerKind::Cinematic, "Cinematic Camera", "cinematic"),
                             ] {
                                 if ui.selectable_label(self.controllers.active == mode, label).clicked() {
-                                    if mode == ControllerKind::FirstPerson || mode == ControllerKind::FlyMachine {
-                                        self.controllers.fps.feet_pos = self.scene.camera.position - Vec3::Y * self.controllers.fps.eye_height;
-                                        self.controllers.fps.vel = Vec3::ZERO;
-                                    }
-                                    if mode == ControllerKind::Cinematic {
-                                        self.controllers.cinematic.play();
-                                        if !self.controllers.cinematic.playing {
-                                            ui.label("Add at least two keyframes first.");
-                                            continue;
-                                        }
-                                    } else {
-                                        self.controllers.cinematic.stop();
-                                    }
-                                    self.controllers.active = mode;
+                                    self.switch_controller(key);
+                                    ui.close_menu();
+                                }
+                            }
+                            if self.controllers.active == ControllerKind::Cinematic && !self.controllers.cinematic.playing {
+                                ui.separator();
+                                ui.small("Cinematic needs at least two keyframes.");
+                            }
+                        });
+                        ui.menu_button("Edit Controller", |ui| {
+                            for (mode, label) in [
+                                (ControllerKind::Orbit, "Orbit Settings…"),
+                                (ControllerKind::FirstPerson, "FPS Settings…"),
+                                (ControllerKind::ThirdPerson, "Third Person Settings…"),
+                                (ControllerKind::FlyMachine, "Fly Machine Settings…"),
+                                (ControllerKind::Platformer2D, "Platformer 2D Settings…"),
+                                (ControllerKind::Ortho2D, "Ortho 2D Settings…"),
+                                (ControllerKind::Cinematic, "Cinematic Camera Path…"),
+                            ] {
+                                if ui.button(label).clicked() {
+                                    self.open_controller_editor(mode);
                                     ui.close_menu();
                                 }
                             }
                             ui.separator();
-                            ui.label("Cinematic Camera Path");
-                            if ui.add(egui::Slider::new(
-                                &mut self.controllers.cinematic.path.duration_sec,
-                                0.5..=60.0,
-                            ).text("Duration (sec)")).changed() {
-                                self.project.dirty = true;
-                            }
-                            ui.horizontal(|ui| {
-                                ui.label("Interpolation");
-                                egui::ComboBox::from_id_salt("cinematic_interpolation")
-                                    .selected_text(match self.controllers.cinematic.path.interpolation {
-                                        crate::input::CameraPathInterpolation::Linear => "Linear",
-                                        crate::input::CameraPathInterpolation::CatmullRom => "Catmull-Rom",
-                                    })
-                                    .show_ui(ui, |ui| {
-                                        if ui.selectable_value(&mut self.controllers.cinematic.path.interpolation, crate::input::CameraPathInterpolation::CatmullRom, "Catmull-Rom").changed() {
-                                            self.project.dirty = true;
-                                        }
-                                        if ui.selectable_value(&mut self.controllers.cinematic.path.interpolation, crate::input::CameraPathInterpolation::Linear, "Linear").changed() {
-                                            self.project.dirty = true;
-                                        }
-                                    });
-                            });
-                            ui.horizontal(|ui| {
-                                ui.label("Playback");
-                                egui::ComboBox::from_id_salt("cinematic_loop_mode")
-                                    .selected_text(match self.controllers.cinematic.path.loop_mode {
-                                        crate::input::CameraPathLoopMode::Once => "Once",
-                                        crate::input::CameraPathLoopMode::Loop => "Loop",
-                                        crate::input::CameraPathLoopMode::PingPong => "Ping-Pong",
-                                    })
-                                    .show_ui(ui, |ui| {
-                                        if ui.selectable_value(&mut self.controllers.cinematic.path.loop_mode, crate::input::CameraPathLoopMode::Once, "Once").changed() {
-                                            self.project.dirty = true;
-                                        }
-                                        if ui.selectable_value(&mut self.controllers.cinematic.path.loop_mode, crate::input::CameraPathLoopMode::Loop, "Loop").changed() {
-                                            self.project.dirty = true;
-                                        }
-                                        if ui.selectable_value(&mut self.controllers.cinematic.path.loop_mode, crate::input::CameraPathLoopMode::PingPong, "Ping-Pong").changed() {
-                                            self.project.dirty = true;
-                                        }
-                                    });
-                            });
-                            ui.horizontal(|ui| {
-                                if ui.button("Add Current Camera Pose").clicked() {
-                                    self.controllers.cinematic.add_current_pose(
-                                        self.scene.camera.position,
-                                        self.scene.camera.forward,
-                                        self.scene.camera.fov_y_rad,
-                                    );
-                                    self.project.dirty = true;
-                                }
-                                if ui.button("Clear Path").clicked() {
-                                    self.controllers.cinematic.path.keyframes.clear();
-                                    self.controllers.cinematic.stop();
-                                    self.project.dirty = true;
-                                }
-                            });
-                            let mut remove_keyframe = None;
-                            for (index, keyframe) in self.controllers.cinematic.path.keyframes.iter_mut().enumerate() {
-                                ui.collapsing(format!("Keyframe {}", index + 1), |ui| {
-                                    ui.horizontal(|ui| {
-                                        ui.label("Position");
-                                        for axis in 0..3 {
-                                            if ui.add(egui::DragValue::new(&mut keyframe.position[axis]).speed(0.05)).changed() {
-                                                self.project.dirty = true;
-                                            }
-                                        }
-                                    });
-                                    ui.horizontal(|ui| {
-                                        ui.label("Look At");
-                                        for axis in 0..3 {
-                                            if ui.add(egui::DragValue::new(&mut keyframe.look_at[axis]).speed(0.05)).changed() {
-                                                self.project.dirty = true;
-                                            }
-                                        }
-                                    });
-                                    if ui.add(egui::Slider::new(&mut keyframe.fov_deg, 10.0..=120.0).text("FOV")).changed() {
-                                        self.project.dirty = true;
-                                    }
-                                    if ui.small_button("Remove Keyframe").clicked() {
-                                        remove_keyframe = Some(index);
-                                    }
-                                });
-                            }
-                            if let Some(index) = remove_keyframe {
-                                self.controllers.cinematic.path.keyframes.remove(index);
-                                self.project.dirty = true;
-                            }
-                            ui.label(format!("{} keyframes", self.controllers.cinematic.path.keyframes.len()));
-                            ui.horizontal(|ui| {
-                                if ui.button("Play Path").clicked() {
-                                    self.controllers.cinematic.play();
-                                    if self.controllers.cinematic.playing {
-                                        self.controllers.active = ControllerKind::Cinematic;
-                                    }
-                                }
-                                if ui.button("Stop Path").clicked() {
-                                    self.controllers.cinematic.stop();
-                                    if self.controllers.active == ControllerKind::Cinematic {
-                                        self.controllers.active = ControllerKind::Orbit;
-                                    }
-                                }
-                            });
-                            ui.separator();
-                            let ctrl_entry = self
-                                .entity_sub_scripts
-                                .iter()
+                            let ctrl_entry = self.entity_sub_scripts.iter()
                                 .find(|(_, ss)| ss.is_controller)
                                 .map(|(eid, ss)| (*eid, ss.clone()));
                             if let Some((ctrl_eid, ctrl_ss)) = ctrl_entry {
-                                let c_name = self
-                                    .scene
-                                    .entities
-                                    .get(ctrl_eid)
-                                    .map(|m| m.name.clone())
+                                let c_name = self.scene.entities.get(ctrl_eid)
+                                    .map(|meta| meta.name.clone())
                                     .unwrap_or_else(|| "Controller".into());
-                                ui.colored_label(
-                                    egui::Color32::from_rgb(80, 220, 120),
-                                    format!("🎮 Controller: {c_name}"),
-                                );
-                                if ui.button("Open Controller Sub-Script").clicked() {
+                                ui.label(format!("Scene controller: {c_name}"));
+                                if ui.button("Open Scene Controller Sub-Script").clicked() {
                                     self.subscript_window.open_for_entity(ctrl_eid, &ctrl_ss);
                                     ui.close_menu();
                                 }
                             } else {
-                                ui.label("No entity marked as Controller.");
-                                ui.small("Select an entity & click 'Create My Own Sub-Script' -> 'Mark as Controller'.");
+                                ui.small("No scene entity is marked as Controller.");
                             }
                         });
                     });
@@ -4506,6 +4628,10 @@ impl VoodooEditorApp {
                             }
                             if ui.button("Build Web / HTML5…").clicked() {
                                 self.package_target_popup = Some(PackageTarget::Web);
+                                ui.close_menu();
+                            }
+                            if ui.button("Build WebEditor…").clicked() {
+                                self.package_target_popup = Some(PackageTarget::WebEditor);
                                 ui.close_menu();
                             }
                         });
@@ -4675,6 +4801,7 @@ impl VoodooEditorApp {
                 });
             });
 
+            let mut node_viewport_rect = None;
             if self.show_panels {
                 if self.show_hierarchy {
                     egui::SidePanel::left("hierarchy_panel")
@@ -4700,8 +4827,6 @@ impl VoodooEditorApp {
                                         &self.entity_sub_scripts,
                                         &self.hierarchy_hidden_entities,
                                         &self.imported_animations,
-                                        &self.dedicated_server_status,
-                                        &self.signaling_log,
                                     );
 
                                     if let Some(asset_path) = self.hierarchy.pending_open_material_graph.take() {
@@ -4725,6 +4850,7 @@ impl VoodooEditorApp {
                                     }
 
                                     let pending = std::mem::take(&mut self.hierarchy.pending_material_assignments);
+                                    let material_atlas_dirty = !pending.is_empty();
                                     for (entity, previous_id, asset_path) in pending {
                                         if asset_path.is_empty() {
                                             let Some((base_color, metallic, roughness, emissive)) = self.renderer.material_snapshot(previous_id) else {
@@ -4809,6 +4935,53 @@ impl VoodooEditorApp {
                                             self.hierarchy.scene_modified = true;
                                         }
                                     }
+                                    let pending_material_creations =
+                                        std::mem::take(&mut self.hierarchy.pending_create_material_assets);
+                                    for (entity, material_id) in pending_material_creations {
+                                        let Some((base_color, metallic, roughness, emissive)) =
+                                            self.renderer.material_snapshot(material_id)
+                                        else {
+                                            continue;
+                                        };
+                                        let object_name = self.scene.entities.get(entity)
+                                            .map(|meta| meta.name.clone())
+                                            .unwrap_or_else(|| "SceneObject".into());
+                                        let asset_path = match self.assets.create_pbr_material(
+                                            &format!("{object_name}_Material")
+                                        ) {
+                                            Ok(path) => path,
+                                            Err(error) => {
+                                                self.project.status_message = error;
+                                                continue;
+                                            }
+                                        };
+                                        let mut document = PbrMaterialDocument::new_pbr(
+                                            format!("{object_name}_Material")
+                                        );
+                                        document.base_color_factor = base_color;
+                                        document.metallic_factor = metallic;
+                                        document.roughness_factor = roughness;
+                                        document.emissive_factor = emissive;
+                                        document.textures = self.hierarchy.material_textures
+                                            .get(&material_id).cloned().unwrap_or_default();
+                                        match self.assets.save_material_document(&asset_path, &document) {
+                                            Ok(()) => {
+                                                self.hierarchy.material_assets.insert(
+                                                    (entity, material_id),
+                                                    asset_path.clone(),
+                                                );
+                                                self.project.dirty = true;
+                                                self.hierarchy.scene_modified = true;
+                                                self.project.status_message = format!(
+                                                    "Created material asset: {asset_path}"
+                                                );
+                                            }
+                                            Err(error) => {
+                                                self.project.status_message = error;
+                                            }
+                                        }
+                                    }
+
                                     let edited_materials = std::mem::take(&mut self.hierarchy.pending_material_edits);
                                     for material_id in edited_materials {
                                         let Some(asset_path) = self.hierarchy.material_assets.iter()
@@ -4832,12 +5005,14 @@ impl VoodooEditorApp {
                                             }
                                         }
                                     }
-                                    crate::ui::hierarchy::sync_material_texture_atlas(
-                                        &mut self.renderer,
-                                        rhi,
-                                        &self.hierarchy.material_textures,
-                                        &self.assets,
-                                    );
+                                    if material_atlas_dirty {
+                                        crate::ui::hierarchy::sync_material_texture_atlas(
+                                            &mut self.renderer,
+                                            rhi,
+                                            &self.hierarchy.material_textures,
+                                            &self.assets,
+                                        );
+                                    }
                                 });
                         });
                 }
@@ -4901,14 +5076,102 @@ impl VoodooEditorApp {
                         });
                 }
 
-                if self.show_node_canvas {
-                    egui::TopBottomPanel::bottom("node_graph_panel")
-                        .default_height(285.0)
-                        .resizable(true)
-                        .show(ctx, |ui| {
-                            self.node_canvas.draw(ui, &mut self.assets);
-                        });
-                }
+            }
+
+            if self.show_panels && self.show_node_canvas {
+                // The graph dock belongs to the central editor column. Keep it
+                // out of egui's full-width bottom-panel layout so it cannot
+                // cover hierarchy or inspector content.
+                let available = ctx.available_rect();
+                let min_height = available.height().min(180.0);
+                let max_height = (available.height() * 0.65)
+                    .max(min_height)
+                    .min(available.height());
+                self.node_canvas_panel_height = self
+                    .node_canvas_panel_height
+                    .clamp(min_height, max_height);
+
+                let panel_rect = egui::Rect::from_min_max(
+                    egui::pos2(
+                        available.left(),
+                        available.bottom() - self.node_canvas_panel_height,
+                    ),
+                    available.right_bottom(),
+                );
+                node_viewport_rect = Some(egui::Rect::from_min_max(
+                    available.left_top(),
+                    egui::pos2(available.right(), panel_rect.top()),
+                ));
+
+                egui::Area::new(egui::Id::new("node_graph_panel_area"))
+                    .order(egui::Order::Foreground)
+                    .fixed_pos(panel_rect.min)
+                    .constrain(false)
+                    .fade_in(false)
+                    .show(ctx, |ui| {
+                        ui.set_min_size(panel_rect.size());
+                        ui.set_max_size(panel_rect.size());
+                        ui.set_clip_rect(panel_rect);
+                        ui.painter().rect_filled(
+                            panel_rect,
+                            0.0,
+                            egui::Color32::from_rgb(21, 24, 31),
+                        );
+
+                        let (grip_rect, grip_response) = ui.allocate_exact_size(
+                            egui::vec2(panel_rect.width(), 10.0),
+                            egui::Sense::drag(),
+                        );
+                        let grip_color = if grip_response.hovered() || grip_response.dragged() {
+                            egui::Color32::from_rgb(120, 190, 235)
+                        } else {
+                            egui::Color32::from_rgb(68, 78, 100)
+                        };
+                        ui.painter().line_segment(
+                            [
+                                egui::pos2(grip_rect.center().x - 24.0, grip_rect.center().y),
+                                egui::pos2(grip_rect.center().x + 24.0, grip_rect.center().y),
+                            ],
+                            egui::Stroke::new(2.0_f32, grip_color),
+                        );
+                        if grip_response.hovered() || grip_response.dragged() {
+                            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
+                        }
+                        if grip_response.dragged() {
+                            if let Some(pointer) = grip_response.interact_pointer_pos() {
+                                self.node_canvas_panel_height = (available.bottom() - pointer.y)
+                                    .clamp(min_height, max_height);
+                                ui.ctx().request_repaint();
+                            }
+                        }
+
+                        let selected_entity = self.hierarchy.selected_entity;
+                        let selected_object_name = selected_entity
+                            .and_then(|entity| self.scene.entities.get(entity))
+                            .map(|meta| meta.name.clone());
+                        let material_choices: Vec<(String, String)> = selected_entity
+                            .map(|entity| {
+                                self.scene.instances.iter()
+                                    .filter(|instance| instance.entity == entity)
+                                    .enumerate()
+                                    .filter_map(|(slot, instance)| {
+                                        self.hierarchy.material_assets
+                                            .get(&(entity, instance.material))
+                                            .map(|path| (
+                                                format!("Mesh {} — {}", slot + 1, path),
+                                                path.clone(),
+                                            ))
+                                    })
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        self.node_canvas.draw_with_material_context(
+                            ui,
+                            &mut self.assets,
+                            selected_object_name.as_deref(),
+                            &material_choices,
+                        );
+                    });
             }
 
             if self.show_package_config_popup {
@@ -5122,6 +5385,7 @@ impl VoodooEditorApp {
                     PackageTarget::Android => "Build Android Package",
                     PackageTarget::AndroidTv => "Build Android TV Package",
                     PackageTarget::Web => "Build Web Package",
+                    PackageTarget::WebEditor => "Build WebEditor Package",
                     PackageTarget::SteamDeck => "Build Steam Deck Package",
                     PackageTarget::RaspberryPi => "Build Raspberry Pi Package",
                 };
@@ -5163,6 +5427,11 @@ impl VoodooEditorApp {
                                 include_bytes!("../../../assets/icons/html5.png"),
                                 "HTML5 / Web",
                             ),
+                            PackageTarget::WebEditor => (
+                                "html5",
+                                include_bytes!("../../../assets/icons/html5.png"),
+                                "WebEditor",
+                            ),
                             PackageTarget::SteamDeck => (
                                 "steamdeck",
                                 include_bytes!("../../../assets/icons/steamdeck.png"),
@@ -5189,6 +5458,7 @@ impl VoodooEditorApp {
                             PackageTarget::Android => &mut self.package_android_output,
                             PackageTarget::AndroidTv => &mut self.package_android_tv_output,
                             PackageTarget::Web => &mut self.package_web_output,
+                            PackageTarget::WebEditor => &mut self.package_web_editor_output,
                             PackageTarget::SteamDeck => &mut self.package_steamdeck_output,
                             PackageTarget::RaspberryPi => &mut self.package_raspberry_pi_output,
                         };
@@ -5287,8 +5557,11 @@ impl VoodooEditorApp {
                                     ui.small("Builds Android .so libraries. Configure a Gradle project and enable signing for a Play Store .aab.");
                                 }
                             }
-                            PackageTarget::Web => {
+                            PackageTarget::Web | PackageTarget::WebEditor => {
                                 ui.label("WebAssembly · wasm32-unknown-emscripten · wasm-release");
+                                if target == PackageTarget::WebEditor {
+                                    ui.small("Editor browser build · isolated Cargo cache: target/web-editor");
+                                }
                                 match self.package_config.validate_emsdk() {
                                     Ok(_) => { ui.colored_label(egui::Color32::LIGHT_GREEN, "Emscripten SDK ready"); }
                                     Err(e) => { ui.colored_label(egui::Color32::YELLOW, e); }
@@ -5350,6 +5623,144 @@ impl VoodooEditorApp {
                 }
             }
 
+            if self.show_customize_editor_popup {
+                let mut open = self.show_customize_editor_popup;
+                let mut close_clicked = false;
+                let mut appearance_changed = false;
+                egui::Window::new("Customize Editor")
+                    .open(&mut open)
+                    .collapsible(false)
+                    .resizable(false)
+                    .default_width(390.0)
+                    .frame(egui::Frame::window(&ctx.style()).inner_margin(egui::Margin::same(16.0)))
+                    .show(ctx, |ui| {
+                        ui.heading("Editor Appearance");
+                        ui.label("Customize the editor interface. Changes apply immediately.");
+                        ui.separator();
+
+                        ui.label("Color Theme");
+                        egui::ComboBox::from_id_salt("editor_theme_choice")
+                            .selected_text(&self.editor_theme)
+                            .show_ui(ui, |ui| {
+                                for theme in ["Dark", "Light", "Red", "Sky Blue"] {
+                                    if ui.selectable_value(&mut self.editor_theme, theme.into(), theme).changed() {
+                                        appearance_changed = true;
+                                    }
+                                }
+                            });
+
+                        ui.add_space(8.0);
+                        ui.label("Interface Font");
+                        egui::ComboBox::from_id_salt("editor_font_choice")
+                            .selected_text(&self.editor_font)
+                            .show_ui(ui, |ui| {
+                                for font in ["Proportional", "Monospace"] {
+                                    if ui.selectable_value(&mut self.editor_font, font.into(), font).changed() {
+                                        appearance_changed = true;
+                                    }
+                                }
+                            });
+
+                        ui.add_space(8.0);
+                        ui.horizontal(|ui| {
+                            ui.label("Font Size");
+                            if ui.add(egui::Slider::new(&mut self.editor_font_size, 11.0..=20.0).suffix(" px")).changed() {
+                                appearance_changed = true;
+                            }
+                        });
+
+                        ui.separator();
+                        ui.horizontal(|ui| {
+                            if ui.button("Reset Defaults").clicked() {
+                                self.editor_theme = "Dark".into();
+                                self.editor_font = "Proportional".into();
+                                self.editor_font_size = 14.0;
+                                appearance_changed = true;
+                            }
+                            if ui.button("Close").clicked() {
+                                close_clicked = true;
+                            }
+                        });
+                    });
+                if close_clicked {
+                    open = false;
+                }
+                self.show_customize_editor_popup = open;
+
+                if appearance_changed {
+                    let mut visuals = match self.editor_theme.as_str() {
+                        "Light" => egui::Visuals::light(),
+                        _ => egui::Visuals::dark(),
+                    };
+                    let (panel, window, extreme, faint, accent, hover, text) =
+                        match self.editor_theme.as_str() {
+                            "Light" => (
+                                egui::Color32::from_rgb(226, 231, 239),
+                                egui::Color32::from_rgb(239, 243, 249),
+                                egui::Color32::from_rgb(250, 251, 253),
+                                egui::Color32::from_rgb(215, 222, 232),
+                                egui::Color32::from_rgb(45, 105, 190),
+                                egui::Color32::from_rgb(205, 220, 242),
+                                egui::Color32::from_rgb(28, 34, 45),
+                            ),
+                            "Red" => (
+                                egui::Color32::from_rgb(34, 23, 28),
+                                egui::Color32::from_rgb(43, 27, 33),
+                                egui::Color32::from_rgb(17, 13, 17),
+                                egui::Color32::from_rgb(52, 31, 38),
+                                egui::Color32::from_rgb(205, 55, 75),
+                                egui::Color32::from_rgb(85, 39, 49),
+                                egui::Color32::from_rgb(245, 229, 232),
+                            ),
+                            "Sky Blue" => (
+                                egui::Color32::from_rgb(20, 34, 49),
+                                egui::Color32::from_rgb(25, 43, 62),
+                                egui::Color32::from_rgb(11, 20, 31),
+                                egui::Color32::from_rgb(31, 53, 74),
+                                egui::Color32::from_rgb(45, 155, 220),
+                                egui::Color32::from_rgb(39, 83, 112),
+                                egui::Color32::from_rgb(225, 240, 250),
+                            ),
+                            _ => (
+                                egui::Color32::from_rgb(21, 24, 31),
+                                egui::Color32::from_rgb(24, 27, 35),
+                                egui::Color32::from_rgb(14, 16, 22),
+                                egui::Color32::from_rgb(30, 35, 45),
+                                egui::Color32::from_rgb(90, 125, 185),
+                                egui::Color32::from_rgb(50, 60, 78),
+                                egui::Color32::from_rgb(232, 236, 244),
+                            ),
+                        };
+                    visuals.panel_fill = panel;
+                    visuals.window_fill = window;
+                    visuals.extreme_bg_color = extreme;
+                    visuals.faint_bg_color = faint;
+                    visuals.widgets.inactive.bg_fill = faint;
+                    visuals.widgets.hovered.bg_fill = hover;
+                    visuals.widgets.active.bg_fill = accent;
+                    visuals.selection.bg_fill = accent;
+                    visuals.override_text_color = Some(text);
+                    ctx.set_visuals(visuals);
+
+                    let mut style = (*ctx.style()).clone();
+                    let default_style = egui::Style::default();
+                    let family = if self.editor_font == "Monospace" {
+                        egui::FontFamily::Monospace
+                    } else {
+                        egui::FontFamily::Proportional
+                    };
+                    let size_scale = self.editor_font_size / 14.0;
+                    for (text_style, font_id) in style.text_styles.iter_mut() {
+                        font_id.family = family.clone();
+                        if let Some(default_font) = default_style.text_styles.get(text_style) {
+                            // Preserve egui's relative heading/body/small-text hierarchy.
+                            font_id.size = default_font.size * size_scale;
+                        }
+                    }
+                    ctx.set_style(style);
+                }
+            }
+
             if self.show_about_popup {
                 let mut open = self.show_about_popup;
                 let mut close_clicked = false;
@@ -5402,9 +5813,10 @@ impl VoodooEditorApp {
                 &mut self.physics,
                 &mut self.entity_physics_desc,
                 &self.mesh_buckets,
+                &mut self.controllers,
             );
 
-            let viewport_rect = ctx.available_rect();
+            let viewport_rect = node_viewport_rect.unwrap_or_else(|| ctx.available_rect());
             let screen_rect = ctx.screen_rect();
             viewport_rect_out = Some(viewport_rect);
             screen_rect_out = Some(screen_rect);
@@ -5431,6 +5843,7 @@ impl VoodooEditorApp {
                             viewport_rect,
                             self.node_canvas.script_running,
                             self.hierarchy.selected_ui_element,
+                            &mut self.ui_abs_rects_scratch,
                         );
                         if let Some(id) = clicked_ui_id {
                             self.hierarchy.selected_ui_element = Some(id);
@@ -5559,8 +5972,37 @@ impl VoodooEditorApp {
         if self.node_canvas.modified {
             self.node_canvas.modified = false;
             if let Some(asset_path) = self.node_canvas.editing_material_asset.clone() {
+                let graph_texture = shader_graph_base_color_texture(&self.node_canvas.shader_graph)
+                    .and_then(|path| {
+                        let Some(path) = path else { return Ok(None); };
+                        let is_texture_asset = self.assets.entries.iter().any(|entry| {
+                            entry.kind == AssetKind::Texture && entry.rel_path == path
+                        });
+                        if !is_texture_asset {
+                            return Err(format!("Texture Sample references a missing texture asset: {path}"));
+                        }
+                        match self.assets.decode_texture(&path) {
+                            Ok(Some(_)) => Ok(Some(path)),
+                            Ok(None) => Err(format!("Texture Sample asset could not be read: {path}")),
+                            Err(error) => Err(format!("Texture Sample asset could not be decoded ({path}): {error}")),
+                        }
+                    });
                 match self.assets.load_material_document(&asset_path) {
                     Ok(Some(mut document)) => {
+                        // Migrate documents written by the first bridge: it stored the
+                        // graph override directly in textures.base_color. If that value
+                        // matches the previously saved graph output, it is safe to restore
+                        // the original untextured base color.
+                        let previous_graph_texture = document.shader_graph.as_ref()
+                            .and_then(|graph| shader_graph_base_color_texture(graph).ok())
+                            .flatten();
+                        if graph_texture.as_ref().is_ok_and(Option::is_none)
+                            && previous_graph_texture.as_ref().is_some_and(|previous| {
+                                document.textures.base_color.as_ref() == Some(previous)
+                            })
+                        {
+                            document.textures.base_color = None;
+                        }
                         document.shader_graph = Some(self.node_canvas.shader_graph.clone());
                         match self.assets.save_material_document(&asset_path, &document) {
                             Ok(()) => {
@@ -5570,33 +6012,79 @@ impl VoodooEditorApp {
                                         (path == &asset_path).then_some(*material_id)
                                     })
                                     .collect();
-                                match voodoo_graph::evaluate_static_pbr_graph(&self.node_canvas.shader_graph) {
-                                    Ok(surface) => {
-                                        for material_id in material_ids {
-                                            if let Some((base_color, _, _, _)) =
-                                                self.renderer.material_snapshot(material_id)
-                                            {
-                                                self.renderer.update_material(
-                                                    rhi,
-                                                    material_id,
-                                                    [surface.albedo[0], surface.albedo[1], surface.albedo[2], base_color[3]],
-                                                    surface.metallic,
-                                                    surface.roughness,
-                                                    [
-                                                        surface.albedo[0] * surface.emissive,
-                                                        surface.albedo[1] * surface.emissive,
-                                                        surface.albedo[2] * surface.emissive,
-                                                    ],
-                                                );
-                                            }
-                                        }
-                                        self.project.status_message = format!(
-                                            "Saved and applied material graph: {asset_path}"
+                                if material_ids.is_empty() {
+                                    self.project.status_message = format!(
+                                        "Saved shader graph, but no live renderer material is linked to {asset_path}"
+                                    );
+                                } else if let Err(error) = &graph_texture {
+                                    self.project.status_message = format!(
+                                        "Saved shader graph, but Texture Sample is not active: {error}"
+                                    );
+                                } else {
+                                    // The graph texture is a live override only. Keep the
+                                    // material document's base-color slot as its source of
+                                    // truth so disconnecting the graph restores it.
+                                    let graph_texture_path = graph_texture.as_ref().ok()
+                                        .and_then(|path| path.as_deref());
+                                    let mut material_texture_changed = false;
+                                    for material_id in material_ids.iter().copied() {
+                                        let mut textures = self.hierarchy.material_textures
+                                            .get(&material_id).cloned().unwrap_or_default();
+                                        material_texture_changed |= set_graph_base_color_texture(
+                                            &mut textures,
+                                            graph_texture_path,
+                                            document.textures.base_color.as_deref(),
+                                        );
+                                        self.hierarchy.material_textures.insert(material_id, textures);
+                                    }
+                                    // Atlas packing/upload is expensive and replaces GPU atlas
+                                    // resources. Do it only when the effective material texture
+                                    // assignment changes, never for unrelated graph edits.
+                                    // upload_material_texture_atlas updates existing GpuMaterial
+                                    // slots in place. Stable-size atlas uploads preserve cached bind
+                                    // groups; a size change invalidates only bindings using the old view.
+                                    if material_texture_changed {
+                                        crate::ui::hierarchy::sync_material_texture_atlas(
+                                            &mut self.renderer,
+                                            rhi,
+                                            &self.hierarchy.material_textures,
+                                            &self.assets,
                                         );
                                     }
-                                    Err(error) => {
+
+                                    // Constant/math graph outputs (including Mix Color) must be
+                                    // pushed into every live material slot when the graph is
+                                    // edited, not only when the material asset is first assigned.
+                                    // Texture Sample uses the dedicated atlas compatibility bridge
+                                    // above and is intentionally excluded from CPU evaluation.
+                                    let graph_texture_path = graph_texture.as_ref().ok()
+                                        .and_then(|path| path.as_deref());
+                                    if graph_texture_path.is_none() {
+                                        let mut graph_apply_error = None;
+                                        for material_id in material_ids.iter().copied() {
+                                            if let Err(error) = apply_static_material_graph(
+                                                &mut self.renderer,
+                                                rhi,
+                                                material_id,
+                                                &self.node_canvas.shader_graph,
+                                            ) {
+                                                graph_apply_error.get_or_insert(error);
+                                            }
+                                        }
+                                        if let Some(error) = graph_apply_error {
+                                            self.project.status_message = format!(
+                                                "Saved material graph, but live PBR output was not applied: {error}"
+                                            );
+                                        } else {
+                                            self.project.status_message = format!(
+                                                "Material graph applied to {} live material slot(s)",
+                                                material_ids.len()
+                                            );
+                                        }
+                                    } else {
                                         self.project.status_message = format!(
-                                            "Saved graph; standard PBR remains active until GPU graph execution: {error}"
+                                            "Texture Sample applied as PBR base color on {} material slot(s): {}",
+                                            material_ids.len(), graph_texture_path.unwrap_or_default()
                                         );
                                     }
                                 }
@@ -5613,6 +6101,32 @@ impl VoodooEditorApp {
                 self.project.dirty = true;
             }
             self.has_uncommitted_edit = true;
+        }
+
+        // Apply graph context changes only after the dirty graph above has been persisted.
+        if self.node_canvas.pending_close_material_graph {
+            self.node_canvas.pending_close_material_graph = false;
+            self.node_canvas.end_material_graph_edit();
+        } else if let Some(asset_path) = self.node_canvas.pending_material_graph_switch.take() {
+            if self.node_canvas.editing_material_asset.as_deref() != Some(asset_path.as_str()) {
+                match self.assets.load_material_document(&asset_path) {
+                    Ok(Some(document)) => {
+                        self.node_canvas.begin_material_graph_edit(
+                            asset_path.clone(),
+                            document.shader_graph,
+                        );
+                        self.show_panels = true;
+                        self.show_node_canvas = true;
+                        self.project.status_message =
+                            format!("Editing selected object material: {asset_path}");
+                    }
+                    Ok(None) => {
+                        self.project.status_message =
+                            format!("Material asset not found: {asset_path}");
+                    }
+                    Err(error) => self.project.status_message = error,
+                }
+            }
         }
 
         if let Some(kind) = self.hierarchy.pending_spawn_object.take() {
@@ -6046,6 +6560,7 @@ impl VoodooEditorApp {
         self.sub_scripts_dispatched_loaded.clear();
         self.node_canvas.set_shader_graph(voodoo_graph::demo_shader_graph());
         self.node_canvas.set_script_graph(voodoo_graph::NodeGraph::new());
+        self.node_canvas.set_script_variables(Vec::new(), 1);
         self.node_canvas.modified = false;
         self.on_start_dispatched = false;
 
@@ -6498,22 +7013,24 @@ impl VoodooEditorApp {
             mesh_geometries: saved_mesh_geometries,
             lights: unlinked_lights,
             probes: self.scene.probes.values().copied().collect(),
-            shader_graph: self.node_canvas.project_shader_graph().clone(),
+            shader_graph: serde_json::to_value(self.node_canvas.project_shader_graph()).unwrap_or(serde_json::Value::Null),
             script_graph: self.node_canvas.script_graph.clone(),
+            script_variables: self.node_canvas.script_variables.clone(),
+            next_script_variable_id: self.node_canvas.next_script_variable_id,
             ui_canvas: Some(self.ui_canvas.clone()),
         }
     }
 
     fn save_current_project(&mut self) {
         let doc = self.capture_snapshot();
-        match serde_json::to_string_pretty(&doc) {
+        match doc.to_json() {
             Ok(json) => {
                 if let Err(err) = self.project.save_json(&json) {
                     self.project.status_message = err;
                 }
             }
             Err(err) => {
-                self.project.status_message = format!("Serialize error: {err}");
+                self.project.status_message = err;
             }
         }
     }
@@ -6850,8 +7367,14 @@ impl VoodooEditorApp {
             CullModeKind::LodBuckets
         };
 
-        self.node_canvas.set_shader_graph(doc.shader_graph.clone());
+        let shader_graph = serde_json::from_value(doc.shader_graph.clone())
+            .unwrap_or_else(|_| self.node_canvas.project_shader_graph().clone());
+        self.node_canvas.set_shader_graph(shader_graph);
         self.node_canvas.set_script_graph(doc.script_graph.clone());
+        self.node_canvas.set_script_variables(
+            doc.script_variables.clone(),
+            doc.next_script_variable_id,
+        );
         self.node_canvas.modified = false;
         self.ui_canvas = doc.ui_canvas.clone().unwrap_or_default();
         self.pending_ui_events.clear();
@@ -6873,10 +7396,10 @@ impl VoodooEditorApp {
                 return;
             }
         };
-        let doc: SavedProjectFile = match serde_json::from_str(&json) {
+        let doc: SavedProjectFile = match SavedProjectFile::from_json(&json) {
             Ok(d) => d,
             Err(e) => {
-                self.project.status_message = format!("Parse error: {e}");
+                self.project.status_message = e;
                 return;
             }
         };

@@ -10,3 +10,4 @@ slotmap = { workspace = true }
 log = { workspace = true }
 wgpu = "24.0"
 pollster = "0.4"
+smallvec = "1.16"

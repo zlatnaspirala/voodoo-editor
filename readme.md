@@ -3,18 +3,23 @@
 > version 0.2 beta wip/underconstruction
 
 >
-> Web app is only for docs page, nothing relation with core.
-> Web app docs is duplicated for now because google ai studio not tolarate 
-> empty rood folder. On first release root will be cleaned.
 > Before release in main focus is functionality of multiplatform build pass,
 > dedicated server scale and editor GUI. Render improvment of graphics inself 
 > comes after. We only need build passed - render not in focus.
+> Make fondation for good editor export politic.
 >
+
+## DEV STATUS
+
+ - network not resolved
+ - fondation for gui editor generally done.
 
 
 <p align="center">
   <img src="voodoo-rust/assets/Voodoo Rust Skull Emblem.png" alt="Voodoo Rust logo" width="612" />
 </p>
+> Logo is ai generated with chatgpt
+
 
 High-performance 3D scene graph, GPU-driven WebGPU renderer, Jolt Physics simulation, cross-platform WebSocket multiplayer, and pure-Rust canvas shader/visual scripting editor — written in idiomatic Rust (crate prefix `voodoo-*`, general project name **Voodoo Rust**) and compiled natively, to the browser via **Emscripten (`wasm32-unknown-emscripten` + `emdawnwebgpu`)**, and adaptable to **Android (Vulkan)**.
 
@@ -169,6 +174,8 @@ cargo run -p voodoo-signaling --release   # Multiplayer server on ws://0.0.0.0:9
    ```
    DX12 or Vulkan is selected automatically via `wgpu` (`Backends::PRIMARY`).
 
+   
+   cargo build -p voodoo-editor 
 ---
 
 ## Building for Web via Emscripten (`wasm32-unknown-emscripten` + `emdawnwebgpu`)

@@ -33,12 +33,13 @@ pub struct EmdawnRhiDevice {
 mod em_impl {
     use super::*;
     use crate::ffi::*;
-    use std::ffi::CString;
+    use std::ffi::{CStr, CString};
 
     fn map_fmt(f: TextureFormat) -> u32 {
         match f {
             TextureFormat::Bgra8UnormSrgb => 0,
             TextureFormat::Rgba8UnormSrgb => 1,
+            TextureFormat::Bgra8Unorm => 8,
             TextureFormat::Rgba8Unorm => 2,
             TextureFormat::Rgba16Float => 3,
             TextureFormat::Rg16Float => 4,
@@ -89,7 +90,9 @@ mod em_impl {
                 version: 300,
                 is_webgl: true,
             },
-            writer_flags: naga::back::glsl::WriterFlags::ADJUST_COORDINATE_SPACE,
+            // Preserve WGSL's clip-space orientation in the WebGL2 fallback.
+            // The previous coordinate-space adjustment flipped the entire UI vertically.
+            writer_flags: naga::back::glsl::WriterFlags::empty(),
             ..Default::default()
         };
         let pipe_opts = naga::back::glsl::PipelineOptions {
@@ -156,10 +159,11 @@ mod em_impl {
                 indirect_draw_supported: raw_caps.indirect_draw_supported,
                 storage_buffers_in_vertex: raw_caps.storage_buffers_in_vertex,
                 backend_name,
-                surface_format: if raw_caps.surface_format == 1 {
-                    TextureFormat::Rgba8UnormSrgb
-                } else {
-                    TextureFormat::Bgra8UnormSrgb
+                surface_format: match raw_caps.surface_format {
+                    1 => TextureFormat::Rgba8UnormSrgb,
+                    2 => TextureFormat::Rgba8Unorm,
+                    8 => TextureFormat::Bgra8Unorm,
+                    _ => TextureFormat::Bgra8UnormSrgb,
                 },
             };
             Ok(Self {
@@ -391,13 +395,45 @@ mod em_impl {
             };
             self.ids.write().unwrap().samplers.insert(id)
         }
-        fn create_shader_wgsl(&mut self, _label: &str, wgsl: &str) -> Result<ShaderHandle, RhiError> {
-            let id = unsafe { voodoo_emdawn_create_shader_wgsl(self.ctx, wgsl.as_ptr().cast(), wgsl.len() as u32) };
+        fn create_shader_wgsl(&mut self, label: &str, wgsl: &str) -> Result<ShaderHandle, RhiError> {
+            const ERROR_BUFFER_CAPACITY: usize = 16 * 1024;
+            let mut error_buffer = vec![0 as std::ffi::c_char; ERROR_BUFFER_CAPACITY];
+            let id = unsafe {
+                voodoo_emdawn_create_shader_wgsl(
+                    self.ctx,
+                    wgsl.as_ptr().cast(),
+                    wgsl.len() as u32,
+                    error_buffer.as_mut_ptr(),
+                    error_buffer.len() as u32,
+                )
+            };
+            // Do not register a zero native ID. Preserve the native compiler's
+            // diagnostics so callers can report the exact WGSL location and message.
+            if id == 0 {
+                let diagnostic = unsafe { CStr::from_ptr(error_buffer.as_ptr()) }
+                    .to_string_lossy()
+                    .trim()
+                    .to_string();
+                let diagnostic = if diagnostic.is_empty() {
+                    "Emdawn rejected the WGSL shader module without a diagnostic".to_string()
+                } else {
+                    diagnostic
+                };
+                return Err(RhiError::ShaderCompile(format!("{label}: {diagnostic}")));
+            }
             let handle = self.ids.write().unwrap().shaders.insert(id);
             if self.is_webgl2 {
                 self.wgsl_sources.insert(handle, wgsl.to_string());
             }
             Ok(handle)
+        }
+
+        fn try_create_shader_wgsl(
+            &mut self,
+            label: &str,
+            wgsl: &str,
+        ) -> Result<ShaderHandle, RhiError> {
+            self.create_shader_wgsl(label, wgsl)
         }
         fn create_bind_group_layout(&mut self, _label: &str, entries: &[BindGroupLayoutEntry]) -> BindGroupLayoutHandle {
             let mut packed = Vec::with_capacity(entries.len() * 6);
@@ -441,6 +477,10 @@ mod em_impl {
             }
         }
         fn create_render_pipeline(&mut self, desc: &RenderPipelineDescriptor<'_>) -> RenderPipelineHandle {
+            self.try_create_render_pipeline(desc).unwrap_or_else(|err| panic!("Render pipeline creation failed: {err}"))
+        }
+
+        fn try_create_render_pipeline(&mut self, desc: &RenderPipelineDescriptor<'_>) -> Result<RenderPipelineHandle, RhiError> {
             let mut vdesc = Vec::new();
             for vb in desc.vertex_buffers {
                 vdesc.push(vb.array_stride as u32);
@@ -471,6 +511,7 @@ mod em_impl {
                 None => (-1, false, 0),
             };
             let cull = match desc.cull_mode { CullMode::None => 0, CullMode::Front => 1, CullMode::Back => 2 };
+            let pipeline_label = CString::new(desc.label).unwrap();
 
             if self.is_webgl2 {
                 let vs_src = self.wgsl_sources.get(&desc.vertex_shader).expect("missing VS WGSL source");
@@ -523,7 +564,8 @@ mod em_impl {
                         cull,
                     )
                 };
-                return self.ids.write().unwrap().rpipes.insert(id);
+                if id == 0 { return Err(RhiError::PipelineCreate(format!("{}: WebGL2 compatibility pipeline creation failed", desc.label))); }
+                return Ok(self.ids.write().unwrap().rpipes.insert(id));
             }
 
             let (bgls, vs_id, fs_id) = {
@@ -535,34 +577,51 @@ mod em_impl {
             };
             let vs_e = CString::new(desc.vertex_entry).unwrap();
             let fs_e = desc.fragment_entry.map(|s| CString::new(s).unwrap());
+            const ERROR_BUFFER_CAPACITY: usize = 16 * 1024;
+            let mut error_buffer = vec![0 as std::ffi::c_char; ERROR_BUFFER_CAPACITY];
             let id = unsafe {
                 voodoo_emdawn_create_render_pipeline(
-                    self.ctx, bgls.as_ptr(), bgls.len() as u32,
-                    vs_id, vs_e.as_ptr(),
-                    fs_id,
+                    self.ctx, pipeline_label.as_ptr(), bgls.as_ptr(), bgls.len() as u32, vs_id, vs_e.as_ptr(), fs_id,
                     fs_e.as_ref().map(|c| c.as_ptr()).unwrap_or(std::ptr::null()),
-                    vdesc.as_ptr(), vdesc.len() as u32,
-                    ctargets.as_ptr(), desc.color_targets.len() as u32,
-                    df, dw, dc, cull,
+                    vdesc.as_ptr(), vdesc.len() as u32, ctargets.as_ptr(), desc.color_targets.len() as u32,
+                    df, dw, dc, cull, error_buffer.as_mut_ptr(), error_buffer.len() as u32,
                 )
             };
-            self.ids.write().unwrap().rpipes.insert(id)
+            if id == 0 {
+                let diagnostic = unsafe { CStr::from_ptr(error_buffer.as_ptr()) }.to_string_lossy().trim().to_string();
+                let diagnostic = if diagnostic.is_empty() { "Emdawn returned a null native render pipeline".to_string() } else { diagnostic };
+                return Err(RhiError::PipelineCreate(format!("{}: {diagnostic}", desc.label)));
+            }
+            Ok(self.ids.write().unwrap().rpipes.insert(id))
         }
         fn create_compute_pipeline(&mut self, desc: &ComputePipelineDescriptor<'_>) -> ComputePipelineHandle {
+            self.try_create_compute_pipeline(desc).unwrap_or_else(|err| panic!("Compute pipeline creation failed: {err}"))
+        }
+
+        fn try_create_compute_pipeline(&mut self, desc: &ComputePipelineDescriptor<'_>) -> Result<ComputePipelineHandle, RhiError> {
             let (bgls, shader_id) = {
                 let ids_guard = self.ids.read().unwrap();
                 let bgls: Vec<u64> = desc.layouts.iter().map(|l| ids_guard.bgls[*l]).collect();
                 let shader_id = ids_guard.shaders[desc.shader];
                 (bgls, shader_id)
             };
+            const ERROR_BUFFER_CAPACITY: usize = 16 * 1024;
+            let mut error_buffer = vec![0 as std::ffi::c_char; ERROR_BUFFER_CAPACITY];
             let id = unsafe {
                 voodoo_emdawn_create_compute_pipeline(
-                    self.ctx, bgls.as_ptr(), bgls.len() as u32,
-                    shader_id, desc.entry_point.as_ptr().cast(), desc.entry_point.len() as u32,
+                    self.ctx, bgls.as_ptr(), bgls.len() as u32, shader_id,
+                    desc.entry_point.as_ptr().cast(), desc.entry_point.len() as u32,
+                    error_buffer.as_mut_ptr(), error_buffer.len() as u32,
                 )
             };
-            self.ids.write().unwrap().cpipes.insert(id)
+            if id == 0 {
+                let diagnostic = unsafe { CStr::from_ptr(error_buffer.as_ptr()) }.to_string_lossy().trim().to_string();
+                let diagnostic = if diagnostic.is_empty() { "Emdawn returned a null native compute pipeline".to_string() } else { diagnostic };
+                return Err(RhiError::PipelineCreate(format!("{}: {diagnostic}", desc.label)));
+            }
+            Ok(self.ids.write().unwrap().cpipes.insert(id))
         }
+
         fn acquire_surface_view(&mut self) -> Result<TextureViewHandle, RhiError> {
             let id = unsafe { voodoo_emdawn_acquire_surface_view(self.ctx) };
             if id == 0 {

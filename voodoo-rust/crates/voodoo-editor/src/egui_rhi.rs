@@ -172,9 +172,8 @@ impl EguiRhiRenderer {
             match &image_delta.image {
                 ImageData::Color(c) => {
                     let needed = c.pixels.len() * 4;
-                    let extra = needed.saturating_sub(self.tex_rgba_scratch.capacity());
-                    if extra > 0 {
-                        self.tex_rgba_scratch.reserve(extra);
+                    if needed > self.tex_rgba_scratch.capacity() {
+                        self.tex_rgba_scratch.reserve(needed);
                     }
                     for p in &c.pixels {
                         self.tex_rgba_scratch.extend_from_slice(&p.to_array());

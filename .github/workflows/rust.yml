@@ -52,6 +52,10 @@ jobs:
         working-directory: voodoo-rust
         run: cargo build -p voodoo-signaling --release
 
+      - name: Test Native Network Transport URL Policy
+        working-directory: voodoo-rust
+        run: cargo test -p voodoo-net
+
       - name: Test Native Multiplayer Relay and Matchmaking
         working-directory: voodoo-rust
         run: cargo test -p voodoo-signaling
@@ -245,8 +249,28 @@ jobs:
       - name: Verify Emscripten
         run: emcc --version
 
+      - name: Verify runtime dependency boundary
+        working-directory: voodoo-rust
+        shell: bash
+        run: |
+          cargo tree -p voodoo-runtime --target wasm32-unknown-emscripten -e normal | tee /tmp/voodoo-runtime-deps.txt
+          if grep -E 'voodoo-editor|egui|winit' /tmp/voodoo-runtime-deps.txt; then
+            echo "Editor-only dependency leaked into the runtime target"
+            exit 1
+          fi
+
+      - name: Build Standalone Web Runtime
+        working-directory: voodoo-rust
+        run: bash web/build-runtime.sh
+
       - name: Build Web Editor
         working-directory: voodoo-rust
-        env:
-          CARGO_TARGET_WASM32_UNKNOWN_EMSCRIPTEN_LINKER: em++
-        run: cargo build -p voodoo-editor --release --target wasm32-unknown-emscripten
+        run: bash web/build-editor.sh
+
+      - name: Upload Web and WebEditor packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: voodoo-web-packages
+          path: |
+            voodoo-rust/packages/web/
+            voodoo-rust/packages/web-editor/

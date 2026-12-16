@@ -265,6 +265,24 @@ impl KinematicCustomSystem {
         mover_id: KinematicId,
         displacement: Vec3,
     ) -> MoveAndSlideResult {
+        self.move_and_slide_internal(mover_id, displacement, true)
+    }
+
+    /// Moves a scripted mover without allocating hit or trigger detail vectors.
+    pub fn move_and_slide_fast(
+        &mut self,
+        mover_id: KinematicId,
+        displacement: Vec3,
+    ) -> MoveAndSlideResult {
+        self.move_and_slide_internal(mover_id, displacement, false)
+    }
+
+    fn move_and_slide_internal(
+        &mut self,
+        mover_id: KinematicId,
+        displacement: Vec3,
+        collect_details: bool,
+    ) -> MoveAndSlideResult {
         let Some(mover_ref) = self.bodies.get(mover_id) else {
             return MoveAndSlideResult::default();
         };
@@ -337,7 +355,7 @@ impl KinematicCustomSystem {
                     pos.x += mtv.x;
                 }
                 hit_wall = true;
-                if !blocker_hits.contains(&bid) {
+                if collect_details && !blocker_hits.contains(&bid) {
                     blocker_hits.push(bid);
                 }
                 cur_box = Aabb::from_center_half_extents(pos, half);
@@ -374,7 +392,7 @@ impl KinematicCustomSystem {
                     pos.z += mtv.z;
                 }
                 hit_wall = true;
-                if !blocker_hits.contains(&bid) {
+                if collect_details && !blocker_hits.contains(&bid) {
                     blocker_hits.push(bid);
                 }
                 cur_box = Aabb::from_center_half_extents(pos, half);
@@ -395,7 +413,7 @@ impl KinematicCustomSystem {
                     hit_ceiling = true;
                     hit_normal = Vec3::NEG_Y;
                 }
-                if !blocker_hits.contains(&bid) {
+                if collect_details && !blocker_hits.contains(&bid) {
                     blocker_hits.push(bid);
                 }
                 cur_box = Aabb::from_center_half_extents(pos, half);
@@ -424,22 +442,17 @@ impl KinematicCustomSystem {
 
         // 4. Collect overlapping TriggerZones
         let final_box = Aabb::from_center_half_extents(pos, half);
-        let trigger_overlaps: Vec<KinematicId> = self
-            .bodies
-            .iter()
-            .filter_map(|(id, other)| {
-                if id != mover_id
+        let mut trigger_overlaps = Vec::new();
+        if collect_details {
+            trigger_overlaps.extend(self.bodies.iter().filter_map(|(id, other)| {
+                (id != mover_id
                     && other.role == KinematicRole::TriggerZone
                     && other.enabled
                     && (mover_mask & other.layer) != 0
-                    && final_box.intersects(other.aabb())
-                {
-                    Some(id)
-                } else {
-                    None
-                }
-            })
-            .collect();
+                    && final_box.intersects(other.aabb()))
+                .then_some(id)
+            }));
+        }
 
         if let Some(m) = self.bodies.get_mut(mover_id) {
             m.center = pos;
@@ -492,6 +505,20 @@ impl KinematicCustomSystem {
                 None
             })
             .collect()
+    }
+
+    pub fn overlap_aabb_count(
+        &self,
+        query: Aabb,
+        mask: u32,
+        ignore: Option<KinematicId>,
+    ) -> usize {
+        self.bodies.iter().filter(|(id, collider)| {
+            Some(*id) != ignore
+                && collider.enabled
+                && (mask & collider.layer) != 0
+                && query.intersects(collider.aabb())
+        }).count()
     }
 
     /// Cheap slab raycast against all matching AABBs within `max_dist`.

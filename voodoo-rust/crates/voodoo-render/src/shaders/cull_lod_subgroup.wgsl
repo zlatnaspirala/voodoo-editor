@@ -1,3 +1,5 @@
+enable subgroups;
+
 struct CullUniforms {
     instance_count: u32,
     hiz_mip_count: u32,

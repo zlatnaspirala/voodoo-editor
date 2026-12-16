@@ -1,7 +1,60 @@
 use crate::convert;
+use smallvec::SmallVec;
 use slotmap::SlotMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, RwLock};
 use voodoo_rhi::*;
+
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+enum CachedBindingResource {
+    Buffer(BufferHandle, u64, Option<u64>),
+    TextureView(TextureViewHandle),
+    Sampler(SamplerHandle),
+}
+
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+struct BindGroupCacheKey {
+    layout: BindGroupLayoutHandle,
+    entries: SmallVec<[(u32, CachedBindingResource); 16]>,
+}
+
+impl BindGroupCacheKey {
+    fn new(layout: BindGroupLayoutHandle, entries: &[BindGroupEntry]) -> Self {
+        let entries = entries
+            .iter()
+            .map(|entry| {
+                let resource = match entry.resource {
+                    BindingResource::Buffer { buffer, offset, size } => {
+                        CachedBindingResource::Buffer(buffer, offset, size)
+                    }
+                    BindingResource::TextureView(view) => {
+                        CachedBindingResource::TextureView(view)
+                    }
+                    BindingResource::Sampler(sampler) => CachedBindingResource::Sampler(sampler),
+                };
+                (entry.binding, resource)
+            })
+            .collect();
+        Self { layout, entries }
+    }
+}
+
+const MAX_CACHED_BIND_GROUPS: usize = 256;
+
+impl WgpuResourcesInner {
+    fn evict_bind_groups_using(
+        &mut self,
+        mut uses_resource: impl FnMut(CachedBindingResource) -> bool,
+    ) {
+        self.bind_group_cache.retain(|key, _| {
+            !key.entries
+                .iter()
+                .any(|(_, resource)| uses_resource(*resource))
+        });
+        self.bind_group_cache_order
+            .retain(|key| self.bind_group_cache.contains_key(key));
+    }
+}
 
 #[derive(Default)]
 struct WgpuResourcesInner {
@@ -12,6 +65,8 @@ struct WgpuResourcesInner {
     shaders: SlotMap<ShaderHandle, Arc<wgpu::ShaderModule>>,
     bg_layouts: SlotMap<BindGroupLayoutHandle, Arc<wgpu::BindGroupLayout>>,
     bind_groups: SlotMap<BindGroupHandle, Arc<wgpu::BindGroup>>,
+    bind_group_cache: HashMap<BindGroupCacheKey, Arc<wgpu::BindGroup>>,
+    bind_group_cache_order: VecDeque<BindGroupCacheKey>,
     render_pipelines: SlotMap<RenderPipelineHandle, Arc<wgpu::RenderPipeline>>,
     compute_pipelines: SlotMap<ComputePipelineHandle, Arc<wgpu::ComputePipeline>>,
     retired_bind_groups: Vec<Arc<wgpu::BindGroup>>,
@@ -525,6 +580,9 @@ impl RhiDevice for WgpuRhiDevice {
 
     fn destroy_buffer(&mut self, buffer: BufferHandle) {
         let mut res = self.resources.write().unwrap();
+        res.evict_bind_groups_using(|resource| {
+            matches!(resource, CachedBindingResource::Buffer(handle, ..) if handle == buffer)
+        });
         if let Some(b) = res.buffers.remove(buffer) {
             res.retired_buffers.push(b);
         }
@@ -647,6 +705,9 @@ impl RhiDevice for WgpuRhiDevice {
 
     fn destroy_texture_view(&mut self, view: TextureViewHandle) {
         let mut res = self.resources.write().unwrap();
+        res.evict_bind_groups_using(|resource| {
+            matches!(resource, CachedBindingResource::TextureView(handle) if handle == view)
+        });
         if let Some(v) = res.views.remove(view) {
             res.retired_views.push(v);
         }
@@ -744,9 +805,18 @@ impl RhiDevice for WgpuRhiDevice {
         layout: BindGroupLayoutHandle,
         entries: &[BindGroupEntry],
     ) -> BindGroupHandle {
+        let cache_key = BindGroupCacheKey::new(layout, entries);
+        {
+            let res = self.resources.read().unwrap();
+            if let Some(bg) = res.bind_group_cache.get(&cache_key).cloned() {
+                drop(res);
+                return self.resources.write().unwrap().bind_groups.insert(bg);
+            }
+        }
+
         let res = self.resources.read().unwrap();
         let wgpu_layout = &res.bg_layouts[layout];
-        let wgpu_entries: Vec<wgpu::BindGroupEntry<'_>> = entries
+        let wgpu_entries: SmallVec<[wgpu::BindGroupEntry<'_>; 16]> = entries
             .iter()
             .map(|e| wgpu::BindGroupEntry {
                 binding: e.binding,
@@ -775,8 +845,19 @@ impl RhiDevice for WgpuRhiDevice {
             layout: wgpu_layout,
             entries: &wgpu_entries,
         });
+        drop(wgpu_entries);
         drop(res);
-        self.resources.write().unwrap().bind_groups.insert(Arc::new(bg))
+        let bg = Arc::new(bg);
+        let mut res = self.resources.write().unwrap();
+        res.bind_group_cache
+            .insert(cache_key.clone(), Arc::clone(&bg));
+        res.bind_group_cache_order.push_back(cache_key);
+        while res.bind_group_cache_order.len() > MAX_CACHED_BIND_GROUPS {
+            if let Some(oldest) = res.bind_group_cache_order.pop_front() {
+                res.bind_group_cache.remove(&oldest);
+            }
+        }
+        res.bind_groups.insert(bg)
     }
 
     fn destroy_bind_group(&mut self, bg: BindGroupHandle) {
@@ -870,7 +951,11 @@ impl RhiDevice for WgpuRhiDevice {
                 stencil: Default::default(),
                 bias: Default::default(),
             }),
-            multisample: Default::default(),
+            multisample: wgpu::MultisampleState {
+                count: 1,
+                mask: !0,
+                alpha_to_coverage_enabled: false,
+            },
             multiview: None,
             cache: None,
         });
@@ -907,6 +992,19 @@ impl RhiDevice for WgpuRhiDevice {
             });
         drop(res);
         self.resources.write().unwrap().compute_pipelines.insert(Arc::new(cp))
+    }
+
+    fn try_create_compute_pipeline(
+        &mut self,
+        desc: &ComputePipelineDescriptor<'_>,
+    ) -> Result<ComputePipelineHandle, RhiError> {
+        self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let handle = self.create_compute_pipeline(desc);
+        if let Some(err) = pollster::block_on(self.device.pop_error_scope()) {
+            self.resources.write().unwrap().compute_pipelines.remove(handle);
+            return Err(RhiError::PipelineCreate(err.to_string()));
+        }
+        Ok(handle)
     }
 
     fn acquire_surface_view(&mut self) -> Result<TextureViewHandle, RhiError> {

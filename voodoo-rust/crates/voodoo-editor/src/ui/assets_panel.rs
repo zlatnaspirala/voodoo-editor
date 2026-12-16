@@ -63,6 +63,16 @@ impl AssetCategoryFilter {
     }
 }
 
+fn contains_ascii_case_insensitive(haystack: &str, needle: &str) -> bool {
+    let haystack = haystack.as_bytes();
+    let needle = needle.as_bytes();
+    needle.is_empty()
+        || (needle.len() <= haystack.len()
+            && haystack
+                .windows(needle.len())
+                .any(|window| window.eq_ignore_ascii_case(needle)))
+}
+
 pub fn kind_color(kind: AssetKind) -> Color32 {
     match kind {
         AssetKind::ModelGlb => Color32::from_rgb(56, 189, 248),   // Sky Blue
@@ -297,6 +307,8 @@ pub struct AssetsPanelState {
     pub category: AssetCategoryFilter,
     pub subfolder_filter: String,
     cached: Option<CachedAssetPreview>,
+    folder_index_scratch: Vec<usize>,
+    matching_index_scratch: Vec<usize>,
 }
 
 impl AssetsPanelState {
@@ -398,34 +410,34 @@ impl AssetsPanelState {
         });
 
         // Folder Combobox and Search Filter
-        let mut unique_folders: Vec<String> = Vec::new();
-        for entry in &assets.entries {
-            if self.category.matches(entry) {
-                let f = entry.folder();
-                if !f.is_empty() && !unique_folders.contains(&f.to_string()) {
-                    unique_folders.push(f.to_string());
-                }
+        self.folder_index_scratch.clear();
+        for (index, entry) in assets.entries.iter().enumerate() {
+            if self.category.matches(entry) && !entry.folder().is_empty() {
+                self.folder_index_scratch.push(index);
             }
         }
-        unique_folders.sort();
+        self.folder_index_scratch.sort_unstable_by(|&left, &right| {
+            assets.entries[left].folder().cmp(assets.entries[right].folder())
+        });
+        self.folder_index_scratch.dedup_by(|left, right| {
+            assets.entries[*left].folder() == assets.entries[*right].folder()
+        });
 
         ui.horizontal(|ui| {
             ui.label("Folder:");
-            let display_folder = if self.subfolder_filter.is_empty() {
-                "All Subfolders".to_string()
-            } else {
-                format!("📁 {}/", self.subfolder_filter)
-            };
+            let display_folder = if self.subfolder_filter.is_empty() { "All Subfolders" } else { self.subfolder_filter.as_str() };
             egui::ComboBox::from_id_salt("assets_subfolder_cb")
                 .selected_text(display_folder)
                 .show_ui(ui, |ui| {
                     if ui.selectable_label(self.subfolder_filter.is_empty(), "All Subfolders").clicked() {
                         self.subfolder_filter.clear();
                     }
-                    for folder in &unique_folders {
-                        let is_sel = self.subfolder_filter == *folder;
-                        if ui.selectable_label(is_sel, format!("📁 {folder}/")).clicked() {
-                            self.subfolder_filter = folder.clone();
+                    for &folder_index in &self.folder_index_scratch {
+                        let folder = assets.entries[folder_index].folder();
+                        let is_sel = self.subfolder_filter == folder;
+                        if ui.selectable_label(is_sel, folder).clicked() {
+                            self.subfolder_filter.clear();
+                            self.subfolder_filter.push_str(folder);
                         }
                     }
                 });
@@ -449,48 +461,43 @@ impl AssetsPanelState {
         ui.separator();
 
         // Filter and collect entries
-        let needle = self.filter.trim().to_ascii_lowercase();
-        let matching_entries: Vec<&AssetEntry> = assets
-            .entries
-            .iter()
-            .filter(|e| {
-                if !self.category.matches(e) {
-                    return false;
+        let needle = self.filter.trim();
+        self.matching_index_scratch.clear();
+        for (index, e) in assets.entries.iter().enumerate() {
+            if !self.category.matches(e) {
+                continue;
+            }
+            if !self.subfolder_filter.is_empty() {
+                let folder = e.folder();
+                if folder != self.subfolder_filter
+                    && !folder.strip_prefix(&self.subfolder_filter).is_some_and(|rest| rest.starts_with('/'))
+                {
+                    continue;
                 }
-                if !self.subfolder_filter.is_empty() {
-                    let folder = e.folder();
-                    if folder != self.subfolder_filter
-                        && !folder.starts_with(&format!("{}/", self.subfolder_filter))
-                    {
-                        return false;
-                    }
+            }
+            if !needle.is_empty() {
+                let ext = Path::new(&e.rel_path).extension().and_then(|ext| ext.to_str()).unwrap_or("");
+                if !contains_ascii_case_insensitive(&e.rel_path, needle)
+                    && !contains_ascii_case_insensitive(e.file_name(), needle)
+                    && !contains_ascii_case_insensitive(ext, needle)
+                {
+                    continue;
                 }
-                if !needle.is_empty() {
-                    let rel_lower = e.rel_path.to_ascii_lowercase();
-                    let name_lower = e.file_name().to_ascii_lowercase();
-                    let ext_lower = e.extension();
-                    if !rel_lower.contains(&needle)
-                        && !name_lower.contains(&needle)
-                        && !ext_lower.contains(&needle)
-                    {
-                        return false;
-                    }
-                }
-                true
-            })
-            .collect();
+            }
+            self.matching_index_scratch.push(index);
+        }
 
         // Default selection if none selected
         if self.selected_rel_path.is_none() {
-            if let Some(first) = matching_entries.first() {
-                self.selected_rel_path = Some(first.rel_path.clone());
+            if let Some(&first_index) = self.matching_index_scratch.first() {
+                self.selected_rel_path = Some(assets.entries[first_index].rel_path.clone());
             }
         }
 
         ui.horizontal(|ui| {
             ui.small(format!(
                 "Showing {} of {} assets",
-                matching_entries.len(),
+                self.matching_index_scratch.len(),
                 assets.entries.len()
             ));
             if (!self.subfolder_filter.is_empty() || !self.filter.is_empty() || self.category != AssetCategoryFilter::All)
@@ -507,7 +514,8 @@ impl AssetsPanelState {
             .id_salt("assets_list_scroll")
             .max_height(160.0)
             .show(ui, |ui| {
-                for entry in &matching_entries {
+                for &entry_index in &self.matching_index_scratch {
+                    let entry = &assets.entries[entry_index];
                     let is_selected =
                         self.selected_rel_path.as_deref() == Some(entry.rel_path.as_str());
                     let row_height = 24.0;

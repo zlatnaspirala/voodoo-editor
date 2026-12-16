@@ -1,9 +1,12 @@
 use crate::assets::{AssetEntry, AssetKind, AssetRegistry};
 use egui::{Color32, Pos2, Rect, Stroke, Vec2};
+use std::collections::HashMap;
 use voodoo_graph::{
     CompiledProgram, NodeGraph, NodeId, PinDefault, PinType, ScriptNodeCategory, ScriptNodeKind,
+    ScriptValue, ScriptVariable, ScriptVariableType,
     ShaderNodeKind, WgslValidationReport, add_script_node, add_shader_node,
-    compile_shader_graph_wgsl, compile_visual_script, demo_shader_graph, demo_visual_script,
+    compile_shader_graph_wgsl, compile_visual_script, default_material_shader_graph,
+    demo_shader_graph, demo_visual_script,
     script_node_catalog, script_node_category, script_node_spec, shader_node_catalog,
     shader_node_spec, validate_wgsl,
 };
@@ -59,6 +62,9 @@ pub struct NodeCanvasState {
     pub active_tab: GraphEditorTab,
     pub shader_graph: NodeGraph<ShaderNodeKind>,
     pub script_graph: NodeGraph<ScriptNodeKind>,
+    pub script_variables: Vec<ScriptVariable>,
+    pub next_script_variable_id: u64,
+    object_json_drafts: HashMap<u64, String>,
     pub validation: WgslValidationReport,
     pub compiled_script: CompiledProgram,
     pub script_running: bool,
@@ -81,6 +87,13 @@ pub struct NodeCanvasState {
     pub editing_material_asset: Option<String>,
     /// Keeps the project-level graph untouched while a material graph is open.
     project_shader_graph_backup: Option<NodeGraph<ShaderNodeKind>>,
+    connected_inputs_scratch: Vec<bool>,
+    /// A material selected in the hierarchy-aware shader toolbar; applied by the app
+    /// only after the currently edited graph has been saved.
+    pub pending_material_graph_switch: Option<String>,
+    pub pending_close_material_graph: bool,
+    pub material_graph_auto_follow_paused: bool,
+    material_context_entity: Option<String>,
 }
 
 impl Default for NodeCanvasState {
@@ -95,6 +108,9 @@ impl Default for NodeCanvasState {
             active_tab: GraphEditorTab::VisualScript,
             shader_graph,
             script_graph,
+            script_variables: Vec::new(),
+            next_script_variable_id: 1,
+            object_json_drafts: HashMap::new(),
             validation,
             compiled_script,
             script_running: false,
@@ -115,6 +131,11 @@ impl Default for NodeCanvasState {
             modified: false,
             editing_material_asset: None,
             project_shader_graph_backup: None,
+            connected_inputs_scratch: Vec::new(),
+            pending_material_graph_switch: None,
+            pending_close_material_graph: false,
+            material_graph_auto_follow_paused: false,
+            material_context_entity: None,
         }
     }
 }
@@ -129,7 +150,7 @@ impl NodeCanvasState {
             self.project_shader_graph_backup = Some(self.shader_graph.clone());
         }
         self.editing_material_asset = Some(asset_path);
-        self.shader_graph = graph.unwrap_or_else(demo_shader_graph);
+        self.shader_graph = graph.unwrap_or_else(default_material_shader_graph);
         self.active_tab = GraphEditorTab::ShaderNodes;
         self.selected_node = None;
         self.pending_output_pin = None;
@@ -158,6 +179,17 @@ impl NodeCanvasState {
         self.selected_node = None;
         self.pending_output_pin = None;
         self.recompile_script();
+    }
+
+    pub fn set_script_variables(&mut self, variables: Vec<ScriptVariable>, next_id: u64) {
+        self.script_variables = variables;
+        let minimum_next_id = self.script_variables.iter()
+            .map(|variable| variable.id)
+            .max()
+            .unwrap_or(0)
+            .saturating_add(1);
+        self.next_script_variable_id = next_id.max(minimum_next_id).max(1);
+        self.object_json_drafts.clear();
     }
 
     pub fn set_shader_graph(&mut self, graph: NodeGraph<ShaderNodeKind>) {
@@ -255,40 +287,33 @@ impl NodeCanvasState {
         }
 
         ui.separator();
-        let spawnable: Vec<&AssetEntry> = assets
-            .entries
-            .iter()
-            .filter(|e| {
-                matches!(
-                    e.kind,
-                    AssetKind::ModelGlb
-                        | AssetKind::ModelObj
-                        | AssetKind::ModelPly
-                        | AssetKind::TerrainJson
-                        | AssetKind::Texture
-                        | AssetKind::AnimBvh
-                )
-            })
-            .collect();
-        if !spawnable.is_empty() {
-            if self.selected_asset_idx >= spawnable.len() {
+        let is_spawnable = |entry: &&AssetEntry| matches!(
+            entry.kind,
+            AssetKind::ModelGlb | AssetKind::ModelObj | AssetKind::ModelPly
+                | AssetKind::TerrainJson | AssetKind::Texture | AssetKind::AnimBvh
+        );
+        let spawnable_count = assets.entries.iter().filter(is_spawnable).count();
+        if spawnable_count > 0 {
+            if self.selected_asset_idx >= spawnable_count {
                 self.selected_asset_idx = 0;
             }
-            let sel_label = &spawnable[self.selected_asset_idx].rel_path;
+            let sel_label = assets.entries.iter().filter(is_spawnable)
+                .nth(self.selected_asset_idx).map(|entry| entry.rel_path.as_str()).unwrap_or("");
             egui::ComboBox::from_id_salt(if allow_vm_controls {
                 "assets_folder_cb"
             } else {
                 "subscript_assets_folder_cb"
             })
-            .selected_text(format!("assets/{sel_label}"))
+            .selected_text(sel_label)
             .show_ui(ui, |ui| {
-                for (idx, entry) in spawnable.iter().enumerate() {
+                for (idx, entry) in assets.entries.iter().filter(is_spawnable).enumerate() {
                     let text = format!("[{}] {}", entry.kind.label(), entry.rel_path);
                     ui.selectable_value(&mut self.selected_asset_idx, idx, text);
                 }
             });
             if ui.button("+ Asset Node").clicked() {
-                let entry = spawnable[self.selected_asset_idx];
+                let entry = assets.entries.iter().filter(is_spawnable).nth(self.selected_asset_idx)
+                    .expect("selected spawnable asset index is valid");
                 let offset = self.script_graph.nodes.len() as f32 * 26.0;
                 let pos = [240.0 + (offset % 300.0), 80.0 + (offset % 160.0)];
                 let (kind, path_pin_idx) = match entry.kind {
@@ -404,6 +429,7 @@ impl NodeCanvasState {
                     &mut self.shader_graph,
                     &mut self.pending_output_pin,
                     &mut self.selected_node,
+                    &mut self.connected_inputs_scratch,
                     assets,
                     |kind| shader_node_color(*kind),
                 );
@@ -423,6 +449,7 @@ impl NodeCanvasState {
                     &mut self.script_graph,
                     &mut self.pending_output_pin,
                     &mut self.selected_node,
+                    &mut self.connected_inputs_scratch,
                     assets,
                     |kind| script_node_color(*kind),
                 );
@@ -493,6 +520,152 @@ impl NodeCanvasState {
         }
     }
 
+    fn draw_script_variables_panel(&mut self, ui: &mut egui::Ui) {
+        ui.set_min_width(238.0);
+        ui.heading("Variables");
+        ui.label("Project-level Visual Script data");
+        if ui.button("+ Add Variable").clicked() {
+            let id = self.next_script_variable_id.max(1);
+            self.next_script_variable_id = id.saturating_add(1);
+            let base_name = format!("Variable{id}");
+            let mut name = base_name.clone();
+            let mut suffix = 2_u32;
+            while self.script_variables.iter().any(|variable| variable.name == name) {
+                name = format!("{base_name}_{suffix}");
+                suffix = suffix.saturating_add(1);
+            }
+            self.script_variables.push(ScriptVariable::new(
+                id,
+                name,
+                ScriptVariableType::Number,
+            ));
+            self.modified = true;
+        }
+
+        ui.separator();
+        let variables = &mut self.script_variables;
+        let drafts = &mut self.object_json_drafts;
+        let mut changed = false;
+        let mut remove_id = None;
+        egui::ScrollArea::vertical()
+            .id_salt("visual_script_variables_panel")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                if variables.is_empty() {
+                    ui.weak("No variables yet. Add one to define shared script data.");
+                }
+                for variable in variables.iter_mut() {
+                    ui.group(|ui| {
+                        ui.horizontal(|ui| {
+                            if ui.add(
+                                egui::TextEdit::singleline(&mut variable.name)
+                                    .desired_width(105.0)
+                                    .hint_text("Variable name"),
+                            ).changed() {
+                                changed = true;
+                            }
+                            let type_label = match variable.ty {
+                                ScriptVariableType::Number => "Number",
+                                ScriptVariableType::Boolean => "Boolean",
+                                ScriptVariableType::String => "String",
+                                ScriptVariableType::Object => "Object",
+                            };
+                            egui::ComboBox::from_id_salt(("script_variable_type", variable.id))
+                                .selected_text(type_label)
+                                .width(88.0)
+                                .show_ui(ui, |ui| {
+                                    for (ty, label) in [
+                                        (ScriptVariableType::Number, "Number"),
+                                        (ScriptVariableType::Boolean, "Boolean"),
+                                        (ScriptVariableType::String, "String"),
+                                        (ScriptVariableType::Object, "Object"),
+                                    ] {
+                                        if ui.selectable_value(&mut variable.ty, ty, label).changed() {
+                                            variable.normalize_default();
+                                            drafts.remove(&variable.id);
+                                            changed = true;
+                                        }
+                                    }
+                                });
+                            if ui.small_button("×").on_hover_text("Remove variable").clicked() {
+                                remove_id = Some(variable.id);
+                            }
+                        });
+
+                        match &mut variable.default_value {
+                            ScriptValue::Number(value) => {
+                                ui.horizontal(|ui| {
+                                    ui.label("Default");
+                                    if ui.add(egui::DragValue::new(value).speed(0.1).max_decimals(3)).changed() {
+                                        changed = true;
+                                    }
+                                });
+                            }
+                            ScriptValue::Boolean(value) => {
+                                if ui.checkbox(value, "Default value").changed() {
+                                    changed = true;
+                                }
+                            }
+                            ScriptValue::String(value) => {
+                                ui.label("Default");
+                                if ui.add(egui::TextEdit::singleline(value).desired_width(210.0)).changed() {
+                                    changed = true;
+                                }
+                            }
+                            ScriptValue::Object(value) => {
+                                ui.label("Default JSON object");
+                                let draft = drafts.entry(variable.id).or_insert_with(|| {
+                                    serde_json::to_string_pretty(value).unwrap_or_else(|_| "{}".into())
+                                });
+                                let response = ui.add(
+                                    egui::TextEdit::multiline(draft)
+                                        .desired_width(218.0)
+                                        .desired_rows(4)
+                                        .font(egui::TextStyle::Monospace),
+                                );
+                                if response.changed() {
+                                    match serde_json::from_str::<std::collections::BTreeMap<String, ScriptValue>>(draft) {
+                                        Ok(parsed) => {
+                                            *value = parsed;
+                                            changed = true;
+                                        }
+                                        Err(_) => {}
+                                    }
+                                }
+                                if serde_json::from_str::<std::collections::BTreeMap<String, ScriptValue>>(draft).is_err() {
+                                    ui.colored_label(Color32::LIGHT_RED, "Invalid JSON object");
+                                } else {
+                                    ui.weak("Nested objects, arrays and null are supported.");
+                                }
+                            }
+                            ScriptValue::Null => {
+                                ui.horizontal(|ui| {
+                                    ui.label("Default");
+                                    ui.weak("null");
+                                });
+                            }
+                            ScriptValue::Array(values) => {
+                                ui.horizontal(|ui| {
+                                    ui.label("Default array");
+                                    ui.weak(format!("{} item(s)", values.len()));
+                                });
+                            }
+                        }
+                    });
+                    ui.add_space(3.0);
+                }
+            });
+
+        if let Some(id) = remove_id {
+            self.script_variables.retain(|variable| variable.id != id);
+            self.object_json_drafts.remove(&id);
+            changed = true;
+        }
+        if changed {
+            self.modified = true;
+        }
+    }
+
     pub fn draw_visual_script(&mut self, ui: &mut egui::Ui, assets: &AssetRegistry) {
         self.active_tab = GraphEditorTab::VisualScript;
         ui.horizontal_wrapped(|ui| {
@@ -508,13 +681,81 @@ impl NodeCanvasState {
     }
 
     pub fn draw(&mut self, ui: &mut egui::Ui, assets: &mut AssetRegistry) {
+        self.draw_with_material_context(ui, assets, None, &[]);
+    }
+
+    /// Main editor shader canvas. Material choices are derived from the currently
+    /// selected hierarchy entity and are intentionally not used by sub-editors.
+    pub fn draw_with_material_context(
+        &mut self,
+        ui: &mut egui::Ui,
+        assets: &mut AssetRegistry,
+        selected_object: Option<&str>,
+        material_choices: &[(String, String)],
+    ) {
+        let context_entity = selected_object.map(str::to_owned);
+        if self.material_context_entity != context_entity {
+            self.material_context_entity = context_entity;
+            self.material_graph_auto_follow_paused = false;
+        }
+
+        if !self.material_graph_auto_follow_paused && self.active_tab == GraphEditorTab::ShaderNodes {
+            let active_is_available = self.editing_material_asset.as_ref()
+                .map(|active| material_choices.iter().any(|(_, path)| path == active))
+                .unwrap_or(false);
+            if !active_is_available {
+                if let Some((_, path)) = material_choices.first() {
+                    self.pending_material_graph_switch = Some(path.clone());
+                    self.pending_close_material_graph = false;
+                } else if self.editing_material_asset.is_some() {
+                    self.pending_close_material_graph = true;
+                    self.pending_material_graph_switch = None;
+                }
+            }
+        }
+
         let mut rescan_assets = false;
         ui.horizontal_wrapped(|ui| {
+            if self.active_tab == GraphEditorTab::ShaderNodes {
+                ui.label(format!(
+                    "Selected Object: {}",
+                    selected_object.unwrap_or("None")
+                ));
+                if !material_choices.is_empty() {
+                    let selected_label = self.editing_material_asset.as_ref()
+                        .and_then(|active| material_choices.iter()
+                            .find(|(_, path)| path == active)
+                            .map(|(label, _)| label.as_str()))
+                        .unwrap_or("Choose mesh material...");
+                    egui::ComboBox::from_id_salt("selected_object_material_graph")
+                        .selected_text(selected_label)
+                        .width(230.0)
+                        .show_ui(ui, |ui| {
+                            for (label, path) in material_choices {
+                                if ui.selectable_label(
+                                    self.editing_material_asset.as_deref() == Some(path.as_str()),
+                                    label,
+                                ).clicked() {
+                                    self.pending_material_graph_switch = Some(path.clone());
+                                    self.pending_close_material_graph = false;
+                                    self.material_graph_auto_follow_paused = false;
+                                }
+                            }
+                        });
+                } else if selected_object.is_some() {
+                    ui.weak("No material assets on this object yet.");
+                }
+                if self.editing_material_asset.is_some()
+                    && ui.button("Project Shader Lab").clicked()
+                {
+                    self.pending_close_material_graph = true;
+                    self.pending_material_graph_switch = None;
+                    self.material_graph_auto_follow_paused = true;
+                }
+                ui.separator();
+            }
             if let Some(path) = self.editing_material_asset.clone() {
                 ui.label(format!("Material Asset: {path}"));
-                if ui.button("Close Material Graph").clicked() {
-                    self.end_material_graph_edit();
-                }
                 ui.separator();
             }
             if ui
@@ -542,6 +783,7 @@ impl NodeCanvasState {
             match self.active_tab {
                 GraphEditorTab::ShaderNodes => {
                     let catalog = shader_node_catalog();
+                    self.add_shader_idx = self.add_shader_idx.min(catalog.len().saturating_sub(1));
                     let cur_name = shader_node_spec(catalog[self.add_shader_idx]).0;
                     egui::ComboBox::from_id_salt("add_shader_node_cb")
                         .selected_text(cur_name)
@@ -600,7 +842,33 @@ impl NodeCanvasState {
             });
         }
 
-        self.draw_canvas_area(ui, Some(assets));
+        if self.active_tab == GraphEditorTab::VisualScript {
+            // `horizontal` only starts with a single-line height. Give this
+            // row the full remaining panel size so the graph canvas has room
+            // below the toolbar instead of being clipped to its first row.
+            let content_size = ui.available_size();
+            ui.allocate_ui_with_layout(
+                content_size,
+                egui::Layout::left_to_right(egui::Align::Min),
+                |ui| {
+                    let panel_height = ui.available_height();
+                    ui.allocate_ui_with_layout(
+                        Vec2::new(246.0, panel_height),
+                        egui::Layout::top_down(egui::Align::Min),
+                        |ui| self.draw_script_variables_panel(ui),
+                    );
+                    ui.separator();
+                    let canvas_size = ui.available_size().max(Vec2::ZERO);
+                    ui.allocate_ui_with_layout(
+                        canvas_size,
+                        egui::Layout::top_down(egui::Align::Min),
+                        |ui| self.draw_canvas_area(ui, Some(assets)),
+                    );
+                },
+            );
+        } else {
+            self.draw_canvas_area(ui, Some(assets));
+        }
     }
 }
 
@@ -608,6 +876,25 @@ impl NodeCanvasState {
 #[cfg(test)]
 mod material_graph_edit_tests {
     use super::*;
+
+
+    #[test]
+    fn texture_sample_asset_pin_lists_only_texture_assets() {
+        let filter = asset_filter_for_pin("Texture Sample", "texture")
+            .expect("Texture Sample texture input should expose the asset picker");
+        let texture = AssetEntry {
+            rel_path: "textures/albedo.png".into(),
+            kind: AssetKind::Texture,
+            byte_len: 128,
+        };
+        let material = AssetEntry {
+            rel_path: "materials/stone.material".into(),
+            kind: AssetKind::Material,
+            byte_len: 256,
+        };
+        assert!(filter(&texture));
+        assert!(!filter(&material));
+    }
 
     #[test]
     fn material_graph_edit_preserves_project_shader_graph() {
@@ -748,6 +1035,7 @@ fn draw_graph_nodes<K>(
     graph: &mut NodeGraph<K>,
     pending_output_pin: &mut Option<(NodeId, usize)>,
     selected_node: &mut Option<NodeId>,
+    connected_inputs_scratch: &mut Vec<bool>,
     assets: Option<&AssetRegistry>,
     node_color: impl Fn(&K) -> Color32,
 ) -> (bool, bool) {
@@ -788,19 +1076,21 @@ fn draw_graph_nodes<K>(
     }
 
     // Snapshot connected input status before mutable iteration
-    let mut connected_inputs = Vec::with_capacity(graph.nodes.len());
+    connected_inputs_scratch.clear();
     for node in &graph.nodes {
-        let flags: Vec<bool> = (0..node.inputs.len())
-            .map(|i| graph.input_source(node.id, i).is_some())
-            .collect();
-        connected_inputs.push((node.id, flags));
+        for i in 0..node.inputs.len() {
+            connected_inputs_scratch.push(graph.input_source(node.id, i).is_some());
+        }
     }
 
     let mut connect_request: Option<(NodeId, usize, NodeId, usize)> = None;
     let mut disconnect_request: Option<(NodeId, usize)> = None;
 
     // 2. Draw draggable nodes + pin sockets + inline default-value editors
-    for (node_idx, node) in graph.nodes.iter_mut().enumerate() {
+    let mut connected_offset = 0;
+    for node in graph.nodes.iter_mut() {
+        let connected_start = connected_offset;
+        connected_offset += node.inputs.len();
         let pin_rows = node.inputs.len().max(node.outputs.len()).max(1);
         let node_h = HEADER_H + 8.0 + pin_rows as f32 * ROW_H + 6.0;
         let top_left = Pos2::new(origin.x + node.pos[0], origin.y + node.pos[1]);
@@ -837,6 +1127,7 @@ fn draw_graph_nodes<K>(
             (category_color.g() as f32 * 0.58) as u8,
             (category_color.b() as f32 * 0.58) as u8,
         );
+        // Keep the node body clearly separated from the canvas background.
         painter.rect_filled(node_rect, 0.0, Color32::from_rgb(31, 36, 48));
         let is_selected = *selected_node == Some(node.id);
         painter.rect_stroke(
@@ -866,7 +1157,7 @@ fn draw_graph_nodes<K>(
             Color32::from_rgb(235, 240, 250),
         );
 
-        let conn_flags = &connected_inputs[node_idx].1;
+        let conn_flags = &connected_inputs_scratch[connected_start..connected_offset];
 
         for (i, pin) in node.inputs.iter_mut().enumerate() {
             let py = pin_y(top_left.y, i);

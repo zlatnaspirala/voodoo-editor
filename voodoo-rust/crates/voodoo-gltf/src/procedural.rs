@@ -42,7 +42,9 @@ pub fn create_pbr_sphere(radius: f32, rings: u32, sectors: u32) -> GeometryBucke
             let i1 = i0 + 1;
             let i2 = (r + 1) * stride + s;
             let i3 = i2 + 1;
-            indices.extend_from_slice(&[i0, i2, i1, i1, i2, i3]);
+            // Keep triangle winding counter-clockwise when viewed from outside.
+            // The previous order faced inward, so back-face culling removed the sphere shell.
+            indices.extend_from_slice(&[i0, i1, i2, i1, i3, i2]);
         }
     }
     finalize_bucket(vertices, indices)
@@ -562,4 +564,63 @@ pub fn create_subdivided_box(half_extents: Vec3, subdivs: u32) -> GeometryBucket
         }
     }
     finalize_bucket(vertices, indices)
+}
+
+
+#[cfg(test)]
+mod procedural_geometry_tests {
+    use super::*;
+
+    #[test]
+    fn cube_and_sphere_provide_unit_uvs_for_material_texture_sampling() {
+        for (name, geometry) in [
+            ("cube", create_box(Vec3::splat(0.5))),
+            ("sphere", create_pbr_sphere(1.0, 12, 24)),
+        ] {
+            assert!(!geometry.vertices.is_empty(), "{name} must have vertices");
+            for vertex in &geometry.vertices {
+                assert!(
+                    vertex.uv.iter().all(|uv| uv.is_finite() && (0.0..=1.0).contains(uv)),
+                    "{name} contains an invalid texture UV: {:?}",
+                    vertex.uv
+                );
+            }
+            for axis in 0..2 {
+                let min = geometry.vertices.iter()
+                    .map(|vertex| vertex.uv[axis])
+                    .fold(f32::INFINITY, f32::min);
+                let max = geometry.vertices.iter()
+                    .map(|vertex| vertex.uv[axis])
+                    .fold(f32::NEG_INFINITY, f32::max);
+                assert_eq!(min, 0.0, "{name} UV axis {axis} must start at zero");
+                assert_eq!(max, 1.0, "{name} UV axis {axis} must cover the unit range");
+            }
+        }
+    }
+
+    #[test]
+    fn pbr_sphere_triangles_face_outward() {
+        let sphere = create_pbr_sphere(1.0, 12, 24);
+        let indices = &sphere.lod_indices[0];
+        let mut checked = 0usize;
+
+        for triangle in indices.chunks_exact(3) {
+            let a = Vec3::from_array(sphere.vertices[triangle[0] as usize].position);
+            let b = Vec3::from_array(sphere.vertices[triangle[1] as usize].position);
+            let c = Vec3::from_array(sphere.vertices[triangle[2] as usize].position);
+            let face_normal = (b - a).cross(c - a);
+            let center = (a + b + c) / 3.0;
+
+            // Pole triangles can be degenerate; all non-degenerate faces must point out.
+            if face_normal.length_squared() > 1.0e-10 {
+                assert!(
+                    face_normal.dot(center) > 0.0,
+                    "sphere triangle winding points inward: {triangle:?}"
+                );
+                checked += 1;
+            }
+        }
+
+        assert!(checked > 100, "expected to validate the sphere surface");
+    }
 }

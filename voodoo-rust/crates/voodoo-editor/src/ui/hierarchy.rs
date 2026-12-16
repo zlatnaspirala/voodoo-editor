@@ -26,7 +26,7 @@ fn draw_texture_slot(
     tooltip: &str,
     material_id: MaterialId,
     selected: &mut Option<String>,
-    paths: &[String],
+    assets: &AssetRegistry,
 ) -> bool {
     let mut changed = false;
     ui.horizontal(|ui| {
@@ -39,9 +39,9 @@ fn draw_texture_slot(
                     *selected = None;
                     changed = true;
                 }
-                for path in paths {
-                    if ui.selectable_label(selected.as_deref() == Some(path.as_str()), path).clicked() {
-                        *selected = Some(path.clone());
+                for entry in assets.entries.iter().filter(|entry| entry.kind == AssetKind::Texture) {
+                    if ui.selectable_label(selected.as_deref() == Some(entry.rel_path.as_str()), &entry.rel_path).clicked() {
+                        *selected = Some(entry.rel_path.clone());
                         changed = true;
                     }
                 }
@@ -104,19 +104,15 @@ fn draw_material_controls(
     };
 
     let mut changed = false;
-    let texture_paths: Vec<String> = assets.entries.iter()
-        .filter(|entry| entry.kind == AssetKind::Texture)
-        .map(|entry| entry.rel_path.clone())
-        .collect();
     ui.separator();
     ui.label("PBR Texture Maps");
-    changed |= draw_texture_slot(ui, "Diffuse / Base Color", "Albedo texture. Surface color without baked lighting.", material_id, &mut textures.base_color, &texture_paths);
-    changed |= draw_texture_slot(ui, "AO", "Grayscale ambient occlusion: creases, corners and cavities.", material_id, &mut textures.ao, &texture_paths);
-    changed |= draw_texture_slot(ui, "AO / Rough / Metal (ORM)", "Packed channels: R = AO, G = Roughness, B = Metallic.", material_id, &mut textures.orm, &texture_paths);
-    changed |= draw_texture_slot(ui, "Rough", "Black = smooth reflections; white = rough, blurry reflections.", material_id, &mut textures.roughness, &texture_paths);
-    changed |= draw_texture_slot(ui, "Metallic", "Grayscale metalness: black = dielectric, white = metal.", material_id, &mut textures.metallic, &texture_paths);
-    changed |= draw_texture_slot(ui, "Displacement", "Height map for geometry displacement or parallax mapping.", material_id, &mut textures.displacement, &texture_paths);
-    changed |= draw_texture_slot(ui, "Normal", "Tangent-space normal map used for lighting.", material_id, &mut textures.normal, &texture_paths);
+    changed |= draw_texture_slot(ui, "Diffuse / Base Color", "Albedo texture. Surface color without baked lighting.", material_id, &mut textures.base_color, assets);
+    changed |= draw_texture_slot(ui, "AO", "Grayscale ambient occlusion: creases, corners and cavities.", material_id, &mut textures.ao, assets);
+    changed |= draw_texture_slot(ui, "AO / Rough / Metal (ORM)", "Packed channels: R = AO, G = Roughness, B = Metallic.", material_id, &mut textures.orm, assets);
+    changed |= draw_texture_slot(ui, "Rough", "Black = smooth reflections; white = rough, blurry reflections.", material_id, &mut textures.roughness, assets);
+    changed |= draw_texture_slot(ui, "Metallic", "Grayscale metalness: black = dielectric, white = metal.", material_id, &mut textures.metallic, assets);
+    changed |= draw_texture_slot(ui, "Displacement", "Height map for geometry displacement or parallax mapping.", material_id, &mut textures.displacement, assets);
+    changed |= draw_texture_slot(ui, "Normal", "Tangent-space normal map used for lighting.", material_id, &mut textures.normal, assets);
     ui.horizontal(|ui| {
         ui.label("Normal convention");
         egui::ComboBox::from_id_salt(("normal_map_type", material_id))
@@ -183,6 +179,8 @@ pub struct HierarchyUiState {
     pub pending_material_edits: Vec<MaterialId>,
     /// Material asset requested for opening in the shader graph editor.
     pub pending_open_material_graph: Option<String>,
+    /// Inline material handles queued for conversion into reusable .material assets.
+    pub pending_create_material_assets: Vec<(EntityId, MaterialId)>,
 }
 
 impl Default for HierarchyUiState {
@@ -213,6 +211,7 @@ impl Default for HierarchyUiState {
             pending_material_assignments: Vec::new(),
             pending_material_edits: Vec::new(),
             pending_open_material_graph: None,
+            pending_create_material_assets: Vec::new(),
         }
     }
 }
@@ -231,8 +230,6 @@ impl HierarchyUiState {
         sub_scripts: &std::collections::HashMap<EntityId, crate::project::SubScriptData>,
         hidden_entities: &std::collections::HashSet<EntityId>,
         imported_animations: &[(voodoo_gltf::AnimationClip, Vec<EntityId>)],
-        signaling_status: &str,
-        signaling_log: &[String],
     ) {
         ui.heading("Scene Hierarchy");
         ui.label(format!(
@@ -247,42 +244,31 @@ impl HierarchyUiState {
             .id_salt("scene_hierarchy_entities")
             .max_height(190.0)
             .show(ui, |ui| {
-            let ids: Vec<(EntityId, String, bool, Option<EntityId>)> = scene
-                .entities
-                .iter()
-                .filter(|(id, _)| !hidden_entities.contains(id))
-                .map(|(id, m)| (id, m.name.clone(), m.active, scene.parent(id)))
-                .collect();
-            for (id, name, active, parent) in ids {
+            for (id, meta) in &scene.entities {
+                if hidden_entities.contains(&id) {
+                    continue;
+                }
+                let name = &meta.name;
+                let active = meta.active;
+                let parent = scene.parent(id);
                 let selected = self.selected_entity == Some(id);
-                let mut tags = String::new();
-                if physics.has_body(id) { tags.push_str(" [phy]"); }
-                if scene.kinematic.bodies.values().any(|body| body.entity == Some(id)) {
-                    tags.push_str(" [kinematicCustom]");
-                }
-                if scene.instances.iter().any(|instance| instance.entity == id) {
-                    tags.push_str(" [static mesh]");
-                }
-                if scene.splat_instances.iter().any(|s| s.entity == id) {
-                    tags.push_str(" [3DGS splat]");
-                }
-                if imported_animations.iter().any(|(_, entities)| entities.contains(&id)) {
-                    tags.push_str(" [animation bvh]");
-                }
-                if let Some(ss) = sub_scripts.get(&id) {
-                    tags.push_str(if ss.is_controller { " [🎮 Ctrl]" } else { " [📜 Sub]" });
-                }
-                let indent = if parent.is_some() { "  ↳ " } else { "" };
-                let label = if active {
-                    format!("{indent}{name}{tags}")
-                } else {
-                    format!("{indent}{name} (inactive){tags}")
-                };
-                let row = ui.add_sized(
-                    [ui.available_width(), 23.0],
-                    egui::SelectableLabel::new(selected, label),
-                );
-                if row.clicked() {
+                let mut row_clicked = false;
+                ui.horizontal(|ui| {
+                    if parent.is_some() { ui.label("->"); }
+                    let name_widget = ui.add_sized(
+                        [ui.available_width() * 0.55, 23.0],
+                        egui::SelectableLabel::new(selected, name.as_str()),
+                    );
+                    row_clicked = name_widget.clicked();
+                    if !active { ui.weak("inactive"); }
+                    if physics.has_body(id) { ui.weak("phy"); }
+                    if scene.kinematic.bodies.values().any(|body| body.entity == Some(id)) { ui.weak("kinematic"); }
+                    if scene.instances.iter().any(|instance| instance.entity == id) { ui.weak("mesh"); }
+                    if scene.splat_instances.iter().any(|splat| splat.entity == id) { ui.weak("splat"); }
+                    if imported_animations.iter().any(|(_, entities)| entities.contains(&id)) { ui.weak("animation"); }
+                    if let Some(ss) = sub_scripts.get(&id) { ui.weak(if ss.is_controller { "controller" } else { "sub" }); }
+                });
+                if row_clicked {
                     self.selected_entity = Some(id);
                     self.selected_ui_element = None;
                 }
@@ -352,15 +338,8 @@ impl HierarchyUiState {
                 self.selected_entity = None;
             }
 
-            let panels: Vec<u32> = ui_canvas
-                .elements
-                .iter()
-                .filter(|e| e.kind == UiElementKind::Panel)
-                .map(|e| e.id)
-                .collect();
-
-            for pid in panels {
-                if let Some(panel) = ui_canvas.find_by_id(pid) {
+            for panel in ui_canvas.elements.iter().filter(|element| element.kind == UiElementKind::Panel) {
+                    let pid = panel.id;
                     let sel = self.selected_ui_element == Some(pid);
                     let label = format!("  🖼️ {} [Panel: {}x{}]", panel.name, panel.w as i32, panel.h as i32);
                     let row = ui.add_sized(
@@ -372,15 +351,8 @@ impl HierarchyUiState {
                         self.selected_entity = None;
                     }
 
-                    let child_ids: Vec<u32> = ui_canvas
-                        .elements
-                        .iter()
-                        .filter(|e| e.parent_id == Some(pid))
-                        .map(|e| e.id)
-                        .collect();
-
-                    for cid in child_ids {
-                        if let Some(child) = ui_canvas.find_by_id(cid) {
+                    for child in ui_canvas.elements.iter().filter(|element| element.parent_id == Some(pid)) {
+                            let cid = child.id;
                             let c_sel = self.selected_ui_element == Some(cid);
                             let c_label = format!("    ↳ {} {} [{}]", child.kind.icon(), child.name, child.kind.label());
                             let c_row = ui.add_sized(
@@ -391,20 +363,11 @@ impl HierarchyUiState {
                                 self.selected_ui_element = Some(cid);
                                 self.selected_entity = None;
                             }
-                        }
                     }
-                }
             }
 
-            let root_elements: Vec<u32> = ui_canvas
-                .elements
-                .iter()
-                .filter(|e| e.parent_id.is_none() && e.kind != UiElementKind::Panel)
-                .map(|e| e.id)
-                .collect();
-
-            for eid in root_elements {
-                if let Some(elem) = ui_canvas.find_by_id(eid) {
+            for elem in ui_canvas.elements.iter().filter(|element| element.parent_id.is_none() && element.kind != UiElementKind::Panel) {
+                    let eid = elem.id;
                     let sel = self.selected_ui_element == Some(eid);
                     let label = format!("  {} {} [{}]", elem.kind.icon(), elem.name, elem.kind.label());
                     let row = ui.add_sized(
@@ -415,7 +378,6 @@ impl HierarchyUiState {
                         self.selected_ui_element = Some(eid);
                         self.selected_entity = None;
                     }
-                }
             }
         });
 
@@ -743,54 +705,61 @@ impl HierarchyUiState {
                     self.scene_modified = true;
                 }
 
-                let material_ids: Vec<MaterialId> = scene
+                let material_count = scene
                     .instances
                     .iter()
                     .filter(|instance| instance.entity == eid)
-                    .map(|instance| instance.material)
-                    .collect();
+                    .count();
                 ui.separator();
                 let mut material_changed = false;
                 egui::CollapsingHeader::new("Material")
                     .default_open(true)
                     .show(ui, |ui| {
-                        if material_ids.is_empty() {
+                        if material_count == 0 {
                             ui.weak("No mesh is attached to this object.");
                         } else {
-                            if material_ids.len() > 1 {
+                            if material_count > 1 {
                                 ui.small("Materials are assigned per mesh.");
                             }
-                            for (index, material_id) in material_ids.iter().copied().enumerate() {
-                                if material_ids.len() > 1 {
+                            for (index, instance) in scene.instances.iter().filter(|instance| instance.entity == eid).enumerate() {
+                                let material_id = instance.material;
+                                if material_count > 1 {
                                     ui.label(format!("Mesh {} Material", index + 1));
                                 }
-                                let selected_asset = self.material_assets.get(&(eid, material_id)).cloned();
-                                let selected_label = selected_asset.as_deref().unwrap_or("Inline material");
-                                egui::ComboBox::from_id_salt(("material_asset_picker", eid, index))
-                                    .selected_text(selected_label)
-                                    .width(190.0)
-                                    .show_ui(ui, |ui| {
-                                        if ui.selectable_label(selected_asset.is_none(), "Inline material").clicked() {
-                                            self.pending_material_assignments.push((eid, material_id, String::new()));
-                                        }
-                                        for entry in assets.entries.iter().filter(|entry| entry.kind == AssetKind::Material) {
-                                            if ui.selectable_label(selected_asset.as_deref() == Some(entry.rel_path.as_str()), &entry.rel_path).clicked() {
-                                                self.pending_material_assignments.push((eid, material_id, entry.rel_path.clone()));
+                                let selected_asset = self.material_assets.get(&(eid, material_id));
+                                let selected_label = selected_asset.map_or("Inline material", String::as_str);
+                                ui.horizontal(|ui| {
+                                    ui.add_space((ui.available_width() - 190.0).max(0.0));
+                                    egui::ComboBox::from_id_salt(("material_asset_picker", eid, index))
+                                        .selected_text(selected_label)
+                                        .width(190.0)
+                                        .show_ui(ui, |ui| {
+                                            if ui.selectable_label(selected_asset.is_none(), "Inline material").clicked() {
+                                                self.pending_material_assignments.push((eid, material_id, String::new()));
                                             }
-                                        }
-                                    });
+                                            for entry in assets.entries.iter().filter(|entry| entry.kind == AssetKind::Material) {
+                                                if ui.selectable_label(selected_asset.map(String::as_str) == Some(entry.rel_path.as_str()), &entry.rel_path).clicked() {
+                                                    self.pending_material_assignments.push((eid, material_id, entry.rel_path.clone()));
+                                                }
+                                            }
+                                        });
+                                });
                                 material_changed |=
                                     draw_material_controls(
                                         ui, renderer, rhi, material_id,
                                         self.material_textures.entry(material_id).or_default(),
                                         assets,
                                     );
-                                if let Some(asset_path) = selected_asset.as_deref() {
+                                if let Some(asset_path) = selected_asset.map(String::as_str) {
                                     if ui.small_button("Edit Shader Graph").clicked() {
                                         self.pending_open_material_graph = Some(asset_path.to_owned());
                                     }
+                                } else if ui.small_button("Create Material Asset").clicked()
+                                    && !self.pending_create_material_assets.contains(&(eid, material_id))
+                                {
+                                    self.pending_create_material_assets.push((eid, material_id));
                                 }
-                                if material_ids.len() > 1 && index + 1 < material_ids.len() {
+                                if material_count > 1 && index + 1 < material_count {
                                     ui.separator();
                                 }
                             }
@@ -798,7 +767,7 @@ impl HierarchyUiState {
                     });
                 if material_changed {
                     sync_material_texture_atlas(renderer, rhi, &self.material_textures, assets);
-                    for material_id in material_ids.iter().copied() {
+                    for material_id in scene.instances.iter().filter(|instance| instance.entity == eid).map(|instance| instance.material) {
                         if !self.pending_material_edits.contains(&material_id) {
                             self.pending_material_edits.push(material_id);
                         }
@@ -807,6 +776,9 @@ impl HierarchyUiState {
                 }
 
                 if physics.has_body(eid) {
+                    ui.add_space(8.0);
+                    ui.separator();
+                    ui.add_space(6.0);
                     let cur_motion = physics.motion_type(eid).unwrap_or(MotionType::Static);
                     let mode_label = match cur_motion {
                         MotionType::Static => "Static",
@@ -1095,43 +1067,8 @@ impl HierarchyUiState {
 
         ui.separator();
         ui.heading("Multiplayer Session");
-        ui.label(format!("Dedicated server process: {signaling_status}"));
         ui.label(format!("Client transport: {}", if net.is_connected() { "Connected" } else { "Disconnected / waiting for match" }));
         ui.label(format!("Physics: {}", physics.backend_name()));
-        let terminal_green = egui::Color32::from_rgb(125, 255, 95);
-        ui.horizontal(|ui| {
-            ui.colored_label(terminal_green, "▸ MULTIPLAYER SERVER // TERMINAL");
-            if ui.button("Copy").on_hover_text("Copy all signaling output").clicked() {
-                ui.ctx().copy_text(signaling_log.join("\n"));
-            }
-        });
-        egui::Frame::none()
-            .fill(egui::Color32::BLACK)
-            .stroke(egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(45, 105, 38)))
-            .inner_margin(egui::Margin::same(8.0))
-            .show(ui, |ui| {
-                egui::ScrollArea::vertical()
-                    .id_salt("multiplayer_network_terminal")
-                    .max_height(180.0)
-                    .stick_to_bottom(true)
-                    .show(ui, |ui| {
-                        if signaling_log.is_empty() {
-                            ui.colored_label(
-                                egui::Color32::from_rgb(85, 155, 70),
-                                "NO SIGNALING OUTPUT // WAITING...",
-                            );
-                        } else {
-                            for line in signaling_log {
-                                ui.label(
-                                    egui::RichText::new(line)
-                                        .monospace()
-                                        .size(11.0)
-                                        .color(terminal_green),
-                                );
-                            }
-                        }
-                    });
-            });
         ui.label("WebSocket Server URL");
         ui.text_edit_singleline(&mut self.signal_url);
         ui.horizontal(|ui| {

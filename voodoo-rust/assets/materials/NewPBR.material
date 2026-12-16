@@ -1,4 +1,5 @@
 {
+  "schema_version": 1,
   "type_name": "PBR",
   "name": "NewPBR",
   "textures": {
@@ -7,7 +8,7 @@
     "roughness": null,
     "metallic": null,
     "ao": null,
-    "orm": null,
+    "orm": "Voodoo Rust Skull Emblem.png",
     "displacement": null,
     "normal_map_type": "OpenGL",
     "uv_scale": [
@@ -26,5 +27,160 @@
     1.0,
     1.0,
     1.0
-  ]
+  ],
+  "emissive_factor": [
+    0.0,
+    0.0,
+    0.0
+  ],
+  "shader_graph": {
+    "next_id": 10,
+    "nodes": [
+      {
+        "id": 1,
+        "title": "Time",
+        "kind": "Time",
+        "pos": [
+          30.0,
+          30.0
+        ],
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "t",
+            "dir": "Output",
+            "ty": "Float",
+            "default_value": "None"
+          }
+        ]
+      },
+      {
+        "id": 2,
+        "title": "WorldPos",
+        "kind": "WorldPos",
+        "pos": [
+          30.0,
+          120.0
+        ],
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "pos",
+            "dir": "Output",
+            "ty": "Vec3",
+            "default_value": "None"
+          }
+        ]
+      },
+      {
+        "id": 3,
+        "title": "Triplanar Wave",
+        "kind": "TriplanarWave",
+        "pos": [
+          321.0,
+          118.0
+        ],
+        "inputs": [
+          {
+            "name": "pos",
+            "dir": "Input",
+            "ty": "Vec3",
+            "default_value": {
+              "Vec3": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            }
+          },
+          {
+            "name": "time",
+            "dir": "Input",
+            "ty": "Float",
+            "default_value": {
+              "Float": 0.0
+            }
+          },
+          {
+            "name": "scale",
+            "dir": "Input",
+            "ty": "Float",
+            "default_value": {
+              "Float": 6.2
+            }
+          }
+        ],
+        "outputs": [
+          {
+            "name": "factor",
+            "dir": "Output",
+            "ty": "Float",
+            "default_value": "None"
+          }
+        ]
+      },
+      {
+        "id": 6,
+        "title": "PBR Surface Output",
+        "kind": "PbrOutput",
+        "pos": [
+          812.0,
+          58.0
+        ],
+        "inputs": [
+          {
+            "name": "albedo",
+            "dir": "Input",
+            "ty": "Vec3",
+            "default_value": {
+              "Vec3": [
+                0.0,
+                -0.0,
+                0.0
+              ]
+            }
+          },
+          {
+            "name": "roughness",
+            "dir": "Input",
+            "ty": "Float",
+            "default_value": {
+              "Float": 1.0
+            }
+          },
+          {
+            "name": "emissive",
+            "dir": "Input",
+            "ty": "Float",
+            "default_value": {
+              "Float": 0.15
+            }
+          },
+          {
+            "name": "metallic",
+            "dir": "Input",
+            "ty": "Float",
+            "default_value": {
+              "Float": 1.0
+            }
+          }
+        ],
+        "outputs": []
+      }
+    ],
+    "edges": [
+      {
+        "from_node": 2,
+        "from_pin": 0,
+        "to_node": 3,
+        "to_pin": 0
+      },
+      {
+        "from_node": 1,
+        "from_pin": 0,
+        "to_node": 3,
+        "to_pin": 1
+      }
+    ]
+  }
 }

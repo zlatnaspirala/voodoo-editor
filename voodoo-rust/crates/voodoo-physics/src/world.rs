@@ -476,6 +476,19 @@ impl PhysicsWorld {
     }
 
     pub fn step_and_sync(&mut self, dt: f32, transforms: &mut TransformPool) -> Vec<CollisionEvent> {
+        let mut collisions = Vec::new();
+        self.step_and_sync_into(dt, transforms, &mut collisions);
+        collisions
+    }
+
+    /// Advances physics and writes collision events into caller-owned reusable storage.
+    pub fn step_and_sync_into(
+        &mut self,
+        dt: f32,
+        transforms: &mut TransformPool,
+        collisions: &mut Vec<CollisionEvent>,
+    ) {
+        collisions.clear();
         const FIXED_DT: f32 = 1.0 / 60.0;
         const MAX_SUBSTEPS: usize = 4;
 
@@ -486,7 +499,7 @@ impl PhysicsWorld {
             substeps += 1;
         }
         if substeps == 0 {
-            return Vec::new();
+            return;
         }
 
         // Push Kinematic body transforms from ECS/VisualScript into PhysicsWorld before stepping
@@ -558,16 +571,20 @@ impl PhysicsWorld {
             let ev_count = unsafe {
                 crate::ffi::voodoo_jolt_poll_collisions(self.jolt_ptr, ev_buf.as_mut_ptr(), 64)
             };
-            return ev_buf[..ev_count as usize]
-                .iter()
-                .filter_map(|e| {
-                    Some(CollisionEvent {
-                        entity_a: *self.body_to_entity.get(&e.body_a)?,
-                        entity_b: *self.body_to_entity.get(&e.body_b)?,
-                        impulse: e.impulse,
-                    })
-                })
-                .collect();
+            for event in &ev_buf[..ev_count as usize] {
+                let (Some(&entity_a), Some(&entity_b)) = (
+                    self.body_to_entity.get(&event.body_a),
+                    self.body_to_entity.get(&event.body_b),
+                ) else {
+                    continue;
+                };
+                collisions.push(CollisionEvent {
+                    entity_a,
+                    entity_b,
+                    impulse: event.impulse,
+                });
+            }
+            return;
         }
 
         #[cfg(not(feature = "jolt-cpp"))]
@@ -639,7 +656,7 @@ impl PhysicsWorld {
                     transforms.set_local(body.entity, tr);
                 }
             }
-            std::mem::take(&mut self.collisions)
+            collisions.extend_from_slice(&self.collisions);
         }
     }
 }

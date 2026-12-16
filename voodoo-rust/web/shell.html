@@ -19,6 +19,9 @@
       width: 100vw;
       height: 100vh;
       outline: none;
+      touch-action: none;
+      user-select: none;
+      -webkit-user-select: none;
     }
     #backend-badge {
       position: fixed;
@@ -55,6 +58,26 @@
 
     var canvasEl = document.getElementById('canvas');
     canvasEl.focus();
+
+    // Keep mouse-compatible events targeted at the canvas while dragging.
+    // Emscripten registers its mouse callbacks on #canvas in both products.
+    canvasEl.addEventListener('pointerdown', function (ev) {
+      canvasEl.focus({ preventScroll: true });
+      if (canvasEl.setPointerCapture) {
+        try { canvasEl.setPointerCapture(ev.pointerId); } catch (_) {}
+      }
+    });
+    canvasEl.addEventListener('pointerup', function (ev) {
+      if (canvasEl.hasPointerCapture && canvasEl.hasPointerCapture(ev.pointerId)) {
+        try { canvasEl.releasePointerCapture(ev.pointerId); } catch (_) {}
+      }
+    });
+    canvasEl.addEventListener('pointercancel', function (ev) {
+      if (canvasEl.hasPointerCapture && canvasEl.hasPointerCapture(ev.pointerId)) {
+        try { canvasEl.releasePointerCapture(ev.pointerId); } catch (_) {}
+      }
+    });
+    canvasEl.addEventListener('wheel', function (ev) { ev.preventDefault(); }, { passive: false });
 
     var Module = {
       canvas: canvasEl,

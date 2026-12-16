@@ -141,27 +141,25 @@ cargo run -p voodoo-signaling --release   # Multiplayer server on ws://0.0.0.0:9
 
 ## Building for Web via Emscripten (`wasm32-unknown-emscripten` + `emdawnwebgpu`)
 
-1. Install and activate **emsdk 4.0+** (required for `--use-port=emdawnwebgpu`):
-   ```bash
-   git clone https://github.com/emscripten-core/emsdk.git
-   cd emsdk
-   ./emsdk install latest
-   ./emsdk activate latest
-   source ./emsdk_env.sh      # On Windows: emsdk_env.bat
+1. Install the complete Web toolchain once (Emscripten SDK, Rust target, and LLVM tools):
+   ```powershell
+   scripts\\install_all.bat --all
    ```
-2. Add the Rust Emscripten target:
-   ```bash
-   rustup target add wasm32-unknown-emscripten
+   On Linux/macOS use `./scripts/install_all.sh --all`. The installer validates that `emcc`, `em++`, `emar`, and `llvm-ar` are available. If Emscripten is already installed elsewhere, set `EMSDK` to its SDK root.
+2. Build using the platform wrapper. It activates `emsdk_env` for the current process, adds the Emscripten LLVM directory to `PATH`, selects the actual compiler executables (including the newer Windows `.exe` launchers), and installs the Rust target:
+   ```powershell
+   scripts\\build_web.bat
    ```
-3. Build the pure-Rust WASM binary + HTML shell:
+   On Linux/macOS:
    ```bash
-   cargo build -p voodoo-editor --target wasm32-unknown-emscripten --profile wasm-release
+   bash scripts/build_web.sh
    ```
-4. Serve the generated `.html`, `.js`, and `.wasm` from `target/wasm32-unknown-emscripten/wasm-release/` over HTTP/HTTPS (WebGPU requires a secure context or `localhost`):
+   These wrappers configure Cargo's target-specific `CC`, `CXX`, and `AR` variables, so a separate manually activated terminal is not required.
+3. Serve the generated Web artifacts from `target/wasm32-unknown-emscripten/wasm-release/` over HTTP/HTTPS (WebGPU requires a secure context or `localhost`):
    ```bash
    python3 -m http.server 8080 --directory target/wasm32-unknown-emscripten/wasm-release
    ```
-5. Open in Chrome / Edge 121+ (or Chromium with `#enable-unsafe-webgpu` to test experimental WGSL `subgroups`).
+4. Open in Chrome / Edge 121+ (or Chromium with `#enable-unsafe-webgpu` to test experimental WGSL `subgroups`).
 
 ---
 

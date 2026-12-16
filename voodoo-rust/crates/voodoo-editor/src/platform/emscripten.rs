@@ -38,9 +38,12 @@ extern "C" fn on_mouse_move(
     ev: *const EmscriptenMouseEvent,
     arg: *mut c_void,
 ) -> c_int {
+    log::info!("VOODOO INPUT: mouse move callback reached");
     let state = unsafe { callback_state(arg) };
     let e = unsafe { &*ev };
-    let pos = egui::pos2(e.target_x as f32, e.target_y as f32);
+    // Document-level listeners receive bubbled canvas events. Client coordinates
+    // are viewport-relative, matching the full-window canvas coordinate space.
+    let pos = egui::pos2(e.client_x as f32, e.client_y as f32);
     let delta = pos - state.cursor;
     state.cursor = pos;
     let look_active = (state.orbit_dragging
@@ -63,6 +66,8 @@ extern "C" fn on_mouse_button(
     let e = unsafe { &*ev };
     let pressed = event_type == 5;
     let ui_blocked = state.app.is_pointer_over_ui();
+    state.cursor = egui::pos2(e.client_x as f32, e.client_y as f32);
+    state.events.push(egui::Event::PointerMoved(state.cursor));
     if e.button == 2 {
         state.orbit_dragging = pressed && !ui_blocked;
     }
@@ -183,51 +188,25 @@ where
     // full lifetime. A future stoppable loop must unregister all callbacks and
     // reconstruct this Box exactly once after callbacks have quiesced.
     let raw_ptr = Box::into_raw(boxed) as *mut c_void;
-    let sel = CString::new("#canvas").unwrap();
+    // Mouse input is bound directly to the WebGPU canvas. The HTML shell uses
+    // Pointer Events + setPointerCapture so drags continue to reach this target
+    // after the pointer leaves the canvas. Keyboard remains document-scoped.
+    let canvas = CString::new("#canvas").unwrap();
     let doc = CString::new("#document").unwrap();
     unsafe {
-        emscripten_set_mousemove_callback_on_thread(
-            sel.as_ptr(),
-            raw_ptr,
-            0,
-            on_mouse_move,
-            std::ptr::null_mut(),
-        );
-        emscripten_set_mousedown_callback_on_thread(
-            sel.as_ptr(),
-            raw_ptr,
-            0,
-            on_mouse_button,
-            std::ptr::null_mut(),
-        );
-        emscripten_set_mouseup_callback_on_thread(
-            sel.as_ptr(),
-            raw_ptr,
-            0,
-            on_mouse_button,
-            std::ptr::null_mut(),
-        );
-        emscripten_set_wheel_callback_on_thread(
-            sel.as_ptr(),
-            raw_ptr,
-            0,
-            on_wheel,
-            std::ptr::null_mut(),
-        );
-        emscripten_set_keydown_callback_on_thread(
-            doc.as_ptr(),
-            raw_ptr,
-            0,
-            on_key_down,
-            std::ptr::null_mut(),
-        );
-        emscripten_set_keyup_callback_on_thread(
-            doc.as_ptr(),
-            raw_ptr,
-            0,
-            on_key_up,
-            std::ptr::null_mut(),
-        );
+        let registrations = [
+            emscripten_set_mousemove_callback_on_thread(canvas.as_ptr(), raw_ptr, 1, on_mouse_move, std::ptr::null_mut()),
+            emscripten_set_mousedown_callback_on_thread(canvas.as_ptr(), raw_ptr, 1, on_mouse_button, std::ptr::null_mut()),
+            emscripten_set_mouseup_callback_on_thread(canvas.as_ptr(), raw_ptr, 1, on_mouse_button, std::ptr::null_mut()),
+            emscripten_set_wheel_callback_on_thread(canvas.as_ptr(), raw_ptr, 1, on_wheel, std::ptr::null_mut()),
+            emscripten_set_keydown_callback_on_thread(doc.as_ptr(), raw_ptr, 1, on_key_down, std::ptr::null_mut()),
+            emscripten_set_keyup_callback_on_thread(doc.as_ptr(), raw_ptr, 1, on_key_up, std::ptr::null_mut()),
+        ];
+        for (event, result) in ["canvas mousemove", "canvas mousedown", "canvas mouseup", "canvas wheel", "document keydown", "document keyup"].into_iter().zip(registrations) {
+            if result != 0 {
+                log::warn!("Emscripten {event} callback registration failed: {result}");
+            }
+        }
         emscripten_set_main_loop_arg(main_loop_tick, raw_ptr, 0, 1);
     }
 }

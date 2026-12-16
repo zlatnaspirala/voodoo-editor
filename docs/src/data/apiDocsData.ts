@@ -158,7 +158,7 @@ export const CRATE_SECTIONS: CrateSection[] = [
     id: 'voodoo-core',
     crateName: 'voodoo-core',
     responsibility: 'Flat SoA TransformPool, generational SlotMap IDs, non-physics KinematicCustomSystem (kinematicCustomSystem) AABB collision solver, Scene graph, camera, lights, probes, planar water, and VertexAnimParams',
-    targetSupport: 'All targets (Native · WebAssembly · Android · iOS)',
+    targetSupport: 'Platform-independent Rust API; availability follows the selected runtime/backend',
     items: [
       {
         id: 'transform-pool',
@@ -178,7 +178,7 @@ impl TransformPool {
         params: [
           { name: 'id', ty: 'EntityId', description: 'Generational key returned by Scene::spawn_entity' },
           { name: 'parent', ty: 'Option<EntityId>', description: 'Optional parent entity; depth buckets ensure parent-before-child propagation' },
-          { name: 'prev_worlds', ty: 'Vec<Mat4>', description: 'Snapshotted every frame for TAA and Hi-Z SSR temporal reprojection' },
+          { name: 'prev_worlds', ty: 'Vec<Mat4>', description: 'Previous propagated world transforms used to produce per-instance motion vectors' },
         ],
       },
       {
@@ -283,7 +283,7 @@ scene.kinematic.sync_to_transforms(&mut scene.transforms);`,
     id: 'voodoo-rhi',
     crateName: 'voodoo-rhi',
     responsibility: 'Backend-agnostic GPU abstraction dispatching wgpu (Vulkan/DX12/Metal/GLES3) and Emscripten dual WebGPU + WebGL 2.0 (GLES 3.00)',
-    targetSupport: 'Desktop/Mobile/SBC via voodoo-rhi-wgpu · Browser/Android TV via voodoo-rhi-emdawn',
+    targetSupport: 'Desktop/mobile/SBC via wgpu; browser via Emscripten. Feature availability depends on backend tier.',
     items: [
       {
         id: 'rhi-device',
@@ -301,8 +301,8 @@ scene.kinematic.sync_to_transforms(&mut scene.transforms);`,
 pub trait RhiDevice {
     fn caps(&self) -> DeviceCaps; // includes compute_supported, indirect_draw_supported, backend_name
     fn create_buffer(&mut self, desc: &BufferDescriptor, initial: Option<&[u8]>) -> BufferHandle;
-    fn create_compute_pipeline(&mut self, desc: &ComputePipelineDescriptor) -> PipelineHandle;
-    fn create_render_pipeline(&mut self, desc: &RenderPipelineDescriptor) -> PipelineHandle;
+    fn create_compute_pipeline(&mut self, desc: &ComputePipelineDescriptor) -> ComputePipelineHandle;
+    fn create_render_pipeline(&mut self, desc: &RenderPipelineDescriptor) -> RenderPipelineHandle;
 }`,
         params: [
           { name: 'Tier1SubgroupMdi', ty: 'RenderTier', description: 'Uses subgroupBallot/subgroupExclusiveAdd compaction + multi_draw_indirect_count' },
@@ -316,7 +316,7 @@ pub trait RhiDevice {
     id: 'voodoo-gltf',
     crateName: 'voodoo-gltf',
     responsibility: 'glTF/GLB + keyframe animation importer, 10 procedural geometry generators, morphTo projection, LOD/Meshlet builders, and blocking-volumes-v1 JSON',
-    targetSupport: 'Pure Rust · Single-source across all platforms',
+    targetSupport: 'Platform-independent Rust importer/generator; application file access is platform-specific',
     items: [
       {
         id: 'procedural-factory',
@@ -400,7 +400,7 @@ pub fn import_blocking_volumes_json(json: &str) -> Result<BlockingVolumesDocumen
     id: 'voodoo-render',
     crateName: 'voodoo-render',
     responsibility: 'GPU-driven RenderGraph DAG, SDSM/CSM + PCSS + Contact Shadows, Hi-Z SSR + Parallax Probes + Planar Water, Clustered Forward+, Bloom + AgX',
-    targetSupport: 'WGSL shaders compiled identically across Native, Mobile & Emscripten WebGPU',
+    targetSupport: 'Native wgpu and Emscripten WebGPU paths; renderer feature availability varies by backend tier',
     items: [
       {
         id: 'voodoo-renderer',
@@ -414,13 +414,18 @@ pub fn import_blocking_volumes_json(json: &str) -> Result<BlockingVolumesDocumen
     pub enable_ssr: bool,
     pub enable_contact_shadows: bool,
     pub enable_planar_water: bool,
+    pub enable_postfx: bool,
     pub enable_bloom: bool,
+    pub enable_fxaa: bool,
+    pub enable_motion_blur: bool,
     pub pcss_softness: f32,
     pub bloom_strength: f32,
+    pub motion_blur_strength: f32,
     pub exposure: f32,
     pub cull_mode: CullModeKind, // LodBuckets | Meshlet64
 }`,
         params: [
+          { name: 'RenderSettings::default', ty: 'Defaults', description: 'Hi-Z occlusion off; SSR, contact shadows, planar water, post-processing, bloom, FXAA, and motion blur on. Exposure=1.15, bloom_strength=0.45, motion_blur_strength=0.5.' },
           { name: 'GPUCullAndLOD', ty: 'Compute', description: 'Frustum + Hi-Z occlusion culling + LOD0..LOD3 selection + Subgroup/Atomic compaction' },
           { name: 'SdsmAndCsmShadows', ty: 'Compute + Render', description: 'Depth min/max reduction + 4 texel-snapped cascades with 2-stage PCSS' },
           { name: 'HiZStochasticSSR', ty: 'Compute', description: 'Hierarchical-Z raymarch + parallax-corrected box probes + temporal reprojection' },
@@ -446,6 +451,100 @@ impl VoodooRenderer {
           { name: 'new_vertices', ty: '&[PackedVertex]', description: 'Updated world-space positions & smooth normals streamed per frame for softbody meshes' },
           { name: 'update_material', ty: 'MaterialId', description: 'Patches albedo, metallic, roughness, and emissive in GpuMaterials SSBO/UBO live' },
           { name: 'rgba', ty: '&[u8]', description: 'Custom RGBA8 spritesheet pixels (defaults to procedural 8x4 hero/coin/slime/tile atlas)' },
+        ],
+      },
+    ],
+  },
+  {
+    id: 'voodoo-ui',
+    crateName: 'voodoo-ui',
+    responsibility: 'Backend-independent in-game UI model, hierarchy, widget state, and interaction events',
+    targetSupport: 'Platform-independent data/API; rendering and input integration are supplied by runtime/editor hosts',
+    items: [
+      {
+        id: 'ui-canvas',
+        crateName: 'voodoo-ui',
+        modulePath: 'voodoo_ui::{UiCanvas, UiElement, UiInteractionEvent}',
+        kind: 'Struct',
+        symbol: 'UiCanvas & UiElement',
+        summary: 'Serializable canvas containing parented panels, buttons, switches, labels, and sliders. Widget activation and normalized slider updates are independent of a rendering backend.',
+        signature: `pub enum UiElementKind { Panel, Button, Switch, Label, Slider }
+pub enum UiTextAlign { Left, Center, Right }
+
+pub struct UiCanvas {
+    pub enabled: bool,
+    pub next_id: u32,
+    pub elements: Vec<UiElement>,
+}
+
+impl UiCanvas {
+    pub fn add_panel(&mut self, name: &str, x: f32, y: f32, w: f32, h: f32) -> u32;
+    pub fn add_button(&mut self, name: &str, parent_id: Option<u32>, x: f32, y: f32, w: f32, h: f32, text: &str) -> u32;
+    pub fn add_switch(&mut self, name: &str, parent_id: Option<u32>, x: f32, y: f32, w: f32, h: f32, label: &str, is_on: bool) -> u32;
+    pub fn add_label(&mut self, name: &str, parent_id: Option<u32>, x: f32, y: f32, w: f32, h: f32, text: &str, font_size: f32) -> u32;
+    pub fn add_slider(&mut self, name: &str, parent_id: Option<u32>, x: f32, y: f32, w: f32, h: f32, value: f32, min: f32, max: f32) -> u32;
+    pub fn remove(&mut self, id: u32);
+    pub fn duplicate(&mut self, id: u32) -> Option<u32>;
+}`,
+        params: [
+          { name: 'UiElement::activate', ty: 'Option<UiInteractionEvent>', description: 'Produces click/toggle events for buttons and switches; other element kinds return None' },
+          { name: 'UiElement::set_normalized_value', ty: 'f32 in 0..=1', description: 'Maps normalized input to the slider min_val..max_val range' },
+          { name: 'parent_id', ty: 'Option<u32>', description: 'Places an element under a panel; None attaches it to the canvas root' },
+        ],
+      },
+    ],
+  },
+  {
+    id: 'voodoo-runtime',
+    crateName: 'voodoo-runtime',
+    responsibility: 'Backend-independent runtime facade re-exporting core, assets, graphs, networking, physics, rendering, RHI, UI, and script event scheduling',
+    targetSupport: 'Runtime dependency boundary; concrete platform host and renderer remain application-provided',
+    items: [
+      {
+        id: 'runtime-facade',
+        crateName: 'voodoo-runtime',
+        modulePath: 'voodoo_runtime',
+        kind: 'Function',
+        symbol: 'Runtime facade & script schedulers',
+        summary: 'Provides crate re-exports and backend-independent scheduling helpers; it intentionally does not provide a window, editor, or graphics backend.',
+        signature: `pub use voodoo_core as core;
+pub use voodoo_gltf as gltf;
+pub use voodoo_graph as graph;
+pub use voodoo_net as net;
+pub use voodoo_physics as physics;
+pub use voodoo_render as render;
+pub use voodoo_rhi as rhi;
+pub use voodoo_ui as ui;
+
+pub fn execute_main_script_frame<H: EngineScriptHost>(
+    vm: &mut ScriptVm,
+    program: &CompiledProgram,
+    on_start_dispatched: &mut bool,
+    has_collisions: bool,
+    has_net_events: bool,
+    host: &mut H,
+);
+
+pub fn execute_sub_script_frame<H: EngineScriptHost>(
+    programs: &HashMap<EntityId, CompiledProgram>,
+    vms: &mut HashMap<EntityId, ScriptVm>,
+    loaded: &mut HashSet<EntityId>,
+    active_entities: &[EntityId],
+    has_collisions: bool,
+    has_net_events: bool,
+    host: &mut H,
+);
+
+pub fn execute_sub_script_event<H: EngineScriptHost>(
+    programs: &HashMap<EntityId, CompiledProgram>,
+    vms: &mut HashMap<EntityId, ScriptVm>,
+    active_entities: &[EntityId],
+    event: EventKind,
+    host: &mut H,
+);`,
+        params: [
+          { name: 'Main script schedule', ty: 'Loaded once, then OnTick', description: 'Dispatches OnStart once and OnCollision/OnNetEvent only when corresponding events are present' },
+          { name: 'Runtime boundary', ty: 'No editor/window dependency', description: 'Applications provide the EngineScriptHost adapter and platform-specific services' },
         ],
       },
     ],
@@ -483,7 +582,7 @@ impl VoodooRenderer {
         modulePath: 'voodoo_graph::script_vm::EngineScriptHost',
         kind: 'Trait',
         symbol: 'EngineScriptHost & ScriptVm',
-        summary: 'Register-based VM executing OnStart, OnTick, OnCollision, and OnNetEvent graphs across scene spawning, transforms, materials, MorphTo, Ortho2D sprites, core AABB kinematics, render passes, and granular WebRTC replication.',
+        summary: 'Register-based VM executing OnStart, OnTick, OnCollision, and OnNetEvent graphs across scene spawning, transforms, materials, MorphTo, Ortho2D sprites, core AABB kinematics, render passes, and target-specific replication transports.',
         signature: `pub trait EngineScriptHost {
     fn get_scene_object(&self, name: &str) -> (usize, bool);
     fn add_mesh(&mut self, name: &str, source: &str, pos: Vec3, rot_deg: Vec3, scale: Vec3, color: Vec3, metallic: f32, roughness: f32) -> usize;
@@ -523,7 +622,7 @@ impl VoodooRenderer {
   {
     id: 'voodoo-physics-net',
     crateName: 'voodoo-physics · voodoo-net · voodoo-signaling',
-    responsibility: 'Jolt Physics C++ bridge with deterministic fallback, plus axum WebSocket WebRTC signaling server & DataChannel RPC transport',
+    responsibility: 'Jolt Physics C++ bridge with deterministic fallback, native WebSocket replication, and Emscripten WebRTC DataChannel/signaling support',
     targetSupport: 'Desktop · Android NDK · iOS Metal · Emscripten WASM',
     items: [
       {
@@ -546,6 +645,7 @@ impl PhysicsWorld {
     pub fn motion_type(&self, entity: EntityId) -> Option<MotionType>;
     pub fn apply_impulse(&mut self, entity: EntityId, impulse: Vec3);
     pub fn step_and_sync(&mut self, dt: f32, transforms: &mut TransformPool) -> Vec<CollisionEvent>;
+    pub fn step_and_sync_into(&mut self, dt: f32, transforms: &mut TransformPool, collisions: &mut Vec<CollisionEvent>);
 }`,
         params: [
           { name: 'jolt-cpp', ty: 'Cargo feature', description: 'Enables extern "C" linkage against JoltPhysics/libJolt.a with mAllowDynamicOrKinematic = true' },
@@ -581,7 +681,7 @@ impl SoftBodyMesh {
         modulePath: 'voodoo_net::{NetEmitMask, NetworkSession, ReplicationPacket}',
         kind: 'Trait',
         symbol: 'NetEmitMask & ReplicationPacket',
-        summary: 'WebRTC DataChannel replication with per-entity channel bitmasks (Full Pos+Rot, Position, Rotation, Scale, VertexAnim, SpriteAnim, Material) and automatic dirty delta emission at configurable Hz.',
+        summary: 'Per-entity channel bitmasks (Full Pos+Rot, Position, Rotation, Scale, VertexAnim, SpriteAnim, Material) and dirty delta emission at configurable Hz. Native builds use WebSocket packets; Emscripten can use a WebRTC DataChannel.',
         signature: `pub struct NetEmitMask(pub u32); // POSITION | ROTATION | SCALE | VERTEX_ANIM | SPRITE_ANIM | MATERIAL | POS_AND_ROT | ALL
 
 pub enum ReplicationPacket {
@@ -606,7 +706,7 @@ impl NetworkSession {
 }`,
         params: [
           { name: 'NetEmitMask', ty: 'u32 bitflags', description: 'Activate full Pos+Rot or toggle Position, Rotation, Scale, VertexAnim, SpriteAnim, Material independently' },
-          { name: 'emit_tracked_deltas', ty: 'Delta tracker', description: 'Only transmits packets over WebRTC DataChannels when subscribed channel values actually change' },
+          { name: 'emit_tracked_deltas', ty: 'Delta tracker', description: 'Queues subscribed channel updates only when tracked values change; transport is target-dependent' },
           { name: 'voodoo-signaling', ty: 'ws://0.0.0.0:9090/ws', description: 'Axum room relay handling Join, Offer, Answer, and IceCandidate signaling' },
         ],
       },
@@ -652,54 +752,4 @@ cargo run -p voodoo-editor --example 10_kinematic_custom_aabb`,
   },
 ];
 
-export const NODE_CATALOG: NodeCatalogEntry[] = [
-  // Visual Script Events & Constants
-  { graph: 'VisualScript', category: 'Event', kind: 'Event(OnStart)', title: 'Event: OnStart', inputs: [], outputs: [{ name: 'exec', ty: 'Exec' }] },
-  { graph: 'VisualScript', category: 'Event', kind: 'Event(OnTick)', title: 'Event: OnTick', inputs: [], outputs: [{ name: 'exec', ty: 'Exec' }] },
-  { graph: 'VisualScript', category: 'Event', kind: 'Event(OnCollision)', title: 'Event: OnCollision', inputs: [], outputs: [{ name: 'exec', ty: 'Exec' }] },
-  { graph: 'VisualScript', category: 'Event', kind: 'Event(OnNetEvent)', title: 'Event: OnNetEvent', inputs: [], outputs: [{ name: 'exec', ty: 'Exec' }] },
-  { graph: 'VisualScript', category: 'Scene & Assets', kind: 'GetSceneObject', title: 'Get Scene Object', inputs: [{ name: 'name', ty: 'String', defaultVal: '"HeroSphere"' }], outputs: [{ name: 'slot', ty: 'Float' }, { name: 'found', ty: 'Bool' }] },
-  { graph: 'VisualScript', category: 'Scene & Assets', kind: 'GetPosition / GetRotation / GetScale', title: 'Get Entity Transform', inputs: [{ name: 'slot', ty: 'Float', defaultVal: '0' }], outputs: [{ name: 'pos / deg / scale', ty: 'Vec3' }] },
-  { graph: 'VisualScript', category: 'Scene & Assets', kind: 'GetEntityCount / GetCameraPos / GetSunIntensity', title: 'Scene & Camera Getters', inputs: [], outputs: [{ name: 'count / pos / val', ty: 'Float/Vec3' }] },
-  { graph: 'VisualScript', category: 'Scene & Assets', kind: 'AddMesh', title: 'Add Mesh / Asset', inputs: [{ name: 'exec', ty: 'Exec', defaultVal: '-' }, { name: 'name', ty: 'String', defaultVal: '"ScriptMesh"' }, { name: 'source', ty: 'String', defaultVal: '"torus_knot" | assets path' }, { name: 'pos', ty: 'Vec3', defaultVal: '[0, 2.5, 0]' }, { name: 'rot_deg', ty: 'Vec3', defaultVal: '[0, 0, 0]' }, { name: 'scale', ty: 'Vec3', defaultVal: '[1, 1, 1]' }, { name: 'color', ty: 'Vec3', defaultVal: '[0.25, 0.82, 0.96]' }], outputs: [{ name: 'exec', ty: 'Exec' }, { name: 'slot', ty: 'Float' }] },
-  { graph: 'VisualScript', category: 'Scene & Assets', kind: 'AddGlb', title: 'Add GLB (assets/)', inputs: [{ name: 'exec', ty: 'Exec', defaultVal: '-' }, { name: 'asset_path', ty: 'String', defaultVal: '"models/obj/pyramid.glb"' }, { name: 'name', ty: 'String', defaultVal: '"GlbAsset"' }, { name: 'pos', ty: 'Vec3', defaultVal: '[3, 0.5, 0]' }, { name: 'rot_deg', ty: 'Vec3', defaultVal: '[0, 0, 0]' }, { name: 'scale', ty: 'Vec3', defaultVal: '[1, 1, 1]' }], outputs: [{ name: 'exec', ty: 'Exec' }, { name: 'slot', ty: 'Float' }] },
-  { graph: 'VisualScript', category: 'Scene & Assets', kind: 'AddJsonTerrain', title: 'Add Terrain JSON (assets/)', inputs: [{ name: 'exec', ty: 'Exec', defaultVal: '-' }, { name: 'asset_path', ty: 'String', defaultVal: '"terrains/rolling_hills.json"' }, { name: 'pos', ty: 'Vec3', defaultVal: '[0, 0, 0]' }, { name: 'collider', ty: 'Bool', defaultVal: 'true' }], outputs: [{ name: 'exec', ty: 'Exec' }, { name: 'slot', ty: 'Float' }] },
-  { graph: 'VisualScript', category: 'Scene & Assets', kind: 'AddVolumetricLight / AddReflectionProbe', title: 'Spawn Light & Probe', inputs: [{ name: 'exec', ty: 'Exec', defaultVal: '-' }, { name: 'pos', ty: 'Vec3', defaultVal: '[0, 6, 4]' }, { name: 'intensity', ty: 'Float', defaultVal: '6.0' }], outputs: [{ name: 'exec', ty: 'Exec' }] },
-  { graph: 'VisualScript', category: 'Scene & Assets', kind: 'DespawnEntity', title: 'Despawn Entity', inputs: [{ name: 'exec', ty: 'Exec', defaultVal: '-' }, { name: 'slot', ty: 'Float', defaultVal: '0' }], outputs: [{ name: 'exec', ty: 'Exec' }] },
-  { graph: 'VisualScript', category: 'Math', kind: 'Add / Sub / Mul / Div', title: 'Arithmetic Ops', inputs: [{ name: 'a', ty: 'Float', defaultVal: '1.0' }, { name: 'b', ty: 'Float', defaultVal: '1.0' }], outputs: [{ name: 'out', ty: 'Float' }] },
-  { graph: 'VisualScript', category: 'Math', kind: 'Clamp / Lerp', title: 'Clamp & Lerp', inputs: [{ name: 'a/x', ty: 'Float', defaultVal: '0.5' }, { name: 'b/min', ty: 'Float', defaultVal: '0.0' }, { name: 't/max', ty: 'Float', defaultVal: '1.0' }], outputs: [{ name: 'out', ty: 'Float' }] },
-  { graph: 'VisualScript', category: 'Vector', kind: 'ComposeVec3', title: 'Make Vec3', inputs: [{ name: 'x', ty: 'Float', defaultVal: '0.0' }, { name: 'y', ty: 'Float', defaultVal: '1.0' }, { name: 'z', ty: 'Float', defaultVal: '0.0' }], outputs: [{ name: 'vec', ty: 'Vec3' }] },
-  { graph: 'VisualScript', category: 'Vector', kind: 'SplitVec3', title: 'Break Vec3', inputs: [{ name: 'vec', ty: 'Vec3', defaultVal: '[0, 0, 0]' }], outputs: [{ name: 'x', ty: 'Float' }, { name: 'y', ty: 'Float' }, { name: 'z', ty: 'Float' }] },
-  { graph: 'VisualScript', category: 'Flow', kind: 'Branch', title: 'Branch (If)', inputs: [{ name: 'exec', ty: 'Exec', defaultVal: '-' }, { name: 'cond', ty: 'Bool', defaultVal: 'true' }], outputs: [{ name: 'true', ty: 'Exec' }, { name: 'false', ty: 'Exec' }] },
-  { graph: 'VisualScript', category: 'Transform', kind: 'SetPosition / TranslateEntity', title: 'Position & Translate', inputs: [{ name: 'exec', ty: 'Exec', defaultVal: '-' }, { name: 'slot', ty: 'Float', defaultVal: '0' }, { name: 'pos/delta', ty: 'Vec3', defaultVal: '[0, 2, 0]' }], outputs: [{ name: 'exec', ty: 'Exec' }] },
-  { graph: 'VisualScript', category: 'Transform', kind: 'RotateEntity / SetRotationEuler / RotateEuler / LookAt', title: 'Rotation Operations (Axis · Euler Deg · LookAt)', inputs: [{ name: 'exec', ty: 'Exec', defaultVal: '-' }, { name: 'slot', ty: 'Float', defaultVal: '0' }, { name: 'euler_deg/target', ty: 'Vec3', defaultVal: '[0, 45, 0]' }], outputs: [{ name: 'exec', ty: 'Exec' }] },
-  { graph: 'VisualScript', category: 'Transform', kind: 'SetScale / ScaleEntity / AddScale', title: 'Scale Operations (Set · Multiply · Add)', inputs: [{ name: 'exec', ty: 'Exec', defaultVal: '-' }, { name: 'slot', ty: 'Float', defaultVal: '0' }, { name: 'scale/factor', ty: 'Vec3', defaultVal: '[1, 1, 1]' }], outputs: [{ name: 'exec', ty: 'Exec' }] },
-  { graph: 'VisualScript', category: 'Scene & Assets', kind: 'SetMaterial', title: 'Set PBR Material', inputs: [{ name: 'exec', ty: 'Exec', defaultVal: '-' }, { name: 'slot', ty: 'Float', defaultVal: '0' }, { name: 'color', ty: 'Vec3', defaultVal: '[0.18, 0.85, 0.96]' }, { name: 'alpha', ty: 'Float', defaultVal: '1.0' }, { name: 'metallic', ty: 'Float', defaultVal: '0.65' }, { name: 'roughness', ty: 'Float', defaultVal: '0.22' }, { name: 'emissive', ty: 'Vec3', defaultVal: '[0, 0, 0]' }], outputs: [{ name: 'exec', ty: 'Exec' }] },
-  { graph: 'VisualScript', category: 'VertexAnim', kind: 'SetVertexAnim', title: 'Set Vertex Anim', inputs: [{ name: 'exec', ty: 'Exec', defaultVal: '-' }, { name: 'slot', ty: 'Float', defaultVal: '0' }, { name: 'mode(0..5)', ty: 'Float', defaultVal: '1' }, { name: 'speed', ty: 'Float', defaultVal: '2.5' }, { name: 'amp', ty: 'Float', defaultVal: '0.25' }, { name: 'freq', ty: 'Float', defaultVal: '2.2' }], outputs: [{ name: 'exec', ty: 'Exec' }] },
-  { graph: 'VisualScript', category: 'VertexAnim', kind: 'AttachMorphTarget', title: 'Attach MorphTo Target', inputs: [{ name: 'exec', ty: 'Exec', defaultVal: '-' }, { name: 'slot', ty: 'Float', defaultVal: '0' }, { name: 'target_shape', ty: 'String', defaultVal: '"torus_knot"' }], outputs: [{ name: 'exec', ty: 'Exec' }] },
-  { graph: 'VisualScript', category: 'VertexAnim', kind: 'SetMorphWeight', title: 'Set Morph Weight', inputs: [{ name: 'exec', ty: 'Exec', defaultVal: '-' }, { name: 'slot', ty: 'Float', defaultVal: '0' }, { name: 'weight', ty: 'Float', defaultVal: '0.5' }], outputs: [{ name: 'exec', ty: 'Exec' }] },
-  { graph: 'VisualScript', category: 'VertexAnim', kind: 'SetSpriteAnim', title: 'Set SpriteSheet Anim (2D)', inputs: [{ name: 'exec', ty: 'Exec', defaultVal: '-' }, { name: 'slot', ty: 'Float', defaultVal: '0' }, { name: 'enabled', ty: 'Bool', defaultVal: 'true' }, { name: 'cols/rows', ty: 'Float', defaultVal: '8 / 4' }, { name: 'start/count/fps', ty: 'Float', defaultVal: '0 / 8 / 10' }, { name: 'flip_x / billboard_y', ty: 'Bool', defaultVal: 'false' }], outputs: [{ name: 'exec', ty: 'Exec' }] },
-  { graph: 'VisualScript', category: 'Physics', kind: 'ApplyImpulse / AddConvexHullCollider', title: 'Jolt Impulse & Hull Collider', inputs: [{ name: 'exec', ty: 'Exec', defaultVal: '-' }, { name: 'slot', ty: 'Float', defaultVal: '0' }, { name: 'impulse / mass', ty: 'Vec3/Float', defaultVal: '[0, 8, 0] / 4.0' }], outputs: [{ name: 'exec', ty: 'Exec' }] },
-  { graph: 'VisualScript', category: 'Physics', kind: 'SwitchToKinematic / SwitchToRigidbody / SwitchToStatic', title: 'Physics: Switch To Kinematic / RigidBody / Static', inputs: [{ name: 'exec', ty: 'Exec', defaultVal: '-' }, { name: 'slot', ty: 'Float', defaultVal: '0' }], outputs: [{ name: 'exec', ty: 'Exec' }] },
-  { graph: 'VisualScript', category: 'Physics', kind: 'MoveKinematicPhysics / GetPhysicsMotion', title: 'Physics: Move Kinematic Body & Get Motion Mode', inputs: [{ name: 'exec', ty: 'Exec', defaultVal: '-' }, { name: 'slot', ty: 'Float', defaultVal: '0' }, { name: 'pos / euler_deg', ty: 'Vec3', defaultVal: '[0, 3, 0]' }], outputs: [{ name: 'exec / motion(0..2)', ty: 'Exec/Float' }, { name: 'is_kinematic / is_rigidbody', ty: 'Bool' }] },
-  { graph: 'VisualScript', category: 'Core AABB', kind: 'AddKinematicBox', title: 'Add Kinematic AABB (Non-Physics)', inputs: [{ name: 'exec', ty: 'Exec', defaultVal: '-' }, { name: 'slot', ty: 'Float', defaultVal: '0' }, { name: 'role(0=Box,1=Trig,2=Move)', ty: 'Float', defaultVal: '0' }, { name: 'half_ext', ty: 'Vec3', defaultVal: '[0.75, 0.75, 0.75]' }], outputs: [{ name: 'exec', ty: 'Exec' }] },
-  { graph: 'VisualScript', category: 'Core AABB', kind: 'KinematicMoveAndSlide', title: 'Kinematic Move & Slide (AABB)', inputs: [{ name: 'exec', ty: 'Exec', defaultVal: '-' }, { name: 'slot', ty: 'Float', defaultVal: '0' }, { name: 'delta', ty: 'Vec3', defaultVal: '[0.05, 0, 0]' }], outputs: [{ name: 'exec', ty: 'Exec' }, { name: 'grounded', ty: 'Bool' }, { name: 'hit_wall', ty: 'Bool' }] },
-  { graph: 'VisualScript', category: 'Core AABB', kind: 'KinematicRaycast', title: 'Kinematic Raycast AABB', inputs: [{ name: 'origin', ty: 'Vec3', defaultVal: '[0, 1, 5]' }, { name: 'dir', ty: 'Vec3', defaultVal: '[0, 0, -1]' }, { name: 'max_dist', ty: 'Float', defaultVal: '25.0' }], outputs: [{ name: 'hit', ty: 'Bool' }, { name: 'dist', ty: 'Float' }, { name: 'point', ty: 'Vec3' }] },
-  { graph: 'VisualScript', category: 'Core AABB', kind: 'KinematicOverlapCheck', title: 'Kinematic Overlap AABB', inputs: [{ name: 'center', ty: 'Vec3', defaultVal: '[0, 1, 0]' }, { name: 'half_ext', ty: 'Vec3', defaultVal: '[1, 1, 1]' }, { name: 'mask', ty: 'Float', defaultVal: '7' }], outputs: [{ name: 'hit_any', ty: 'Bool' }, { name: 'count', ty: 'Float' }] },
-  { graph: 'VisualScript', category: 'Render', kind: 'AddHZB / AddSSR / AddBloom / AddPlanarWater / SetCullMode', title: 'Render Passes & Cull Mode', inputs: [{ name: 'exec', ty: 'Exec', defaultVal: '-' }, { name: 'enabled / meshlet64', ty: 'Bool', defaultVal: 'true' }], outputs: [{ name: 'exec', ty: 'Exec' }] },
-  { graph: 'VisualScript', category: 'Render', kind: 'SetLightIntensity / SetPcssSoftness', title: 'Sun Intensity & PCSS Softness', inputs: [{ name: 'exec', ty: 'Exec', defaultVal: '-' }, { name: 'val', ty: 'Float', defaultVal: '4.5 / 1.5' }], outputs: [{ name: 'exec', ty: 'Exec' }] },
-  { graph: 'VisualScript', category: 'Render', kind: 'SetBloomStrength / SetExposure / SetCameraFov / SetCameraMode', title: 'Post-FX, Camera FOV & Orbit/FPS/Ortho2D Mode', inputs: [{ name: 'exec', ty: 'Exec', defaultVal: '-' }, { name: 'val / mode(0..2)', ty: 'Float', defaultVal: '0.45 / 60 / 2' }, { name: 'ortho_height', ty: 'Float', defaultVal: '12.0' }], outputs: [{ name: 'exec', ty: 'Exec' }] },
-  { graph: 'VisualScript', category: 'Multiplayer', kind: 'NetConnect / NetGetPeers', title: 'Net Connect Signaling & Get Peers', inputs: [{ name: 'exec', ty: 'Exec', defaultVal: '-' }, { name: 'url', ty: 'String', defaultVal: '"ws://127.0.0.1:9090/ws"' }, { name: 'room', ty: 'String', defaultVal: '"arena-01"' }], outputs: [{ name: 'exec / peers', ty: 'Exec/Float' }, { name: 'connected', ty: 'Bool' }] },
-  { graph: 'VisualScript', category: 'Multiplayer', kind: 'NetActivateFullPosRot', title: 'Net Activate Full Pos+Rot Sync', inputs: [{ name: 'exec', ty: 'Exec', defaultVal: '-' }, { name: 'slot', ty: 'Float', defaultVal: '0' }, { name: 'enabled', ty: 'Bool', defaultVal: 'true' }, { name: 'rate_hz', ty: 'Float', defaultVal: '20.0' }], outputs: [{ name: 'exec', ty: 'Exec' }] },
-  { graph: 'VisualScript', category: 'Multiplayer', kind: 'NetSetEntitySync', title: 'Net Configure Emit Channels (Pos/Rot/Scale/Anim/Sprite/Mat)', inputs: [{ name: 'exec', ty: 'Exec', defaultVal: '-' }, { name: 'slot', ty: 'Float', defaultVal: '0' }, { name: 'emit_pos/rot/scale/anim/sprite/material', ty: 'Bool', defaultVal: 'per-channel' }, { name: 'rate_hz', ty: 'Float', defaultVal: '20.0' }], outputs: [{ name: 'exec', ty: 'Exec' }] },
-  { graph: 'VisualScript', category: 'Multiplayer', kind: 'NetEmitPosition / NetEmitRotation / NetEmitScale / NetEmitTransform', title: 'Net Emit Pos / Rot / Scale / Full Pos+Rot', inputs: [{ name: 'exec', ty: 'Exec', defaultVal: '-' }, { name: 'slot', ty: 'Float', defaultVal: '0' }, { name: 'pos/euler_deg/scale', ty: 'Vec3', defaultVal: '[0, 1, 0]' }], outputs: [{ name: 'exec', ty: 'Exec' }] },
-  { graph: 'VisualScript', category: 'Multiplayer', kind: 'NetEmitVertexAnim / NetEmitSpriteAnim / NetEmitMaterial / SendImpulseRpc', title: 'Net Emit Anim State, Sprite State, Material & Impulse RPC', inputs: [{ name: 'exec', ty: 'Exec', defaultVal: '-' }, { name: 'slot', ty: 'Float', defaultVal: '0' }, { name: 'mode/fps/color/impulse', ty: 'Float/Vec3', defaultVal: 'mode=1 / [0.95,0.35,0.25]' }], outputs: [{ name: 'exec', ty: 'Exec' }] },
-
-  // Shader Nodes (WGSL)
-  { graph: 'ShaderGraph', category: 'Input', kind: 'WorldPos / WorldNormal / ViewDir / Time', title: 'Surface Geometry & Time', inputs: [], outputs: [{ name: 'vec3 / f32', ty: 'Vec3/Float' }] },
-  { graph: 'ShaderGraph', category: 'Lighting', kind: 'Fresnel', title: 'Fresnel Rim', inputs: [{ name: 'power', ty: 'Float', defaultVal: '4.0' }], outputs: [{ name: 'rim', ty: 'Float' }] },
-  { graph: 'ShaderGraph', category: 'Pattern', kind: 'TriplanarWave', title: 'Triplanar Wave', inputs: [{ name: 'pos', ty: 'Vec3', defaultVal: '[0, 0, 0]' }, { name: 'time', ty: 'Float', defaultVal: '0.0' }, { name: 'scale', ty: 'Float', defaultVal: '2.2' }], outputs: [{ name: 'factor', ty: 'Float' }] },
-  { graph: 'ShaderGraph', category: 'Pattern', kind: 'VoronoiNoise', title: 'Procedural Cellular', inputs: [{ name: 'pos', ty: 'Vec3', defaultVal: '[0, 0, 0]' }, { name: 'scale', ty: 'Float', defaultVal: '4.0' }], outputs: [{ name: 'cell', ty: 'Float' }] },
-  { graph: 'ShaderGraph', category: 'Blend', kind: 'Mix', title: 'Mix Color', inputs: [{ name: 'a', ty: 'Vec3', defaultVal: '[0.08, 0.22, 0.42]' }, { name: 'b', ty: 'Vec3', defaultVal: '[0.12, 0.85, 0.95]' }, { name: 't', ty: 'Float', defaultVal: '0.5' }], outputs: [{ name: 'out', ty: 'Vec3' }] },
-  { graph: 'ShaderGraph', category: 'Output', kind: 'PbrOutput', title: 'PBR Surface Output', inputs: [{ name: 'albedo', ty: 'Vec3', defaultVal: '[0.8, 0.8, 0.8]' }, { name: 'roughness', ty: 'Float', defaultVal: '0.22' }, { name: 'emissive', ty: 'Float', defaultVal: '0.15' }], outputs: [] },
-];
+export { NODE_CATALOG } from './nodeCatalog.generated';

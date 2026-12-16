@@ -5,7 +5,9 @@ use std::{collections::VecDeque, sync::{Arc, Mutex, atomic::{AtomicBool, AtomicU
 #[cfg(not(target_os = "emscripten"))]
 use futures_util::{SinkExt, StreamExt};
 #[cfg(not(target_os = "emscripten"))]
-use tokio_tungstenite::{connect_async, tungstenite::Message};
+use tokio_tungstenite::{connect_async, tungstenite::{Message, http::Uri}};
+#[cfg(not(target_os = "emscripten"))]
+use std::net::IpAddr;
 
 pub trait NetTransport: Send + Sync {
     fn connect(&mut self, signaling_url: &str, room: &str);
@@ -123,11 +125,72 @@ fn diff4(a: [f32; 4], b: [f32; 4], eps: f32) -> bool {
         || (a[3] - b[3]).abs() > eps
 }
 
+/// Browser transport policy: secure remote endpoints are allowed; insecure WebSockets
+/// are limited to localhost because browsers enforce mixed-content restrictions.
+#[cfg(target_os = "emscripten")]
 fn signaling_url_is_allowed(url: &str) -> bool {
-    if url.starts_with("wss://") { return true; }
+    if url.starts_with("wss://") {
+        return true;
+    }
     ["ws://localhost", "ws://127.0.0.1", "ws://[::1]"].iter().any(|prefix| {
-        url.strip_prefix(prefix).is_some_and(|tail| tail.is_empty() || matches!(tail.as_bytes().first(), Some(b'/' | b':' | b'?' | b'#')))
+        url.strip_prefix(prefix).is_some_and(|tail| {
+            tail.is_empty()
+                || matches!(tail.as_bytes().first(), Some(b'/' | b':' | b'?'))
+        })
     })
+}
+
+/// Allows secure remote connections and unencrypted connections only to local/LAN hosts.
+#[cfg(not(target_os = "emscripten"))]
+fn signaling_url_is_allowed(url: &str) -> bool {
+    if url.contains('#') {
+        return false;
+    }
+
+    let Ok(uri) = Uri::try_from(url) else {
+        return false;
+    };
+    let Some(scheme) = uri.scheme_str() else {
+        return false;
+    };
+    let Some(authority) = uri.authority() else {
+        return false;
+    };
+    if authority.as_str().contains('@') {
+        return false;
+    }
+
+    let host = authority.host().trim_start_matches('[').trim_end_matches(']');
+    if host.is_empty() {
+        return false;
+    }
+
+    match scheme {
+        "wss" => true,
+        "ws" => is_local_network_host(host),
+        _ => false,
+    }
+}
+
+#[cfg(not(target_os = "emscripten"))]
+fn is_local_network_host(host: &str) -> bool {
+    if let Ok(ip) = host.parse::<IpAddr>() {
+        return match ip {
+            IpAddr::V4(ip) => {
+                !ip.is_unspecified()
+                    && (ip.is_loopback() || ip.is_private() || ip.is_link_local())
+            }
+            IpAddr::V6(ip) => {
+                !ip.is_unspecified()
+                    && (ip.is_loopback() || ip.is_unique_local() || ip.is_unicast_link_local())
+            }
+        };
+    }
+
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    host == "localhost"
+        || host.ends_with(".localhost")
+        || host.ends_with(".local")
 }
 
 impl NetworkSession {
@@ -672,5 +735,54 @@ impl NetTransport for NetworkSession {
         { unsafe { voodoo_rtc_is_connected() != 0 } }
         #[cfg(not(target_os = "emscripten"))]
         { self.native_connected.load(Ordering::Acquire) }
+    }
+}
+
+
+#[cfg(all(test, not(target_os = "emscripten")))]
+mod transport_url_tests {
+    use super::signaling_url_is_allowed;
+
+    #[test]
+    fn allows_secure_remote_websocket_urls() {
+        assert!(signaling_url_is_allowed("wss://multiplayer.example.com/ws"));
+        assert!(signaling_url_is_allowed("wss://multiplayer.example.com:9443/voodoo"));
+    }
+
+    #[test]
+    fn allows_localhost_and_lan_websocket_urls() {
+        for url in [
+            "ws://localhost:9090/ws",
+            "ws://game.localhost/ws",
+            "ws://192.168.1.20:9090/ws",
+            "ws://10.0.0.8/ws",
+            "ws://172.20.0.5/ws",
+            "ws://169.254.10.2/ws",
+            "ws://[::1]:9090/ws",
+            "ws://[fd00::20]:9090/ws",
+            "ws://[fe80::20]:9090/ws",
+            "ws://voodoo-server.local:9090/ws",
+        ] {
+            assert!(signaling_url_is_allowed(url), "expected URL to be allowed: {url}");
+        }
+    }
+
+    #[test]
+    fn rejects_insecure_public_and_invalid_urls() {
+        for url in [
+            "ws://example.com/ws",
+            "ws://8.8.8.8:9090/ws",
+            "ws://0.0.0.0:9090/ws",
+            "ws://[::]:9090/ws",
+            "http://localhost:9090/ws",
+            "https://example.com/ws",
+            "ftp://example.com/file",
+            "not a url",
+            "ws:///missing-host",
+            "ws://user:password@localhost/ws",
+            "wss://example.com/ws#fragment",
+        ] {
+            assert!(!signaling_url_is_allowed(url), "expected URL to be rejected: {url}");
+        }
     }
 }

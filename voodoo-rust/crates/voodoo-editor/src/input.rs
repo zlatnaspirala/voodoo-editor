@@ -28,47 +28,7 @@ impl ControllerKind {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
-pub enum CameraPathInterpolation {
-    Linear,
-    #[default]
-    CatmullRom,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
-pub enum CameraPathLoopMode {
-    #[default]
-    Once,
-    Loop,
-    PingPong,
-}
-
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub struct CameraPathKeyframe {
-    pub position: [f32; 3],
-    pub look_at: [f32; 3],
-    pub fov_deg: f32,
-}
-
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-#[serde(default)]
-pub struct CinematicCameraPath {
-    pub keyframes: Vec<CameraPathKeyframe>,
-    pub duration_sec: f32,
-    pub interpolation: CameraPathInterpolation,
-    pub loop_mode: CameraPathLoopMode,
-}
-
-impl Default for CinematicCameraPath {
-    fn default() -> Self {
-        Self {
-            keyframes: Vec::new(),
-            duration_sec: 8.0,
-            interpolation: CameraPathInterpolation::CatmullRom,
-            loop_mode: CameraPathLoopMode::Once,
-        }
-    }
-}
+pub use voodoo_runtime::project::{CameraPathInterpolation, CameraPathKeyframe, CameraPathLoopMode, CinematicCameraPath};
 
 #[derive(Debug, Clone, Default)]
 pub struct CinematicControllerState {

@@ -388,8 +388,7 @@ impl SplatPool {
 
         self.sorted_refs_scratch.clear();
         if self.sorted_refs_scratch.capacity() < count {
-            self.sorted_refs_scratch
-                .reserve(count - self.sorted_refs_scratch.capacity());
+            self.sorted_refs_scratch.reserve(count);
         }
         for e in &self.sort_a {
             self.sorted_refs_scratch.push(GpuSortedSplatRef {
@@ -427,10 +426,10 @@ impl SplatPool {
         }
 
         if out_verts.capacity() < count * 4 {
-            out_verts.reserve(count * 4 - out_verts.capacity());
+            out_verts.reserve(count * 4);
         }
         if out_indices.capacity() < count * 6 {
-            out_indices.reserve(count * 6 - out_indices.capacity());
+            out_indices.reserve(count * 6);
         }
 
         // Precompute world rotations & scales per visible instance

@@ -1,0 +1,90 @@
+{
+  "schema_version": 1,
+  "type_name": "PBR",
+  "name": "NewPBR4",
+  "textures": {
+    "base_color": null,
+    "normal": null,
+    "roughness": null,
+    "metallic": null,
+    "ao": null,
+    "orm": null,
+    "displacement": null,
+    "normal_map_type": "OpenGL",
+    "uv_scale": [
+      0.0,
+      0.0
+    ],
+    "uv_offset": [
+      0.0,
+      0.0
+    ]
+  },
+  "metallic_factor": 1.0,
+  "roughness_factor": 1.0,
+  "base_color_factor": [
+    1.0,
+    1.0,
+    1.0,
+    1.0
+  ],
+  "emissive_factor": [
+    0.0,
+    0.0,
+    0.0
+  ],
+  "shader_graph": {
+    "next_id": 2,
+    "nodes": [
+      {
+        "id": 1,
+        "title": "PBR Surface Output",
+        "kind": "PbrOutput",
+        "pos": [
+          355.0,
+          86.0
+        ],
+        "inputs": [
+          {
+            "name": "albedo",
+            "dir": "Input",
+            "ty": "Vec3",
+            "default_value": {
+              "Vec3": [
+                1.7,
+                1.1,
+                0.8
+              ]
+            }
+          },
+          {
+            "name": "roughness",
+            "dir": "Input",
+            "ty": "Float",
+            "default_value": {
+              "Float": 0.22
+            }
+          },
+          {
+            "name": "emissive",
+            "dir": "Input",
+            "ty": "Float",
+            "default_value": {
+              "Float": 0.0
+            }
+          },
+          {
+            "name": "metallic",
+            "dir": "Input",
+            "ty": "Float",
+            "default_value": {
+              "Float": 0.0
+            }
+          }
+        ],
+        "outputs": []
+      }
+    ],
+    "edges": []
+  }
+}

@@ -4,6 +4,10 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[[bin]]
+name = "voodoo-runtime-web"
+path = "src/bin/web.rs"
+
 [dependencies]
 voodoo-core = { path = "../voodoo-core" }
 voodoo-rhi = { path = "../voodoo-rhi" }
@@ -13,4 +17,10 @@ voodoo-physics = { path = "../voodoo-physics" }
 voodoo-graph = { path = "../voodoo-graph", default-features = false }
 voodoo-net = { path = "../voodoo-net" }
 voodoo-ui = { path = "../voodoo-ui" }
+serde.workspace = true
+serde_json.workspace = true
 glam.workspace = true
+log.workspace = true
+
+[target.'cfg(target_os = "emscripten")'.dependencies]
+voodoo-rhi-emdawn = { path = "../voodoo-rhi-emdawn" }

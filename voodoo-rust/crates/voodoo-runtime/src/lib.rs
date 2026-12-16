@@ -5,6 +5,7 @@
 //! to access the engine systems without pulling in the editor application.
 
 pub mod networking;
+pub mod project;
 pub mod scripts;
 
 pub use voodoo_core as core;

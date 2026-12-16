@@ -1,13 +1,18 @@
 use axum::{
     Router,
     extract::{State, ws::{Message, WebSocket, WebSocketUpgrade}},
+    http::StatusCode,
     response::IntoResponse,
     routing::get,
 };
 use futures_util::{SinkExt, StreamExt};
-use std::{collections::{HashMap, VecDeque}, net::SocketAddr, sync::Arc};
-use tokio::sync::RwLock;
-use tokio::sync::mpsc;
+use std::{
+    collections::{HashMap, VecDeque},
+    env,
+    net::SocketAddr,
+    sync::Arc,
+};
+use tokio::sync::{RwLock, mpsc};
 use uuid::Uuid;
 use voodoo_net::SignalMessage;
 
@@ -26,21 +31,193 @@ struct SignalingState {
     queues: HashMap<String, VecDeque<QueuedPeer>>,
 }
 
-#[tokio::main]
-async fn main() {
-    let state = Arc::new(RwLock::new(SignalingState::default()));
-    let app = build_app(state);
-
-    let addr: SocketAddr = "0.0.0.0:9090".parse().expect("valid listen address");
-    println!("Voodoo multiplayer server listening on ws://{addr}/ws");
-    let listener = tokio::net::TcpListener::bind(addr).await.expect("bind port 9090");
-    axum::serve(listener, app).await.expect("serve multiplayer");
+#[derive(Debug, Clone)]
+struct ServerConfig {
+    bind: SocketAddr,
+    ws_path: String,
+    health_path: String,
 }
 
-fn build_app(state: Arc<RwLock<SignalingState>>) -> Router {
+impl Default for ServerConfig {
+    fn default() -> Self {
+        Self {
+            bind: "0.0.0.0:9090".parse().expect("valid default listen address"),
+            ws_path: "/ws".to_string(),
+            health_path: "/healthz".to_string(),
+        }
+    }
+}
+
+impl ServerConfig {
+    fn validate(&self) -> Result<(), String> {
+        for (name, path) in [
+            ("WebSocket", self.ws_path.as_str()),
+            ("health", self.health_path.as_str()),
+        ] {
+            if !path.starts_with('/')
+                || path == "/"
+                || path.chars().any(|c| c.is_whitespace() || c == '?' || c == '#')
+            {
+                return Err(format!(
+                    "invalid {name} path '{path}': expected an absolute URL path such as /ws"
+                ));
+            }
+        }
+        if self.ws_path == self.health_path {
+            return Err("WebSocket and health paths must be different".to_string());
+        }
+        Ok(())
+    }
+}
+
+fn parse_arguments(
+    mut config: ServerConfig,
+    args: impl IntoIterator<Item = String>,
+) -> Result<Option<ServerConfig>, String> {
+    let mut args = args.into_iter().collect::<Vec<_>>().into_iter();
+    while let Some(arg) = args.next() {
+        let value = |args: &mut std::vec::IntoIter<String>, option: &str| {
+            args.next().ok_or_else(|| format!("{option} requires a value"))
+        };
+        match arg.as_str() {
+            "--help" | "-h" => return Ok(None),
+            "--bind" | "--listen" => {
+                let raw = value(&mut args, &arg)?;
+                config.bind = raw
+                    .parse()
+                    .map_err(|error| format!("invalid listen address '{raw}': {error}"))?;
+            }
+            "--ws-path" => config.ws_path = value(&mut args, &arg)?,
+            "--health-path" => config.health_path = value(&mut args, &arg)?,
+            _ => return Err(format!("unknown argument '{arg}' (use --help)")),
+        }
+    }
+    config.validate()?;
+    Ok(Some(config))
+}
+
+fn load_config() -> Result<Option<ServerConfig>, String> {
+    let mut config = ServerConfig::default();
+
+    if let Ok(value) = env::var("VOODOO_SERVER_BIND") {
+        config.bind = value
+            .parse()
+            .map_err(|error| format!("invalid VOODOO_SERVER_BIND '{value}': {error}"))?;
+    }
+    if let Ok(value) = env::var("VOODOO_SERVER_WS_PATH") {
+        config.ws_path = value;
+    }
+    if let Ok(value) = env::var("VOODOO_SERVER_HEALTH_PATH") {
+        config.health_path = value;
+    }
+
+    parse_arguments(config, env::args().skip(1))
+}
+
+fn print_usage() {
+    println!(
+        "Voodoo Dedicated Server
+
+USAGE:
+    voodoo-signaling [OPTIONS]
+
+OPTIONS:
+    --bind <IP:PORT>       Listen address (default: 0.0.0.0:9090)
+    --listen <IP:PORT>     Alias for --bind
+    --ws-path <PATH>       WebSocket endpoint (default: /ws)
+    --health-path <PATH>   Health endpoint (default: /healthz)
+    -h, --help             Print this help
+
+ENVIRONMENT:
+    VOODOO_SERVER_BIND
+    VOODOO_SERVER_WS_PATH
+    VOODOO_SERVER_HEALTH_PATH
+
+TLS:
+    Terminate TLS in a reverse proxy (for example Caddy or nginx) and
+    proxy WebSocket upgrades to this server's local HTTP listener."
+    );
+}
+
+#[tokio::main]
+async fn main() {
+    let config = match load_config() {
+        Ok(Some(config)) => config,
+        Ok(None) => {
+            print_usage();
+            return;
+        }
+        Err(error) => {
+            eprintln!("Voodoo Dedicated Server configuration error: {error}");
+            std::process::exit(2);
+        }
+    };
+
+    let state = Arc::new(RwLock::new(SignalingState::default()));
+    let app = build_app(state, &config);
+
+    let listener = match tokio::net::TcpListener::bind(config.bind).await {
+        Ok(listener) => listener,
+        Err(error) => {
+            eprintln!("Failed to bind Voodoo Dedicated Server to {}: {error}", config.bind);
+            std::process::exit(1);
+        }
+    };
+
+    println!("Voodoo Dedicated Server listening on http://{}", config.bind);
+    println!("WebSocket endpoint: ws://{}{}", config.bind, config.ws_path);
+    println!("Health endpoint:    http://{}{}", config.bind, config.health_path);
+    println!("For public WSS, terminate TLS at a reverse proxy and forward WebSocket upgrades here.");
+
+    if let Err(error) = axum::serve(listener, app)
+        .with_graceful_shutdown(shutdown_signal())
+        .await
+    {
+        eprintln!("Voodoo Dedicated Server stopped with an error: {error}");
+        std::process::exit(1);
+    }
+    println!("Voodoo Dedicated Server stopped.");
+}
+
+async fn shutdown_signal() {
+    #[cfg(unix)]
+    let terminate = async {
+        use tokio::signal::unix::{SignalKind, signal};
+        match signal(SignalKind::terminate()) {
+            Ok(mut signal) => {
+                signal.recv().await;
+            }
+            Err(error) => {
+                eprintln!("Failed to install SIGTERM handler: {error}");
+                std::future::pending::<()>().await;
+            }
+        }
+    };
+
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+
+    tokio::select! {
+        result = tokio::signal::ctrl_c() => {
+            if let Err(error) = result {
+                eprintln!("Failed to listen for Ctrl+C: {error}");
+            }
+        }
+        _ = terminate => {}
+    }
+
+    println!("Shutdown requested; stopping the HTTP server gracefully...");
+}
+
+fn build_app(state: Arc<RwLock<SignalingState>>, config: &ServerConfig) -> Router {
     Router::new()
-        .route("/ws", get(ws_handler))
+        .route(&config.ws_path, get(ws_handler))
+        .route(&config.health_path, get(health_handler))
         .with_state(state)
+}
+
+async fn health_handler() -> (StatusCode, &'static str) {
+    (StatusCode::OK, "ok")
 }
 
 async fn ws_handler(
@@ -229,7 +406,7 @@ async fn relay_packet(
     if let Ok(json) = serde_json::to_string(&message) {
         for (peer_id, tx) in peers {
             if peer_id != sender {
-            let _ = tx.try_send(Message::Text(json.clone().into()));
+                let _ = tx.try_send(Message::Text(json.clone().into()));
             }
         }
     }
@@ -248,7 +425,6 @@ async fn relay_to_peer(
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -258,8 +434,12 @@ mod tests {
         let state = Arc::new(RwLock::new(SignalingState::default()));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
+        let config = ServerConfig {
+            bind: address,
+            ..ServerConfig::default()
+        };
         tokio::spawn(async move {
-            axum::serve(listener, build_app(state)).await.unwrap();
+            axum::serve(listener, build_app(state, &config)).await.unwrap();
         });
         format!("ws://{}/ws", address)
     }
@@ -278,6 +458,44 @@ mod tests {
                 tokio::time::sleep(std::time::Duration::from_millis(10)).await;
             }
         }).await.expect("room peer count should converge");
+    }
+
+    #[test]
+    fn server_config_defaults_are_stable() {
+        let config = ServerConfig::default();
+        assert_eq!(config.bind.to_string(), "0.0.0.0:9090");
+        assert_eq!(config.ws_path, "/ws");
+        assert_eq!(config.health_path, "/healthz");
+    }
+
+    #[test]
+    fn cli_options_override_server_defaults() {
+        let config = parse_arguments(
+            ServerConfig::default(),
+            [
+                "--bind", "127.0.0.1:9191",
+                "--ws-path", "/multiplayer",
+                "--health-path", "/status",
+            ].into_iter().map(str::to_string),
+        ).unwrap().unwrap();
+        assert_eq!(config.bind.to_string(), "127.0.0.1:9191");
+        assert_eq!(config.ws_path, "/multiplayer");
+        assert_eq!(config.health_path, "/status");
+    }
+
+    #[test]
+    fn server_config_rejects_invalid_or_conflicting_paths() {
+        let invalid = parse_arguments(
+            ServerConfig::default(),
+            ["--ws-path", "ws"].into_iter().map(str::to_string),
+        );
+        assert!(invalid.unwrap_err().contains("invalid WebSocket path"));
+
+        let conflict = parse_arguments(
+            ServerConfig::default(),
+            ["--health-path", "/ws"].into_iter().map(str::to_string),
+        );
+        assert!(conflict.unwrap_err().contains("must be different"));
     }
 
     #[tokio::test]

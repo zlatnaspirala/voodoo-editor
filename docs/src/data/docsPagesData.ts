@@ -58,9 +58,9 @@ export const DOC_PAGES: DocPageMeta[] = [
     index: '03',
     label: 'Platform Targets',
     shortLabel: 'Platforms',
-    title: '11 Compilation Targets & RHI Tiers',
+    title: 'Platform Build Paths & RHI Tiers',
     subtitle:
-      'Build matrix, hardware GPU backends, automatic Tier 1 to Tier 3 degradation, Android TV WebGL 2.0 fallback, and Raspberry Pi / BSD launch profiles.',
+      'Current CI build targets, hardware GPU backends, Tier 1 to Tier 3 fallback paths, Android TV WebGL 2.0, and additional platform-specific build guides.',
   },
   {
     id: 'core-api',
@@ -94,9 +94,9 @@ export const DOC_PAGES: DocPageMeta[] = [
     index: '07',
     label: 'Networking & Signaling',
     shortLabel: 'Network',
-    title: 'WebRTC Replication & Axum Signaling',
+    title: 'Replication Transports & Axum Signaling',
     subtitle:
-      'Per-entity NetEmitMask channel toggles (Position, Rotation, Scale, Pos+Rot, VertexAnim, SpriteAnim, Material), dirty delta emission, and WebSocket room relay.',
+      'Per-entity NetEmitMask channels and dirty delta emission. Native clients use WebSocket relay; the Emscripten bridge supports WebRTC DataChannels with axum signaling.',
   },
   {
     id: 'examples-terrain',
@@ -170,14 +170,14 @@ export const CRATE_OVERVIEW: CrateOverviewEntry[] = [
     crateName: 'voodoo-net',
     layer: 'Multiplayer',
     responsibility:
-      'WebRTC DataChannel replication protocol, per-entity NetEmitMask channel bitflags, delta tracking, and impulse/transform RPCs.',
+      'Per-entity NetEmitMask channels and delta tracking over native WebSocket relay or the Emscripten WebRTC DataChannel bridge.',
     targetPage: 'networking',
   },
   {
     crateName: 'voodoo-signaling',
     layer: 'Relay Server',
     responsibility:
-      'Standalone async axum WebSocket server brokering Join, Offer, Answer, and ICE candidates between WebRTC peers.',
+      'Standalone async axum WebSocket server handling rooms, matchmaking, and signaling messages used by browser WebRTC peers.',
     targetPage: 'networking',
   },
   {
@@ -186,6 +186,20 @@ export const CRATE_OVERVIEW: CrateOverviewEntry[] = [
     responsibility:
       'Pure-Rust egui viewport, hierarchy inspector, real-physics mode switcher, node graph editor, and render pass debugger.',
     targetPage: 'examples-terrain',
+  },
+  {
+    crateName: 'voodoo-ui',
+    layer: 'Runtime UI Model',
+    responsibility:
+      'Serializable parented UI canvas, panels and widgets, plus backend-independent activation and slider state helpers.',
+    targetPage: 'core-api',
+  },
+  {
+    crateName: 'voodoo-runtime',
+    layer: 'Runtime Facade',
+    responsibility:
+      'Re-exports engine crates and schedules script lifecycle/event execution without editor or windowing dependencies.',
+    targetPage: 'core-api',
   },
 ];
 
@@ -480,10 +494,9 @@ export const RHI_TIER_MATRIX = [
 ];
 
 export const NETWORK_SIGNALS = [
-  { packet: 'Join { room, peer_id }', channel: 'WebSocket Signaling', payload: 'Registers peer inside axum room relay & broadcasts peer list' },
-  { packet: 'Offer / Answer { sdp }', channel: 'WebSocket Signaling', payload: 'Exchanges WebRTC SDP session descriptions between peers' },
-  { packet: 'IceCandidate { candidate }', channel: 'WebSocket Signaling', payload: 'Relays Trickle ICE network candidates over ws://...:9090/ws' },
-  { packet: 'TransformSnapshot / Position / Rotation / Scale', channel: 'WebRTC DataChannel', payload: 'Per-entity NetEmitMask delta replication at configured emit_hz' },
-  { packet: 'VertexAnimSync / SpriteAnimSync / MaterialSync', channel: 'WebRTC DataChannel', payload: 'Separate opt-in state channels for GPU anim, 2D sprite frames & PBR material changes' },
-  { packet: 'ApplyImpulseRpc', channel: 'WebRTC DataChannel', payload: 'Targeted physics impulse or script event invocation across connected peers' },
+  { packet: 'Join / FindMatch', channel: 'WebSocket signaling', payload: 'Registers a peer or matchmaking request in the axum server and returns room membership/status' },
+  { packet: 'Offer / Answer / IceCandidate', channel: 'WebSocket signaling', payload: 'Relays WebRTC setup messages for the Emscripten peer connection bridge' },
+  { packet: 'ReplicationPacket', channel: 'Native WebSocket', payload: 'Native transport sends serialized replication packets through the server relay' },
+  { packet: 'Transform / animation / material packets', channel: 'Emscripten WebRTC DataChannel', payload: 'Browser bridge sends target-enabled NetEmitMask updates when tracked values change' },
+  { packet: 'ApplyImpulseRpc', channel: 'ReplicationPacket', payload: 'Carries an impulse request through the active target transport; it is not a separate signaling message' },
 ];

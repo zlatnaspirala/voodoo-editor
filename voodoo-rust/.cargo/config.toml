@@ -1,18 +1,6 @@
-[target.wasm32-unknown-emscripten]
-linker = "em++"
-rustflags = [
-    "-C", "target-feature=+simd128",
-    "-C", "link-arg=--use-port=emdawnwebgpu",
-    "-C", "link-arg=-sMIN_WEBGL_VERSION=2",
-    "-C", "link-arg=-sMAX_WEBGL_VERSION=2",
-    "-C", "link-arg=-sFULL_ES3=1",
-    "-C", "link-arg=-sALLOW_MEMORY_GROWTH=1",
-    "-C", "link-arg=-sINITIAL_MEMORY=134217728",
-    "-C", "link-arg=-sMAXIMUM_MEMORY=2147483648",
-    "-C", "link-arg=-sEXPORTED_RUNTIME_METHODS=['ccall','cwrap']",
-    "-C", "link-arg=--shell-file=web/shell.html",
-    "-C", "link-arg=--preload-file=assets@/assets",
-]
+[build]
+target-dir = "target"
+
 
 # Raspberry Pi 4 / Pi 5 (64-bit ARM64 Raspberry Pi OS Bookworm/Trixie)
 [target.aarch64-unknown-linux-gnu]
@@ -26,5 +14,3 @@ linker = "arm-linux-gnueabihf-gcc"
 [target.x86_64-unknown-freebsd]
 linker = "clang"
 
-[env]
-EMCC_CFLAGS = "-O3 -msimd128 --use-port=emdawnwebgpu -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 -sFULL_ES3=1"

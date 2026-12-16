@@ -41,6 +41,13 @@ if [[ "$MODE" == "--all" ]]; then
     git clone https://github.com/emscripten-core/emsdk.git "$HOME/emsdk"
   fi
   (cd "$HOME/emsdk" && ./emsdk install latest && ./emsdk activate latest)
+  export EMSDK="$HOME/emsdk"
+  # Validate the compiler and LLVM archiver now, not during a later Cargo build.
+  # The build wrapper sources emsdk_env.sh again for every new shell.
+  # shellcheck disable=SC1091
+  source "$EMSDK/emsdk_env.sh"
+  command -v emcc >/dev/null || { echo "[ERROR] emcc is missing from the activated Emscripten SDK." >&2; exit 1; }
+  command -v llvm-ar >/dev/null || { echo "[ERROR] llvm-ar is missing from the activated Emscripten LLVM toolchain." >&2; exit 1; }
 
   if [[ ! -d "$HOME/JoltPhysics" ]]; then
     git clone https://github.com/jrouwe/JoltPhysics.git "$HOME/JoltPhysics"

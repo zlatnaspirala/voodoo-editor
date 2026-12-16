@@ -64,32 +64,43 @@ fn eval_parallax_probe(world_pos: vec3<f32>, refl: vec3<f32>, roughness: f32) ->
 
 @compute @workgroup_size(8, 8, 1)
 fn cs_ssr_hiz(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let dims = textureDimensions(ssr_out);
-    if (gid.x >= dims.x || gid.y >= dims.y) {
-        return;
-    }
-    let coord = vec2<i32>(gid.xy);
-    let uv = (vec2<f32>(gid.xy) + 0.5) / vec2<f32>(dims);
-    let hdr = textureLoad(scene_hdr, coord, 0).rgb;
-    let depth = textureLoad(depth_tex, coord, 0);
+    let dims = textureDimensions(depth_tex);
+    let half_dims = textureDimensions(ssr_out);
+    if (gid.x >= half_dims.x || gid.y >= half_dims.y) { return; }
+    let half_coord = vec2<i32>(gid.xy);
+    let coord = min(gid.xy * 2u + 1u, dims - vec2<u32>(1u));
+    let coord_i = vec2<i32>(coord);
+    let uv = (vec2<f32>(coord) + 0.5) / vec2<f32>(dims);
+    let depth = textureLoad(depth_tex, coord_i, 0);
 
     if (depth >= 0.9999) {
-        textureStore(ssr_out, coord, vec4<f32>(hdr, 1.0));
+        textureStore(ssr_out, half_coord, vec4<f32>(0.0));
         return;
     }
 
-    let nr = textureLoad(normal_rough_tex, coord, 0);
+    let nr = textureLoad(normal_rough_tex, coord_i, 0);
     let n = oct_decode(nr.xy);
     let roughness = nr.z;
     let metallic = nr.w;
+    // Most dielectric pixels contribute almost no reflection. Reject them before
+    // world reconstruction, probe evaluation, motion/history reads, and ray marching.
     let world_pos = reconstruct_world(uv, depth);
     let v = normalize(cam.position_time.xyz - world_pos);
+    let fresnel = pow(clamp(1.0 - max(dot(n, v), 0.0), 0.0, 1.0), 5.0);
+    let refl_weight = mix(0.04, 0.85, metallic) + (1.0 - roughness) * fresnel * 0.6;
+    if (refl_weight <= 0.06) {
+        textureStore(ssr_out, half_coord, vec4<f32>(0.0));
+        return;
+    }
+
     let refl = reflect(-v, n);
 
-    var ssr_col = eval_parallax_probe(world_pos, refl, roughness);
+    // Evaluate the parallax-corrected probe once and reuse it as the SSR fallback.
+    let probe_col = eval_parallax_probe(world_pos, refl, roughness);
+    var ssr_col = probe_col;
     var hit_conf = 0.0;
 
-    if (roughness < 0.65) {
+    if (roughness < 0.65 && refl_weight > 0.10) {
         var ray_pos = world_pos + n * 0.04;
         var previous_uv = uv;
         var ray_step = 0.18;
@@ -98,7 +109,10 @@ fn cs_ssr_hiz(@builtin(global_invocation_id) gid: vec3<u32>) {
         // Hierarchical screen-space ray march. The existing min/max Hi-Z pyramid
         // represents 2x2 full-resolution pixels at mip 0, so mip coordinates
         // are shifted by mip + 1 relative to the full-resolution depth buffer.
-        for (var i = 0; i < 48; i = i + 1) {
+        // Bound the worst-case cost while allowing the hierarchical step size to
+        // cover the screen more quickly. Hi-Z performs coarse rejection before
+        // descending to full-resolution depth, so a larger growth factor is safe.
+        for (var i = 0; i < 32; i = i + 1) {
             ray_pos += refl * ray_step;
             let clip = cam.view_proj * vec4<f32>(ray_pos, 1.0);
             if (clip.w <= 0.001) { break; }
@@ -146,24 +160,21 @@ fn cs_ssr_hiz(@builtin(global_invocation_id) gid: vec3<u32>) {
             }
 
             previous_uv = r_uv;
-            ray_step = min(ray_step * select(1.25, 1.05, possible_hit), 0.9);
+            ray_step = min(ray_step * select(1.25, 1.12, possible_hit), 0.9);
         }
     }
 
-    let fresnel = pow(clamp(1.0 - max(dot(n, v), 0.0), 0.0, 1.0), 5.0);
-    let refl_weight = mix(0.04, 0.85, metallic) + (1.0 - roughness) * fresnel * 0.6;
-    let probe_col = eval_parallax_probe(world_pos, refl, roughness);
     let current_refl = mix(probe_col, ssr_col, hit_conf);
 
     // Temporal Reprojection with Motion Vectors
-    let vel = textureLoad(motion_tex, coord, 0).xy;
+    let vel = textureLoad(motion_tex, coord_i, 0).xy;
     let prev_uv = uv - vel;
     var final_refl = current_refl;
     if (prev_uv.x >= 0.0 && prev_uv.x <= 1.0 && prev_uv.y >= 0.0 && prev_uv.y <= 1.0) {
-        let pcoord = clamp(vec2<i32>(prev_uv * vec2<f32>(dims)), vec2<i32>(0), vec2<i32>(dims) - 1);
+        let pcoord = clamp(vec2<i32>(prev_uv * vec2<f32>(half_dims)), vec2<i32>(0), vec2<i32>(half_dims) - 1);
         let hist = textureLoad(history_ssr, pcoord, 0).rgb;
         final_refl = mix(hist, current_refl, 0.25);
     }
 
-    textureStore(ssr_out, coord, vec4<f32>(hdr + final_refl * refl_weight * 0.5, 1.0));
+    textureStore(ssr_out, half_coord, vec4<f32>(final_refl, refl_weight));
 }

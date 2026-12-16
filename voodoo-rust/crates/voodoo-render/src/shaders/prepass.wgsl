@@ -123,6 +123,10 @@ fn material_uv(uv: vec2<f32>, rect: vec4<f32>, transform: vec4<f32>) -> vec2<f32
 }
 
 fn parallax_uv(mat: GpuMaterial, uv: vec2<f32>, view_dir: vec3<f32>, world_normal: vec3<f32>, world_tangent: vec4<f32>) -> vec2<f32> {
+    let displacement_uv = material_uv(uv, mat.displacement_uv, mat.uv_scale_offset);
+    // Explicit gradients keep atlas sampling valid when the material flag varies per fragment.
+    let displacement_dx = dpdx(displacement_uv);
+    let displacement_dy = dpdy(displacement_uv);
     if (mat.extra_texture_flags.z == 0u) {
         return uv;
     }
@@ -130,17 +134,21 @@ fn parallax_uv(mat: GpuMaterial, uv: vec2<f32>, view_dir: vec3<f32>, world_norma
     let t = normalize(world_tangent.xyz - n * dot(n, world_tangent.xyz));
     let b = normalize(cross(n, t)) * world_tangent.w;
     let view_ts = vec3<f32>(dot(view_dir, t), dot(view_dir, b), max(dot(view_dir, n), 0.15));
-    let height = textureSample(material_atlas_tex, material_atlas_sampler,
-        material_uv(uv, mat.displacement_uv, mat.uv_scale_offset)).r;
+    let height = textureSampleGrad(material_atlas_tex, material_atlas_sampler,
+        displacement_uv, displacement_dx, displacement_dy).r;
     return uv - (view_ts.xy / view_ts.z) * ((height - 0.5) * 0.035);
 }
 
 fn mapped_normal(mat: GpuMaterial, uv: vec2<f32>, world_normal: vec3<f32>, world_tangent: vec4<f32>) -> vec3<f32> {
+    let normal_uv = material_uv(uv, mat.normal_uv, mat.uv_scale_offset);
+    // Derivatives are evaluated before the potentially non-uniform texture flag branch.
+    let normal_dx = dpdx(normal_uv);
+    let normal_dy = dpdy(normal_uv);
     if (mat.texture_flags.y == 0u) {
         return normalize(world_normal);
     }
-    var tangent_normal = textureSample(material_atlas_tex, material_atlas_sampler,
-        material_uv(uv, mat.normal_uv, mat.uv_scale_offset)).xyz * 2.0 - 1.0;
+    var tangent_normal = textureSampleGrad(material_atlas_tex, material_atlas_sampler,
+        normal_uv, normal_dx, normal_dy).xyz * 2.0 - 1.0;
     if (mat.extra_texture_flags.w != 0u) {
         tangent_normal.y = -tangent_normal.y;
     }
@@ -216,21 +224,35 @@ fn fs_main(in: VsOut) -> FsOut {
     let material_coord = parallax_uv(mat, in.uv, view_dir, in.world_normal, in.world_tangent);
     let mapped_n = mapped_normal(mat, material_coord, in.world_normal, in.world_tangent);
     let oct_n = oct_encode(mapped_n);
+
+    // Compute explicit atlas gradients outside material-flag branches. Material IDs and
+    // texture flags can differ between neighboring fragments, so implicit-derivative
+    // textureSample() is not valid in those branches.
+    let orm_uv = material_uv(material_coord, mat.orm_uv, mat.uv_scale_offset);
+    let roughness_uv = material_uv(material_coord, mat.roughness_uv, mat.uv_scale_offset);
+    let metallic_uv = material_uv(material_coord, mat.metallic_uv, mat.uv_scale_offset);
+    let orm_dx = dpdx(orm_uv);
+    let orm_dy = dpdy(orm_uv);
+    let roughness_dx = dpdx(roughness_uv);
+    let roughness_dy = dpdy(roughness_uv);
+    let metallic_dx = dpdx(metallic_uv);
+    let metallic_dy = dpdy(metallic_uv);
+
     var roughness = mat.metallic_roughness_trans_pad.y;
     var metallic = mat.metallic_roughness_trans_pad.x;
     if (mat.extra_texture_flags.y != 0u) {
-        let orm = textureSample(material_atlas_tex, material_atlas_sampler,
-            material_uv(material_coord, mat.orm_uv, mat.uv_scale_offset));
+        let orm = textureSampleGrad(material_atlas_tex, material_atlas_sampler,
+            orm_uv, orm_dx, orm_dy);
         roughness *= orm.g;
         metallic *= orm.b;
     }
     if (mat.texture_flags.z != 0u) {
-        roughness *= textureSample(material_atlas_tex, material_atlas_sampler,
-            material_uv(material_coord, mat.roughness_uv, mat.uv_scale_offset)).r;
+        roughness *= textureSampleGrad(material_atlas_tex, material_atlas_sampler,
+            roughness_uv, roughness_dx, roughness_dy).r;
     }
     if (mat.texture_flags.w != 0u) {
-        metallic *= textureSample(material_atlas_tex, material_atlas_sampler,
-            material_uv(material_coord, mat.metallic_uv, mat.uv_scale_offset)).r;
+        metallic *= textureSampleGrad(material_atlas_tex, material_atlas_sampler,
+            metallic_uv, metallic_dx, metallic_dy).r;
     }
     roughness = clamp(roughness, 0.04, 1.0);
     metallic = clamp(metallic, 0.0, 1.0);

@@ -5,9 +5,12 @@
 #include <webgpu/webgpu.h>
 #include "webgl2_backend.hpp"
 #include <vector>
+#include <algorithm>
 #include <unordered_map>
+#include <unordered_set>
 #include <cstring>
 #include <string>
+#include <sstream>
 
 struct VoodooEmdawnCtx {
     bool use_webgl2 = false;
@@ -34,8 +37,39 @@ struct VoodooEmdawnCtx {
     std::unordered_map<uint64_t, WGPURenderPipeline> rpipes;
     std::unordered_map<uint64_t, WGPUCommandEncoder> encoders;
     std::unordered_map<uint64_t, WGPURenderPassEncoder> rpasses;
+    std::unordered_set<uint64_t> render_pass_pipeline_bound;
+    std::unordered_set<uint64_t> render_pass_missing_pipeline_warned;
     std::unordered_map<uint64_t, WGPUComputePassEncoder> cpasses;
 };
+
+struct VoodooValidationScopeWait {
+    bool done = false;
+    bool failed = false;
+    std::string message;
+};
+
+static bool pop_validation_error_scope(WGPUDevice device, std::string* out_message) {
+    VoodooValidationScopeWait wait;
+    WGPUPopErrorScopeCallbackInfo callback = {};
+    callback.mode = WGPUCallbackMode_AllowSpontaneous;
+    callback.userdata1 = &wait;
+    callback.callback = [](WGPUPopErrorScopeStatus status, WGPUErrorType type,
+                           WGPUStringView message, void* userdata1, void*) {
+        auto* result = static_cast<VoodooValidationScopeWait*>(userdata1);
+        result->failed = status != WGPUPopErrorScopeStatus_Success
+            || type != WGPUErrorType_NoError;
+        if (message.data && message.length > 0) {
+            result->message.assign(message.data, message.length);
+        }
+        result->done = true;
+    };
+    wgpuDevicePopErrorScope(device, callback);
+    while (!wait.done) { emscripten_sleep(1); }
+    if (wait.failed && out_message) {
+        *out_message = wait.message.empty() ? "WebGPU validation error" : wait.message;
+    }
+    return wait.failed;
+}
 
 static WGPUTextureFormat map_tex_fmt(uint32_t f) {
     switch (f) {
@@ -47,6 +81,7 @@ static WGPUTextureFormat map_tex_fmt(uint32_t f) {
         case 5: return WGPUTextureFormat_RG32Float;
         case 6: return WGPUTextureFormat_R32Float;
         case 7: return WGPUTextureFormat_Depth32Float;
+        case 8: return WGPUTextureFormat_BGRA8Unorm;
         default: return WGPUTextureFormat_RGBA8Unorm;
     }
 }
@@ -206,7 +241,13 @@ VoodooEmdawnCtx* voodoo_emdawn_create(const char* canvas_selector, uint32_t widt
         out_caps->indirect_draw_supported = true;
         out_caps->storage_buffers_in_vertex = true;
         out_caps->is_webgl2 = false;
-        out_caps->surface_format = (ctx->surface_format == WGPUTextureFormat_RGBA8UnormSrgb) ? 1 : 0;
+        switch (ctx->surface_format) {
+            case WGPUTextureFormat_RGBA8UnormSrgb: out_caps->surface_format = 1; break;
+            case WGPUTextureFormat_RGBA8Unorm: out_caps->surface_format = 2; break;
+            case WGPUTextureFormat_BGRA8Unorm: out_caps->surface_format = 8; break;
+            case WGPUTextureFormat_BGRA8UnormSrgb:
+            default: out_caps->surface_format = 0; break;
+        }
     }
     EM_ASM({
         window.__VOODOO_ACTIVE_BACKEND = "WebGPU (emdawnwebgpu)";
@@ -390,18 +431,102 @@ uint64_t voodoo_emdawn_create_sampler(VoodooEmdawnCtx* ctx, uint32_t mag, uint32
     return id;
 }
 
-uint64_t voodoo_emdawn_create_shader_wgsl(VoodooEmdawnCtx* ctx, const char* wgsl_ptr, uint32_t wgsl_len) {
+struct VoodooCompilationInfoWait {
+    bool done = false;
+    bool succeeded = false;
+    std::string message;
+};
+
+static std::string get_shader_compilation_messages(WGPUShaderModule shader) {
+    VoodooCompilationInfoWait wait;
+    WGPUCompilationInfoCallbackInfo callback = {};
+    callback.mode = WGPUCallbackMode_AllowSpontaneous;
+    callback.userdata1 = &wait;
+    callback.callback = [](WGPUCompilationInfoRequestStatus status,
+                           const WGPUCompilationInfo* info,
+                           void* userdata1, void*) {
+        auto* result = static_cast<VoodooCompilationInfoWait*>(userdata1);
+        result->succeeded = status == WGPUCompilationInfoRequestStatus_Success;
+        if (!result->succeeded || !info) {
+            result->message = "WebGPU getCompilationInfo() did not complete successfully";
+            result->done = true;
+            return;
+        }
+
+        std::ostringstream output;
+        for (size_t i = 0; i < info->messageCount; ++i) {
+            const auto& message = info->messages[i];
+            if (!message.message.data) continue;
+
+            if (output.tellp() > 0) output << "\n";
+            if (message.lineNum > 0) {
+                output << "line " << message.lineNum;
+                if (message.linePos > 0) output << ":" << message.linePos;
+                output << ": ";
+            }
+            output.write(
+                message.message.data,
+                static_cast<std::streamsize>(message.message.length)
+            );
+        }
+        result->message = output.str();
+        result->done = true;
+    };
+
+    wgpuShaderModuleGetCompilationInfo(shader, callback);
+    while (!wait.done) { emscripten_sleep(1); }
+    return wait.message;
+}
+
+static void write_shader_error(char* buffer, uint32_t capacity, const std::string& message) {
+    if (!buffer || capacity == 0) return;
+    const size_t count = std::min<size_t>(message.size(), capacity - 1);
+    if (count > 0) std::memcpy(buffer, message.data(), count);
+    buffer[count] = '\0';
+}
+
+uint64_t voodoo_emdawn_create_shader_wgsl(
+    VoodooEmdawnCtx* ctx,
+    const char* wgsl_ptr,
+    uint32_t wgsl_len,
+    char* error_buffer,
+    uint32_t error_buffer_capacity
+) {
+    if (error_buffer && error_buffer_capacity > 0) error_buffer[0] = '\0';
     if (ctx->use_webgl2) {
-        // In WebGL2 mode, Rust compiles WGSL -> GLSL ES 3.00 per pipeline via naga
+        // In WebGL2 mode, Rust compiles WGSL -> GLSL ES 3.00 per pipeline via naga.
         return ctx->next_id++;
     }
+
+    wgpuDevicePushErrorScope(ctx->device, WGPUErrorFilter_Validation);
     WGPUShaderSourceWGSL wgsl_src = {};
     wgsl_src.chain.sType = WGPUSType_ShaderSourceWGSL;
     wgsl_src.code = { wgsl_ptr, wgsl_len };
     WGPUShaderModuleDescriptor desc = {};
     desc.nextInChain = &wgsl_src.chain;
+    WGPUShaderModule shader = wgpuDeviceCreateShaderModule(ctx->device, &desc);
+
+    std::string validation_error;
+    const bool validation_failed = pop_validation_error_scope(ctx->device, &validation_error);
+    if (validation_failed || !shader) {
+        std::string diagnostic;
+        if (shader) {
+            diagnostic = get_shader_compilation_messages(shader);
+            wgpuShaderModuleRelease(shader);
+        }
+        if (!validation_error.empty()) {
+            if (!diagnostic.empty()) diagnostic += "\n";
+            diagnostic += "WebGPU validation: " + validation_error;
+        }
+        if (diagnostic.empty()) {
+            diagnostic = "WebGPU rejected the WGSL shader module without a compilation message";
+        }
+        write_shader_error(error_buffer, error_buffer_capacity, diagnostic);
+        return 0;
+    }
+
     uint64_t id = ctx->next_id++;
-    ctx->shaders[id] = wgpuDeviceCreateShaderModule(ctx->device, &desc);
+    ctx->shaders[id] = shader;
     return id;
 }
 
@@ -500,23 +625,54 @@ void voodoo_emdawn_destroy_bg(VoodooEmdawnCtx* ctx, uint64_t bg_id) {
     if (it != ctx->bgs.end()) { wgpuBindGroupRelease(it->second); ctx->bgs.erase(it); }
 }
 
-uint64_t voodoo_emdawn_create_compute_pipeline(VoodooEmdawnCtx* ctx, const uint64_t* bgl_ids, uint32_t bgl_count, uint64_t shader_id, const char* entry_ptr, uint32_t entry_len) {
-    if (ctx->use_webgl2) {
-        return 0;
+uint64_t voodoo_emdawn_create_compute_pipeline(VoodooEmdawnCtx* ctx, const uint64_t* bgl_ids, uint32_t bgl_count, uint64_t shader_id, const char* entry_ptr, uint32_t entry_len, char* error_buffer, uint32_t error_buffer_capacity) {
+    if (error_buffer && error_buffer_capacity > 0) error_buffer[0] = '\0';
+    if (ctx->use_webgl2) { write_shader_error(error_buffer, error_buffer_capacity, "Compute pipelines are unavailable on WebGL2"); return 0; }
+    const auto shader_it = ctx->shaders.find(shader_id);
+    if (shader_id == 0 || shader_it == ctx->shaders.end() || !shader_it->second) {
+        write_shader_error(error_buffer, error_buffer_capacity, "Compute pipeline references an invalid shader ID"); return 0;
     }
+
     std::vector<WGPUBindGroupLayout> bgls(bgl_count);
-    for (uint32_t i = 0; i < bgl_count; ++i) bgls[i] = ctx->bgls[bgl_ids[i]];
+    for (uint32_t i = 0; i < bgl_count; ++i) {
+        const auto layout_it = ctx->bgls.find(bgl_ids[i]);
+        if (layout_it == ctx->bgls.end() || !layout_it->second) {
+            write_shader_error(error_buffer, error_buffer_capacity, "Compute pipeline references an invalid bind-group layout ID"); return 0;
+        }
+        bgls[i] = layout_it->second;
+    }
+
+    // Pipeline validation is asynchronous in WebGPU. Capture it here so the
+    // renderer can safely fall back to the standard culling pipeline.
+    wgpuDevicePushErrorScope(ctx->device, WGPUErrorFilter_Validation);
     WGPUPipelineLayoutDescriptor pld = {};
     pld.bindGroupLayoutCount = bgl_count;
     pld.bindGroupLayouts = bgls.data();
     WGPUPipelineLayout pl = wgpuDeviceCreatePipelineLayout(ctx->device, &pld);
+    if (!pl) {
+        std::string validation_error;
+        pop_validation_error_scope(ctx->device, &validation_error);
+        write_shader_error(error_buffer, error_buffer_capacity, validation_error.empty() ? "WebGPU rejected the compute pipeline layout" : validation_error);
+        return 0;
+    }
 
     WGPUComputePipelineDescriptor desc = {};
     desc.layout = pl;
-    desc.compute.module = ctx->shaders[shader_id];
+    desc.compute.module = shader_it->second;
     desc.compute.entryPoint = { entry_ptr, entry_len };
+    WGPUComputePipeline pipeline = wgpuDeviceCreateComputePipeline(ctx->device, &desc);
+
+    std::string validation_error;
+    const bool validation_failed = pop_validation_error_scope(ctx->device, &validation_error);
+    if (validation_failed || !pipeline) {
+        if (pipeline) wgpuComputePipelineRelease(pipeline);
+        wgpuPipelineLayoutRelease(pl);
+        write_shader_error(error_buffer, error_buffer_capacity, validation_error.empty() ? "WebGPU rejected the compute pipeline" : validation_error);
+        return 0;
+    }
+
     uint64_t id = ctx->next_id++;
-    ctx->cpipes[id] = wgpuDeviceCreateComputePipeline(ctx->device, &desc);
+    ctx->cpipes[id] = pipeline;
     wgpuPipelineLayoutRelease(pl);
     return id;
 }
@@ -552,6 +708,7 @@ uint64_t voodoo_emdawn_create_render_pipeline_glsl(
 
 uint64_t voodoo_emdawn_create_render_pipeline(
     VoodooEmdawnCtx* ctx,
+    const char* label,
     const uint64_t* bgl_ids,
     uint32_t bgl_count,
     uint64_t vs_id,
@@ -565,17 +722,48 @@ uint64_t voodoo_emdawn_create_render_pipeline(
     int32_t depth_format,
     bool depth_write,
     uint32_t depth_compare,
-    uint32_t cull_mode
+    uint32_t cull_mode,
+    char* error_buffer,
+    uint32_t error_buffer_capacity
 ) {
-    if (ctx->use_webgl2) {
-        return 0;
+    if (error_buffer && error_buffer_capacity > 0) error_buffer[0] = '\0';
+    if (ctx->use_webgl2) { write_shader_error(error_buffer, error_buffer_capacity, "WGSL render pipelines are unavailable on WebGL2"); return 0; }
+    // Never use unordered_map::operator[] for GPU resources: an unknown ID
+    // would silently insert a null handle and produce an invalid JS descriptor.
+    const auto vs_it = ctx->shaders.find(vs_id);
+    if (vs_id == 0 || vs_it == ctx->shaders.end() || !vs_it->second) {
+        write_shader_error(error_buffer, error_buffer_capacity, "Render pipeline references an invalid vertex shader ID"); return 0;
     }
+    auto fs_it = ctx->shaders.end();
+    if (fs_id != 0) {
+        fs_it = ctx->shaders.find(fs_id);
+        if (fs_it == ctx->shaders.end() || !fs_it->second || fs_entry == nullptr) {
+            write_shader_error(error_buffer, error_buffer_capacity, "Render pipeline references an invalid fragment shader ID or entry point"); return 0;
+        }
+    }
+
     std::vector<WGPUBindGroupLayout> bgls(bgl_count);
-    for (uint32_t i = 0; i < bgl_count; ++i) bgls[i] = ctx->bgls[bgl_ids[i]];
+    for (uint32_t i = 0; i < bgl_count; ++i) {
+        const auto layout_it = ctx->bgls.find(bgl_ids[i]);
+        if (layout_it == ctx->bgls.end() || !layout_it->second) {
+            write_shader_error(error_buffer, error_buffer_capacity, "Render pipeline references an invalid bind-group layout ID"); return 0;
+        }
+        bgls[i] = layout_it->second;
+    }
+    // Capture both layout and pipeline validation so a bad shader/pipeline
+    // returns a null native ID instead of leaking an invalid object to Rust.
+    wgpuDevicePushErrorScope(ctx->device, WGPUErrorFilter_Validation);
     WGPUPipelineLayoutDescriptor pld = {};
+    pld.label = { label, std::strlen(label) };
     pld.bindGroupLayoutCount = bgl_count;
     pld.bindGroupLayouts = bgls.data();
     WGPUPipelineLayout pl = wgpuDeviceCreatePipelineLayout(ctx->device, &pld);
+    if (!pl) {
+        std::string validation_error;
+        pop_validation_error_scope(ctx->device, &validation_error);
+        write_shader_error(error_buffer, error_buffer_capacity, validation_error.empty() ? "WebGPU rejected the render pipeline layout" : validation_error);
+        return 0;
+    }
 
     std::vector<WGPUVertexAttribute> attrs;
     std::vector<WGPUVertexBufferLayout> vbls;
@@ -626,15 +814,16 @@ uint64_t voodoo_emdawn_create_render_pipeline(
     }
 
     WGPURenderPipelineDescriptor desc = {};
+    desc.label = { label, std::strlen(label) };
     desc.layout = pl;
-    desc.vertex.module = ctx->shaders[vs_id];
+    desc.vertex.module = vs_it->second;
     desc.vertex.entryPoint = { vs_entry, std::strlen(vs_entry) };
     desc.vertex.bufferCount = vbls.size();
     desc.vertex.buffers = vbls.data();
 
     WGPUFragmentState frag = {};
     if (fs_id != 0 && fs_entry != nullptr) {
-        frag.module = ctx->shaders[fs_id];
+        frag.module = fs_it->second;
         frag.entryPoint = { fs_entry, std::strlen(fs_entry) };
         frag.targetCount = targets.size();
         frag.targets = targets.data();
@@ -644,6 +833,11 @@ uint64_t voodoo_emdawn_create_render_pipeline(
     desc.primitive.topology = WGPUPrimitiveTopology_TriangleList;
     desc.primitive.frontFace = WGPUFrontFace_CCW;
     desc.primitive.cullMode = cull_mode == 1 ? WGPUCullMode_Front : (cull_mode == 2 ? WGPUCullMode_Back : WGPUCullMode_None);
+    // Zero-initialized C descriptors default count to 0, which is invalid in WebGPU.
+    // Voodoo currently uses single-sample render targets; MSAA can be added explicitly later.
+    desc.multisample.count = 1;
+    desc.multisample.mask = 0xFFFFFFFFu;
+    desc.multisample.alphaToCoverageEnabled = false;
 
     WGPUDepthStencilState ds = {};
     if (depth_format >= 0) {
@@ -653,8 +847,18 @@ uint64_t voodoo_emdawn_create_render_pipeline(
         desc.depthStencil = &ds;
     }
 
+    WGPURenderPipeline pipeline = wgpuDeviceCreateRenderPipeline(ctx->device, &desc);
+    std::string validation_error;
+    const bool validation_failed = pop_validation_error_scope(ctx->device, &validation_error);
+    if (validation_failed || !pipeline) {
+        if (pipeline) wgpuRenderPipelineRelease(pipeline);
+        wgpuPipelineLayoutRelease(pl);
+        write_shader_error(error_buffer, error_buffer_capacity, validation_error.empty() ? "WebGPU rejected the render pipeline" : validation_error);
+        return 0;
+    }
+
     uint64_t id = ctx->next_id++;
-    ctx->rpipes[id] = wgpuDeviceCreateRenderPipeline(ctx->device, &desc);
+    ctx->rpipes[id] = pipeline;
     wgpuPipelineLayoutRelease(pl);
     return id;
 }
@@ -700,6 +904,9 @@ uint64_t voodoo_emdawn_begin_render_pass(VoodooEmdawnCtx* ctx, uint64_t enc_id, 
     std::vector<WGPURenderPassColorAttachment> catts(color_count);
     for (uint32_t i = 0; i < color_count; ++i) {
         catts[i] = {};
+        // Zero-initialization makes depthSlice == 0, which WebGPU interprets
+        // as a 3D texture slice. These attachments are ordinary 2D views.
+        catts[i].depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
         catts[i].view = ctx->views[color_views[i]];
         catts[i].loadOp = (load_store_flags[i] & 1) ? WGPULoadOp_Clear : WGPULoadOp_Load;
         catts[i].storeOp = (load_store_flags[i] & 2) ? WGPUStoreOp_Store : WGPUStoreOp_Discard;
@@ -723,7 +930,16 @@ uint64_t voodoo_emdawn_begin_render_pass(VoodooEmdawnCtx* ctx, uint64_t enc_id, 
 
 void voodoo_emdawn_rp_set_pipeline(VoodooEmdawnCtx* ctx, uint64_t rp_id, uint64_t pipe_id) {
     if (ctx->use_webgl2) { ctx->gl2.rp_set_pipeline(rp_id, pipe_id); return; }
-    wgpuRenderPassEncoderSetPipeline(ctx->rpasses[rp_id], ctx->rpipes[pipe_id]);
+    const auto pass_it = ctx->rpasses.find(rp_id);
+    const auto pipeline_it = ctx->rpipes.find(pipe_id);
+    if (pass_it == ctx->rpasses.end() || !pass_it->second
+        || pipeline_it == ctx->rpipes.end() || !pipeline_it->second) {
+        ctx->render_pass_pipeline_bound.erase(rp_id);
+        return;
+    }
+    wgpuRenderPassEncoderSetPipeline(pass_it->second, pipeline_it->second);
+    ctx->render_pass_pipeline_bound.insert(rp_id);
+    ctx->render_pass_missing_pipeline_warned.erase(rp_id);
 }
 void voodoo_emdawn_rp_set_bg(VoodooEmdawnCtx* ctx, uint64_t rp_id, uint32_t slot, uint64_t bg_id) {
     if (ctx->use_webgl2) { ctx->gl2.rp_set_bg(rp_id, slot, bg_id); return; }
@@ -760,7 +976,16 @@ void voodoo_emdawn_rp_draw_indexed(VoodooEmdawnCtx* ctx, uint64_t rp_id, uint32_
 }
 void voodoo_emdawn_rp_draw_indexed_indirect(VoodooEmdawnCtx* ctx, uint64_t rp_id, uint64_t buf_id, uint64_t offset) {
     if (ctx->use_webgl2) return;
-    wgpuRenderPassEncoderDrawIndexedIndirect(ctx->rpasses[rp_id], ctx->buffers[buf_id], offset);
+    const auto pass_it = ctx->rpasses.find(rp_id);
+    const auto buffer_it = ctx->buffers.find(buf_id);
+    if (pass_it == ctx->rpasses.end() || !pass_it->second || buffer_it == ctx->buffers.end() || !buffer_it->second) return;
+    if (ctx->render_pass_pipeline_bound.find(rp_id) == ctx->render_pass_pipeline_bound.end()) {
+        if (ctx->render_pass_missing_pipeline_warned.insert(rp_id).second) {
+            EM_ASM({ console.warn("[Voodoo RHI] Skipping indexed-indirect draw: no valid render pipeline is bound."); });
+        }
+        return;
+    }
+    wgpuRenderPassEncoderDrawIndexedIndirect(pass_it->second, buffer_it->second, offset);
 }
 void voodoo_emdawn_rp_end(VoodooEmdawnCtx* ctx, uint64_t rp_id) {
     if (ctx->use_webgl2) {
@@ -771,6 +996,8 @@ void voodoo_emdawn_rp_end(VoodooEmdawnCtx* ctx, uint64_t rp_id) {
     wgpuRenderPassEncoderEnd(ctx->rpasses[rp_id]);
     wgpuRenderPassEncoderRelease(ctx->rpasses[rp_id]);
     ctx->rpasses.erase(rp_id);
+    ctx->render_pass_pipeline_bound.erase(rp_id);
+    ctx->render_pass_missing_pipeline_warned.erase(rp_id);
 }
 
 uint64_t voodoo_emdawn_begin_compute_pass(VoodooEmdawnCtx* ctx, uint64_t enc_id) {
@@ -781,7 +1008,13 @@ uint64_t voodoo_emdawn_begin_compute_pass(VoodooEmdawnCtx* ctx, uint64_t enc_id)
 }
 void voodoo_emdawn_cp_set_pipeline(VoodooEmdawnCtx* ctx, uint64_t cp_id, uint64_t pipe_id) {
     if (ctx->use_webgl2) return;
-    wgpuComputePassEncoderSetPipeline(ctx->cpasses[cp_id], ctx->cpipes[pipe_id]);
+    const auto pass_it = ctx->cpasses.find(cp_id);
+    const auto pipeline_it = ctx->cpipes.find(pipe_id);
+    if (pass_it == ctx->cpasses.end() || !pass_it->second
+        || pipeline_it == ctx->cpipes.end() || !pipeline_it->second) {
+        return;
+    }
+    wgpuComputePassEncoderSetPipeline(pass_it->second, pipeline_it->second);
 }
 void voodoo_emdawn_cp_set_bg(VoodooEmdawnCtx* ctx, uint64_t cp_id, uint32_t slot, uint64_t bg_id) {
     if (ctx->use_webgl2) return;
