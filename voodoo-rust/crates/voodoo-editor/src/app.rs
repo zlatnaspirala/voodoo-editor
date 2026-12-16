@@ -6984,7 +6984,7 @@ impl VoodooEditorApp {
             mesh_geometries: saved_mesh_geometries,
             lights: unlinked_lights,
             probes: self.scene.probes.values().copied().collect(),
-            shader_graph: self.node_canvas.project_shader_graph().clone(),
+            shader_graph: serde_json::to_value(self.node_canvas.project_shader_graph()).unwrap_or(serde_json::Value::Null),
             script_graph: self.node_canvas.script_graph.clone(),
             script_variables: self.node_canvas.script_variables.clone(),
             next_script_variable_id: self.node_canvas.next_script_variable_id,
@@ -7338,7 +7338,9 @@ impl VoodooEditorApp {
             CullModeKind::LodBuckets
         };
 
-        self.node_canvas.set_shader_graph(doc.shader_graph.clone());
+        let shader_graph = serde_json::from_value(doc.shader_graph.clone())
+            .unwrap_or_else(|_| self.node_canvas.project_shader_graph().clone());
+        self.node_canvas.set_shader_graph(shader_graph);
         self.node_canvas.set_script_graph(doc.script_graph.clone());
         self.node_canvas.set_script_variables(
             doc.script_variables.clone(),
