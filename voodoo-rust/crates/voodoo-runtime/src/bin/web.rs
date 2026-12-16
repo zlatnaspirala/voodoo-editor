@@ -1,15 +1,19 @@
 //! Standalone Emscripten game-runtime entry point.
-//!
-//! This binary owns runtime systems only. It does not import the editor app,
-//! egui, winit, editor project panels, or packaging code. Project loading and
-//! gameplay host registration are intentionally left for the next extraction
-//! from the editor's current application composition root.
+ //!
+ //! This binary owns runtime systems only. It does not import the editor app,
+ //! egui, winit, editor project panels, or packaging code.
 
 #[cfg(target_os = "emscripten")]
 mod web {
+    use std::collections::HashMap;
     use std::ffi::c_void;
 
-    use voodoo_runtime::{core::Scene, render::VoodooRenderer, rhi::RhiDevice};
+    use glam::Vec3;
+    use voodoo_core::{ProjectionMode, Scene, Transform};
+    use voodoo_gltf::{create_box, create_icosphere, create_plane, PbrMaterialAsset};
+    use voodoo_render::VoodooRenderer;
+    use voodoo_rhi::RhiDevice;
+    use voodoo_runtime::project::{SavedPrimitiveKind, SavedProjectFile};
     use voodoo_rhi_emdawn::EmdawnRhiDevice;
 
     unsafe extern "C" {
@@ -20,6 +24,155 @@ mod web {
             simulate_infinite_loop: i32,
         );
         fn emscripten_get_now() -> f64;
+    }
+
+    const PROJECT_PATH: &str = "/projects/voodoo-runtime-project.json";
+
+    fn load_project(
+        rhi: &mut dyn RhiDevice,
+        renderer: &mut VoodooRenderer,
+    ) -> Result<Scene, String> {
+        let json = std::fs::read_to_string(PROJECT_PATH)
+            .map_err(|error| format!("Could not read packaged project {PROJECT_PATH}: {error}"))?;
+        let doc = SavedProjectFile::from_json(&json)?;
+
+        let mut scene = Scene::new();
+        scene.entities.clear();
+        scene.transforms = voodoo_core::TransformPool::new();
+        scene.instances.clear();
+        scene.lights.clear();
+        scene.probes.clear();
+        scene.water = None;
+        scene.water_entity = None;
+
+        for light in &doc.lights {
+            scene.lights.insert(*light);
+        }
+        for probe in &doc.probes {
+            scene.probes.insert(*probe);
+        }
+
+        let buckets: Vec<_> = doc.mesh_geometries.iter().cloned()
+            .map(|geometry| geometry.into_bucket()).collect();
+        let mut uploaded_meshes = HashMap::new();
+        let mut entities_by_name = HashMap::new();
+
+        for saved in &doc.entities {
+            let entity = if saved.primitive == SavedPrimitiveKind::PlanarWater {
+                let mut water = saved.water.unwrap_or_default();
+                water.height = saved.transform.translation.y;
+                water.enabled = saved.active;
+                let entity = scene.spawn_water_plane(water);
+                scene.transforms.set_local(entity, saved.transform);
+                entity
+            } else if saved.primitive == SavedPrimitiveKind::Light || saved.light.is_some() {
+                let light = saved.light.unwrap_or_default();
+                let entity = scene.spawn_light(saved.name.clone(), light);
+                scene.transforms.set_local(entity, saved.transform);
+                entity
+            } else {
+                scene.spawn_entity(saved.name.clone(), saved.transform, None)
+            };
+
+            if let Some(meta) = scene.entities.get_mut(entity) {
+                meta.name = saved.name.clone();
+                meta.active = saved.active;
+            }
+            entities_by_name.insert(saved.name.clone(), entity);
+
+            for slot in &saved.mesh_slots {
+                let Some(bucket) = buckets.get(slot.geometry_index) else {
+                    return Err(format!(
+                        "Entity '{}' references missing mesh geometry {}",
+                        saved.name, slot.geometry_index
+                    ));
+                };
+                let mesh = *uploaded_meshes.entry(slot.geometry_index)
+                    .or_insert_with(|| renderer.geometry.push_geometry(bucket));
+                let material_data = slot.material.as_ref().or(saved.material.as_ref());
+                let material = renderer.push_material(rhi, &PbrMaterialAsset {
+                    name: format!("{}_material_{}", saved.name, slot.slot_index),
+                    base_color: material_data.map(|m| m.base_color).unwrap_or([0.8, 0.84, 0.9, 1.0]),
+                    metallic: material_data.map(|m| m.metallic).unwrap_or(0.3),
+                    roughness: material_data.map(|m| m.roughness).unwrap_or(0.35),
+                    emissive: material_data.map(|m| m.emissive).unwrap_or([0.0; 3]),
+                    ior: 1.5,
+                    transmission: 0.0,
+                });
+                scene.attach_mesh(entity, mesh, material, bucket.bounds);
+                if let Some(instance) = scene.instances.last_mut() {
+                    if let Some(anim) = slot.vertex_anim { instance.vertex_anim = anim; }
+                    if let Some(sprite) = slot.sprite { instance.sprite = sprite; }
+                    instance.cast_shadows = slot.cast_shadows;
+                    instance.visible = slot.visible;
+                }
+            }
+
+            if saved.mesh_slots.is_empty() {
+                let geometry = match saved.primitive {
+                    SavedPrimitiveKind::Box => Some(create_box(Vec3::splat(0.5))),
+                    SavedPrimitiveKind::Sphere => Some(create_icosphere(0.5, 2)),
+                    SavedPrimitiveKind::Plane => Some(create_plane(0.5, 1)),
+                    _ => None,
+                };
+                if let Some(bucket) = geometry {
+                    let mesh = renderer.geometry.push_geometry(&bucket);
+                    let material = renderer.push_material(rhi, &PbrMaterialAsset {
+                        name: format!("{}_default", saved.name),
+                        base_color: saved.material.as_ref().map(|m| m.base_color).unwrap_or([0.8, 0.84, 0.9, 1.0]),
+                        metallic: saved.material.as_ref().map(|m| m.metallic).unwrap_or(0.3),
+                        roughness: saved.material.as_ref().map(|m| m.roughness).unwrap_or(0.35),
+                        emissive: saved.material.as_ref().map(|m| m.emissive).unwrap_or([0.0; 3]),
+                        ior: 1.5,
+                        transmission: 0.0,
+                    });
+                    scene.attach_mesh(entity, mesh, material, bucket.bounds);
+                }
+            }
+        }
+
+        for saved in &doc.entities {
+            if let Some(parent_name) = saved.parent_name.as_deref() {
+                if let (Some(&child), Some(&parent)) = (
+                    entities_by_name.get(&saved.name),
+                    entities_by_name.get(parent_name),
+                ) {
+                    scene.set_parent(child, Some(parent));
+                }
+            }
+        }
+        scene.transforms.propagate();
+
+        let target = Vec3::from_array(doc.camera_target);
+        let yaw = doc.camera_yaw;
+        let pitch = doc.camera_pitch;
+        let distance = doc.camera_dist.max(0.1);
+        let offset = Vec3::new(
+            yaw.sin() * pitch.cos(),
+            pitch.sin(),
+            yaw.cos() * pitch.cos(),
+        ) * distance;
+        scene.camera.position = target + offset;
+        scene.camera.forward = (target - scene.camera.position).normalize_or_zero();
+        scene.camera.projection = if doc.camera_mode == 2 {
+            ProjectionMode::Orthographic
+        } else {
+            ProjectionMode::Perspective
+        };
+        scene.camera.ortho_height = doc.ortho_height.max(0.1);
+        renderer.settings.enable_hiz_occlusion = doc.render.enable_hiz_occlusion;
+        renderer.settings.enable_ssr = doc.render.enable_ssr;
+        renderer.settings.enable_contact_shadows = doc.render.enable_contact_shadows;
+        renderer.settings.enable_planar_water = doc.render.enable_planar_water;
+        renderer.settings.enable_postfx = doc.render.enable_postfx;
+        renderer.settings.enable_bloom = doc.render.enable_bloom;
+        renderer.settings.enable_fxaa = doc.render.enable_fxaa;
+        renderer.settings.enable_motion_blur = doc.render.enable_motion_blur;
+        renderer.settings.pcss_softness = doc.render.pcss_softness;
+        renderer.settings.bloom_strength = doc.render.bloom_strength;
+        renderer.settings.motion_blur_strength = doc.render.motion_blur_strength;
+        renderer.settings.exposure = doc.render.exposure;
+        Ok(scene)
     }
 
     struct RuntimeState {
@@ -78,11 +231,17 @@ mod web {
         let mut rhi = EmdawnRhiDevice::new("#canvas", 1280, 720)
             .expect("initialize Voodoo Emscripten RHI");
         let (width, height) = rhi.surface_size();
-        let renderer = VoodooRenderer::new(&mut rhi);
+        let mut renderer = VoodooRenderer::new(&mut rhi);
+        let scene = match load_project(&mut rhi, &mut renderer) {
+            Ok(scene) => scene,
+            Err(error) => {
+                panic!("Voodoo Runtime project startup failed: {error}");
+            }
+        };
         let boxed = Box::new(RuntimeState {
             rhi,
             renderer,
-            scene: Scene::new(),
+            scene,
             last_ms: unsafe { emscripten_get_now() },
             width,
             height,
