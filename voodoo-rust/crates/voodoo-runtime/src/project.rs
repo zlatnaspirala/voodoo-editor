@@ -49,13 +49,6 @@ impl Default for CinematicCameraPath {
 }
 
 
-use serde::{Deserialize, Serialize};
-use voodoo_core::{
-    LightData, ReflectionProbeData, SpriteSheetAnim, Transform, VertexAnimParams, WaterPlaneData,
-};
-use voodoo_graph::{NodeGraph, ScriptNodeKind, ScriptVariable, ShaderNodeKind};
-use voodoo_gltf::geometry::compute_bounds;
-use voodoo_gltf::{GeometryBucket, Meshlet64, PackedVertex};
 
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -337,5 +330,29 @@ impl SavedProjectFile {
     pub fn to_json(&self) -> Result<String, String> {
         serde_json::to_string_pretty(self)
             .map_err(|error| format!("Could not encode Voodoo project JSON: {error}"))
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn legacy_entity_json_remains_compatible() {
+        let json = r#"{
+            "name":"LegacyCube","active":true,
+            "transform":{"translation":[0.0,0.0,0.0],"rotation":[0.0,0.0,0.0,1.0],"scale":[1.0,1.0,1.0]},
+            "primitive":"Box","water":null,"light":null,"material":null,
+            "physics":null,"vertex_anim":null,"sprite":null
+        }"#;
+        let entity: SavedEntity = serde_json::from_str(json).expect("legacy entity should decode");
+        assert!(entity.mesh_slots.is_empty());
+        assert!(entity.material_asset.is_none());
+    }
+
+    #[test]
+    fn project_json_codec_reports_invalid_input() {
+        assert!(SavedProjectFile::from_json("{").is_err());
     }
 }
