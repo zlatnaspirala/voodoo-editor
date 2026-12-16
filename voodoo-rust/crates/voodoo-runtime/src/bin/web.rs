@@ -86,7 +86,7 @@ mod web {
     fn load_project(
         rhi: &mut dyn RhiDevice,
         renderer: &mut VoodooRenderer,
-    ) -> Result<Scene, String> {
+    ) -> Result<(Scene, u8), String> {
         let json = std::fs::read_to_string(PROJECT_PATH)
             .map_err(|error| format!("Could not read packaged project {PROJECT_PATH}: {error}"))?;
         let doc = SavedProjectFile::from_json(&json)?;
@@ -229,7 +229,7 @@ mod web {
         renderer.settings.bloom_strength = doc.render.bloom_strength;
         renderer.settings.motion_blur_strength = doc.render.motion_blur_strength;
         renderer.settings.exposure = doc.render.exposure;
-        Ok(scene)
+        Ok((scene, doc.camera_mode))
     }
 
 
@@ -282,6 +282,9 @@ mod web {
 
     extern "C" fn runtime_wheel(_: c_int, event: *const RuntimeWheelEvent, arg: *mut c_void) -> c_int {
         let state = unsafe { state_from_arg(arg) };
+        if state.camera_mode == 1 {
+            return 0;
+        }
         let event = unsafe { &*event };
         let forward = state.scene.camera.forward.normalize_or_zero();
         state.scene.camera.position += forward * (-(event.delta_y as f32) * 0.01).clamp(-2.0, 2.0);
@@ -304,6 +307,8 @@ mod web {
             "KeyD" | "ArrowRight" => Some(3),
             "KeyQ" => Some(4),
             "KeyE" => Some(5),
+            "ShiftLeft" | "ShiftRight" => Some(6),
+            "Space" => Some(7),
             _ => None,
         };
         if let Some(index) = index {
@@ -360,7 +365,12 @@ mod web {
         cursor_y: f32,
         cursor_initialized: bool,
         look_dragging: bool,
-        keys: [bool; 6],
+        keys: [bool; 8],
+        camera_mode: u8,
+        fps_feet: Vec3,
+        fps_velocity: Vec3,
+        fps_grounded: bool,
+        fps_bob_phase: f32,
     }
 
     /// # Safety
@@ -389,17 +399,65 @@ mod web {
         state.scene.time_sec += dt;
         state.scene.camera.aspect = width as f32 / height as f32;
 
-        // Lightweight free-fly controls: left/right mouse drag to look,
-        // WASD/arrows to move, Q/E for vertical movement, wheel to dolly.
         let forward = state.scene.camera.forward.normalize_or_zero();
-        let right = Vec3::new(forward.z, 0.0, -forward.x).normalize_or_zero();
-        let speed = 6.0 * dt;
-        if state.keys[0] { state.scene.camera.position += forward * speed; }
-        if state.keys[1] { state.scene.camera.position -= forward * speed; }
-        if state.keys[2] { state.scene.camera.position -= right * speed; }
-        if state.keys[3] { state.scene.camera.position += right * speed; }
-        if state.keys[4] { state.scene.camera.position.y -= speed; }
-        if state.keys[5] { state.scene.camera.position.y += speed; }
+        if state.camera_mode == 1 {
+            let yaw_forward = Vec3::new(state.camera_yaw.sin(), 0.0, state.camera_yaw.cos())
+                .normalize_or_zero();
+            let right = yaw_forward.cross(Vec3::Y).normalize_or_zero();
+            let move_x = (state.keys[3] as i8 - state.keys[2] as i8) as f32;
+            let move_z = (state.keys[0] as i8 - state.keys[1] as i8) as f32;
+            let wish_dir = (yaw_forward * move_z + right * move_x).normalize_or_zero();
+            let speed = 6.2 * if state.keys[6] { 1.65 } else { 1.0 };
+            let target_velocity = wish_dir * speed;
+            let acceleration = if state.fps_grounded { 18.0 } else { 5.5 };
+            let blend = (acceleration * dt).clamp(0.0, 1.0);
+            state.fps_velocity.x += (target_velocity.x - state.fps_velocity.x) * blend;
+            state.fps_velocity.z += (target_velocity.z - state.fps_velocity.z) * blend;
+
+            if state.fps_grounded && state.keys[7] {
+                state.fps_velocity.y = 8.0;
+                state.fps_grounded = false;
+            }
+            state.fps_velocity.y -= 21.0 * dt;
+            state.fps_feet += state.fps_velocity * dt;
+            if state.fps_feet.y <= 0.0 {
+                state.fps_feet.y = 0.0;
+                state.fps_velocity.y = 0.0;
+                state.fps_grounded = true;
+            } else {
+                state.fps_grounded = false;
+            }
+
+            let horizontal_speed = state.fps_velocity.x.hypot(state.fps_velocity.z);
+            if state.fps_grounded && horizontal_speed > 0.4 {
+                state.fps_bob_phase += dt * horizontal_speed * 2.1;
+            } else {
+                state.fps_bob_phase *= (1.0 - 10.0 * dt).max(0.0);
+            }
+            let bob = if state.fps_grounded {
+                state.fps_bob_phase.sin() * 0.055
+            } else {
+                0.0
+            };
+            state.scene.camera.position = state.fps_feet + Vec3::Y * (1.72 + bob);
+            state.scene.camera.forward = Vec3::new(
+                state.camera_pitch.cos() * state.camera_yaw.sin(),
+                state.camera_pitch.sin(),
+                state.camera_pitch.cos() * state.camera_yaw.cos(),
+            )
+            .normalize_or_zero();
+        } else {
+            // Free-fly controls: mouse drag to look, WASD/arrows to move,
+            // Q/E vertically, Shift to sprint, and wheel to dolly.
+            let right = Vec3::new(forward.z, 0.0, -forward.x).normalize_or_zero();
+            let speed = 6.0 * dt * if state.keys[6] { 1.65 } else { 1.0 };
+            if state.keys[0] { state.scene.camera.position += forward * speed; }
+            if state.keys[1] { state.scene.camera.position -= forward * speed; }
+            if state.keys[2] { state.scene.camera.position -= right * speed; }
+            if state.keys[3] { state.scene.camera.position += right * speed; }
+            if state.keys[4] { state.scene.camera.position.y -= speed; }
+            if state.keys[5] { state.scene.camera.position.y += speed; }
+        }
 
         let surface_view = match state.rhi.acquire_surface_view() {
             Ok(view) => view,
@@ -423,13 +481,14 @@ mod web {
             .expect("initialize Voodoo Emscripten RHI");
         let (width, height) = rhi.surface_size();
         let mut renderer = VoodooRenderer::new(&mut rhi);
-        let scene = match load_project(&mut rhi, &mut renderer) {
-            Ok(scene) => scene,
+        let (scene, camera_mode) = match load_project(&mut rhi, &mut renderer) {
+            Ok(project) => project,
             Err(error) => {
                 panic!("Voodoo Runtime project startup failed: {error}");
             }
         };
         let forward = scene.camera.forward.normalize_or_zero();
+        let fps_feet = scene.camera.position - Vec3::Y * 1.72;
         let boxed = Box::new(RuntimeState {
             rhi,
             renderer,
@@ -443,7 +502,12 @@ mod web {
             cursor_y: 0.0,
             cursor_initialized: false,
             look_dragging: false,
-            keys: [false; 6],
+            keys: [false; 8],
+            camera_mode,
+            fps_feet,
+            fps_velocity: Vec3::ZERO,
+            fps_grounded: true,
+            fps_bob_phase: 0.0,
         });
         let state_ptr = Box::into_raw(boxed) as *mut c_void;
         register_runtime_input(state_ptr);
