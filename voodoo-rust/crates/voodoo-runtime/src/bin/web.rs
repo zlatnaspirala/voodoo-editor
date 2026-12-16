@@ -6,7 +6,8 @@
 #[cfg(target_os = "emscripten")]
 mod web {
     use std::collections::HashMap;
-    use std::ffi::{c_char, c_int, c_void, CStr};
+    use std::ffi::{c_char, c_int, c_void, CStr, CString};
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     use glam::Vec3;
     use voodoo_core::{ProjectionMode, Scene};
@@ -24,6 +25,7 @@ mod web {
             simulate_infinite_loop: i32,
         );
         fn emscripten_get_now() -> f64;
+        fn emscripten_console_log(message: *const c_char);
         fn emscripten_set_mousemove_callback_on_thread(
             target: *const c_char, user_data: *mut c_void, use_capture: c_int,
             callback: extern "C" fn(c_int, *const RuntimeMouseEvent, *mut c_void) -> c_int,
@@ -232,6 +234,12 @@ mod web {
 
 
     extern "C" fn runtime_mouse_move(_: c_int, event: *const RuntimeMouseEvent, arg: *mut c_void) -> c_int {
+        static MOUSE_MOVE_LOGGED: AtomicBool = AtomicBool::new(false);
+        if !MOUSE_MOVE_LOGGED.swap(true, Ordering::Relaxed) {
+            unsafe {
+                emscripten_console_log(b"VOODOO INPUT: runtime mouse move callback reached\0".as_ptr().cast());
+            }
+        }
         let state = unsafe { state_from_arg(arg) };
         let event = unsafe { &*event };
         let x = event.client_x as f32;
@@ -316,7 +324,13 @@ mod web {
                 emscripten_set_keyup_callback_on_thread(document.as_ptr(), state_ptr, 1, runtime_key_up, std::ptr::null_mut()),
             ];
             for (event, result) in ["canvas mousemove", "canvas mousedown", "canvas mouseup", "canvas wheel", "document keydown", "document keyup"].into_iter().zip(results) {
-                if result != 0 { log::warn!("Runtime Emscripten {event} callback registration failed: {result}"); }
+                if result != 0 {
+                    let message = CString::new(format!(
+                        "VOODOO INPUT: runtime Emscripten {event} callback registration failed: {result}"
+                    ))
+                    .expect("registration diagnostic contains no NUL bytes");
+                    emscripten_console_log(message.as_ptr());
+                }
             }
         }
     }

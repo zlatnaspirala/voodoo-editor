@@ -45,7 +45,7 @@ extern "C" fn on_mouse_move(
     if !MOUSE_MOVE_DIAGNOSTIC_LOGGED.swap(true, Ordering::Relaxed) {
         // Bypass the Rust `log` facade: the Emscripten target does not install
         // a logger, so this message must go directly to the browser console.
-        static MESSAGE: &[u8] = b"VOODOO INPUT: mouse move callback reached\\0";
+        static MESSAGE: &[u8] = b"VOODOO INPUT: mouse move callback reached\0";
         unsafe { emscripten_console_log(MESSAGE.as_ptr().cast()); }
     }
     let state = unsafe { callback_state(arg) };
@@ -213,7 +213,11 @@ where
         ];
         for (event, result) in ["canvas mousemove", "canvas mousedown", "canvas mouseup", "canvas wheel", "document keydown", "document keyup"].into_iter().zip(registrations) {
             if result != 0 {
-                log::warn!("Emscripten {event} callback registration failed: {result}");
+                let message = CString::new(format!(
+                    "VOODOO INPUT: Emscripten {event} callback registration failed: {result}"
+                ))
+                .expect("registration diagnostic contains no NUL bytes");
+                emscripten_console_log(message.as_ptr());
             }
         }
         emscripten_set_main_loop_arg(main_loop_tick, raw_ptr, 0, 1);

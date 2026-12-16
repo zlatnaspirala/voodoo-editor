@@ -7,7 +7,7 @@
   <title>Voodoo Rust — Game Runtime</title>
   <style>
     html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #080b10; }
-    canvas#canvas { display: block; width: 100vw; height: 100vh; outline: none; }
+    canvas#canvas { display: block; width: 100vw; height: 100vh; outline: none; touch-action: none; user-select: none; -webkit-user-select: none; }
     #runtime-status { position: fixed; left: 12px; bottom: 10px; color: rgba(220,230,245,.55); font: 11px system-ui, sans-serif; pointer-events: none; }
   </style>
 </head>
@@ -16,6 +16,24 @@
   <div id="runtime-status">VOODOO RUST RUNTIME</div>
   <script>
     var canvasEl = document.getElementById('canvas');
+    canvasEl.focus();
+    canvasEl.addEventListener('pointerdown', function (ev) {
+      canvasEl.focus({ preventScroll: true });
+      if (canvasEl.setPointerCapture) {
+        try { canvasEl.setPointerCapture(ev.pointerId); } catch (_) {}
+      }
+    });
+    canvasEl.addEventListener('pointerup', function (ev) {
+      if (canvasEl.hasPointerCapture && canvasEl.hasPointerCapture(ev.pointerId)) {
+        try { canvasEl.releasePointerCapture(ev.pointerId); } catch (_) {}
+      }
+    });
+    canvasEl.addEventListener('pointercancel', function (ev) {
+      if (canvasEl.hasPointerCapture && canvasEl.hasPointerCapture(ev.pointerId)) {
+        try { canvasEl.releasePointerCapture(ev.pointerId); } catch (_) {}
+      }
+    });
+    canvasEl.addEventListener('wheel', function (ev) { ev.preventDefault(); }, { passive: false });
     var Module = {
       canvas: canvasEl,
       locateFile: function (path, prefix) {
