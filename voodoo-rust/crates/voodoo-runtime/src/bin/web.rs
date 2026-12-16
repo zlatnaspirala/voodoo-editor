@@ -304,17 +304,18 @@ mod web {
     }
 
     fn register_runtime_input(state_ptr: *mut c_void) {
+        let canvas = std::ffi::CString::new("#canvas").unwrap();
         let document = std::ffi::CString::new("#document").unwrap();
         unsafe {
             let results = [
-                emscripten_set_mousemove_callback_on_thread(document.as_ptr(), state_ptr, 1, runtime_mouse_move, std::ptr::null_mut()),
-                emscripten_set_mousedown_callback_on_thread(document.as_ptr(), state_ptr, 1, runtime_mouse_button, std::ptr::null_mut()),
-                emscripten_set_mouseup_callback_on_thread(document.as_ptr(), state_ptr, 1, runtime_mouse_button, std::ptr::null_mut()),
-                emscripten_set_wheel_callback_on_thread(document.as_ptr(), state_ptr, 1, runtime_wheel, std::ptr::null_mut()),
+                emscripten_set_mousemove_callback_on_thread(canvas.as_ptr(), state_ptr, 1, runtime_mouse_move, std::ptr::null_mut()),
+                emscripten_set_mousedown_callback_on_thread(canvas.as_ptr(), state_ptr, 1, runtime_mouse_button, std::ptr::null_mut()),
+                emscripten_set_mouseup_callback_on_thread(canvas.as_ptr(), state_ptr, 1, runtime_mouse_button, std::ptr::null_mut()),
+                emscripten_set_wheel_callback_on_thread(canvas.as_ptr(), state_ptr, 1, runtime_wheel, std::ptr::null_mut()),
                 emscripten_set_keydown_callback_on_thread(document.as_ptr(), state_ptr, 1, runtime_key_down, std::ptr::null_mut()),
                 emscripten_set_keyup_callback_on_thread(document.as_ptr(), state_ptr, 1, runtime_key_up, std::ptr::null_mut()),
             ];
-            for (event, result) in ["mousemove", "mousedown", "mouseup", "wheel", "keydown", "keyup"].into_iter().zip(results) {
+            for (event, result) in ["canvas mousemove", "canvas mousedown", "canvas mouseup", "canvas wheel", "document keydown", "document keyup"].into_iter().zip(results) {
                 if result != 0 { log::warn!("Runtime Emscripten {event} callback registration failed: {result}"); }
             }
         }
