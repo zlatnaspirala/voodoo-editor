@@ -325,3 +325,17 @@ pub struct SavedProjectFile {
     pub ui_canvas: Option<voodoo_ui::UiCanvas>,
 }
 
+
+
+impl SavedProjectFile {
+    /// Decode a project document while preserving the established on-disk JSON schema.
+    pub fn from_json(json: &str) -> Result<Self, String> {
+        serde_json::from_str(json).map_err(|error| format!("Invalid Voodoo project JSON: {error}"))
+    }
+
+    /// Encode a project document using the established on-disk JSON schema.
+    pub fn to_json(&self) -> Result<String, String> {
+        serde_json::to_string_pretty(self)
+            .map_err(|error| format!("Could not encode Voodoo project JSON: {error}"))
+    }
+}
