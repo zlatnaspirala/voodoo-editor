@@ -31,15 +31,22 @@ Existing optional fields and serde defaults are compatibility behavior. Do not
 rename fields, change enum encodings, or bump the project version as part of
 a mechanical extraction.
 
-The project format must not depend on editor-only modules. Types currently
-embedded in editor modules (notably cinematic camera data and the game UI canvas
-reference) need to be moved to an appropriate shared crate or replaced with
-shared equivalents before the format can move.
+The project format must not depend on editor-only modules. The existing
+`voodoo-runtime` crate is the shared boundary for this work; do not introduce a
+separate `voodoo-project` crate unless a concrete independent consumer later
+justifies it. Put the serializable document types and JSON encode/decode API in
+`voodoo_runtime::project`. Keep editor workflow state (`ProjectState`, project
+scanning, dirty state and filesystem dialogs) in `voodoo-editor`.
+
+Move cinematic camera data out of the editor-only input module into a shared
+runtime-usable location, and use the existing `voodoo_ui::UiCanvas` type directly.
+The editor may re-export shared project types to minimize churn in existing
+editor code.
 
 ## Implementation sequence
 
 1. Extract the serializable project document and its JSON encode/decode API into
-   an editor-independent project crate/module.
+   `voodoo-runtime::project`; keep `ProjectState` in the editor.
 2. Move scene reconstruction behind the runtime API. Keep reconstruction
    behavior and project compatibility identical to the editor.
 3. Initialize the runtime Visual Script VM, compile the saved main graph and
