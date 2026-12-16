@@ -65,6 +65,8 @@ extern "C" fn on_mouse_button(
     let e = unsafe { &*ev };
     let pressed = event_type == 5;
     let ui_blocked = state.app.is_pointer_over_ui();
+    state.cursor = egui::pos2(e.client_x as f32, e.client_y as f32);
+    state.events.push(egui::Event::PointerMoved(state.cursor));
     if e.button == 2 {
         state.orbit_dragging = pressed && !ui_blocked;
     }
@@ -185,21 +187,21 @@ where
     // full lifetime. A future stoppable loop must unregister all callbacks and
     // reconstruct this Box exactly once after callbacks have quiesced.
     let raw_ptr = Box::into_raw(boxed) as *mut c_void;
-    // Listen at the document level so pointer-up/move events are not lost when
-    // the cursor leaves the canvas, and keyboard input works even when browser
-    // focus moves between canvas descendants. Events still bubble normally to
-    // the browser and are forwarded to egui here.
+    // Mouse input is bound directly to the WebGPU canvas. The HTML shell uses
+    // Pointer Events + setPointerCapture so drags continue to reach this target
+    // after the pointer leaves the canvas. Keyboard remains document-scoped.
+    let canvas = CString::new("#canvas").unwrap();
     let doc = CString::new("#document").unwrap();
     unsafe {
         let registrations = [
-            emscripten_set_mousemove_callback_on_thread(doc.as_ptr(), raw_ptr, 1, on_mouse_move, std::ptr::null_mut()),
-            emscripten_set_mousedown_callback_on_thread(doc.as_ptr(), raw_ptr, 1, on_mouse_button, std::ptr::null_mut()),
-            emscripten_set_mouseup_callback_on_thread(doc.as_ptr(), raw_ptr, 1, on_mouse_button, std::ptr::null_mut()),
-            emscripten_set_wheel_callback_on_thread(doc.as_ptr(), raw_ptr, 1, on_wheel, std::ptr::null_mut()),
+            emscripten_set_mousemove_callback_on_thread(canvas.as_ptr(), raw_ptr, 1, on_mouse_move, std::ptr::null_mut()),
+            emscripten_set_mousedown_callback_on_thread(canvas.as_ptr(), raw_ptr, 1, on_mouse_button, std::ptr::null_mut()),
+            emscripten_set_mouseup_callback_on_thread(canvas.as_ptr(), raw_ptr, 1, on_mouse_button, std::ptr::null_mut()),
+            emscripten_set_wheel_callback_on_thread(canvas.as_ptr(), raw_ptr, 1, on_wheel, std::ptr::null_mut()),
             emscripten_set_keydown_callback_on_thread(doc.as_ptr(), raw_ptr, 1, on_key_down, std::ptr::null_mut()),
             emscripten_set_keyup_callback_on_thread(doc.as_ptr(), raw_ptr, 1, on_key_up, std::ptr::null_mut()),
         ];
-        for (event, result) in ["mousemove", "mousedown", "mouseup", "wheel", "keydown", "keyup"].into_iter().zip(registrations) {
+        for (event, result) in ["canvas mousemove", "canvas mousedown", "canvas mouseup", "canvas wheel", "document keydown", "document keyup"].into_iter().zip(registrations) {
             if result != 0 {
                 log::warn!("Emscripten {event} callback registration failed: {result}");
             }
