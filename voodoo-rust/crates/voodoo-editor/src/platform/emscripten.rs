@@ -3,7 +3,10 @@ use crate::emscripten_input::em_input::*;
 use crate::input::CameraControlMode;
 use voodoo_rhi::RhiDevice;
 use voodoo_rhi_emdawn::EmdawnRhiDevice;
-use std::ffi::{CStr, CString, c_int, c_void};
+use std::ffi::{CStr, CString, c_char, c_int, c_void};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+static MOUSE_MOVE_DIAGNOSTIC_LOGGED: AtomicBool = AtomicBool::new(false);
 
 unsafe extern "C" {
     fn emscripten_set_main_loop_arg(
@@ -13,6 +16,7 @@ unsafe extern "C" {
         simulate_infinite_loop: i32,
     );
     fn emscripten_get_now() -> f64;
+    fn emscripten_console_log(message: *const c_char);
 }
 
 struct EmState {
@@ -38,7 +42,12 @@ extern "C" fn on_mouse_move(
     ev: *const EmscriptenMouseEvent,
     arg: *mut c_void,
 ) -> c_int {
-    log::info!("VOODOO INPUT: mouse move callback reached");
+    if !MOUSE_MOVE_DIAGNOSTIC_LOGGED.swap(true, Ordering::Relaxed) {
+        // Bypass the Rust `log` facade: the Emscripten target does not install
+        // a logger, so this message must go directly to the browser console.
+        static MESSAGE: &[u8] = b"VOODOO INPUT: mouse move callback reached\\0";
+        unsafe { emscripten_console_log(MESSAGE.as_ptr().cast()); }
+    }
     let state = unsafe { callback_state(arg) };
     let e = unsafe { &*ev };
     // Document-level listeners receive bubbled canvas events. Client coordinates
