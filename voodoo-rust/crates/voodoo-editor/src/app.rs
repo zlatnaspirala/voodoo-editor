@@ -304,6 +304,29 @@ fn package_workspace_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
+/// Clear only the editor crate's native release artifacts. Cargo resolves the
+/// executable name and platform-specific layout; dependency artifacts and the
+/// isolated Web Runtime/WebEditor target directories remain cached.
+fn clear_editor_release_build() -> Result<String, String> {
+    let workspace = package_workspace_root();
+    let output = Command::new("cargo")
+        .current_dir(&workspace)
+        .args(["clean", "-p", "voodoo-editor", "--release"])
+        .output()
+        .map_err(|error| format!("Could not start Cargo cleanup: {error}"))?;
+
+    if !output.status.success() {
+        return Err(format!(
+            "Cargo cleanup failed ({}).\\n{}\\n{}",
+            output.status,
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr),
+        ));
+    }
+
+    Ok("Editor release build cleared. Shared dependencies and Web build caches were preserved.".into())
+}
+
 fn package_path_status(path: &str) -> Result<(), String> {
     if path.trim().is_empty() {
         return Err("Choose an output folder".into());
@@ -827,6 +850,18 @@ fn run_platform_package_build(
             let shell = shell.replace("{{{ SCRIPT }}}", &script_tag);
             if let Err(e) = std::fs::write(output_dir.join("shell.html"), shell) {
                 return format!("Could not write Web shell: {e}");
+            }
+
+            // Apache hosting needs the WASM MIME type. Keep this alongside the
+            // standalone HTML5 runtime package, not the full WebEditor package.
+            if target == PackageTarget::Web {
+                let htaccess_source = workspace.join("web").join(".htaccess");
+                if let Err(error) = std::fs::copy(&htaccess_source, output_dir.join(".htaccess")) {
+                    return format!(
+                        "Could not copy Web server configuration {}: {error}",
+                        htaccess_source.display()
+                    );
+                }
             }
 
             let package_label = if target == PackageTarget::WebEditor {
@@ -4539,6 +4574,13 @@ impl VoodooEditorApp {
                     });
 
                     ui.menu_button("Packages", |ui| {
+                        if ui.button("Clear Editor Build").clicked() {
+                            self.package_status = match clear_editor_release_build() {
+                                Ok(message) => message,
+                                Err(error) => error,
+                            };
+                            ui.close_menu();
+                        }
                         if ui.button("Config…").clicked() {
                             self.show_package_config_popup = true;
                             ui.close_menu();
