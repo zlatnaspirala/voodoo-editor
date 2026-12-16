@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 use voodoo_core::{LightData, ReflectionProbeData, SpriteSheetAnim, Transform, VertexAnimParams, WaterPlaneData};
-use voodoo_graph::{NodeGraph, ScriptNodeKind, ScriptVariable, ShaderNodeKind};
+use voodoo_graph::{NodeGraph, ScriptNodeKind, ScriptVariable};
 use voodoo_gltf::geometry::compute_bounds;
 use voodoo_gltf::{GeometryBucket, Meshlet64, PackedVertex};
 
@@ -308,7 +308,8 @@ pub struct SavedProjectFile {
     pub mesh_geometries: Vec<SavedMeshGeometry>,
     pub lights: Vec<LightData>,
     pub probes: Vec<ReflectionProbeData>,
-    pub shader_graph: NodeGraph<ShaderNodeKind>,
+    /// Opaque editor-authored shader graph JSON; runtime builds preserve it without enabling shader-authoring/Naga.
+    pub shader_graph: serde_json::Value,
     pub script_graph: NodeGraph<ScriptNodeKind>,
     #[serde(default)]
     pub script_variables: Vec<ScriptVariable>,
