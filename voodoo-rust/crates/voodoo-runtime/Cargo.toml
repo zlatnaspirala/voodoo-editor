@@ -18,6 +18,7 @@ voodoo-graph = { path = "../voodoo-graph", default-features = false }
 voodoo-net = { path = "../voodoo-net" }
 voodoo-ui = { path = "../voodoo-ui" }
 serde.workspace = true
+serde_json.workspace = true
 glam.workspace = true
 log.workspace = true
 
