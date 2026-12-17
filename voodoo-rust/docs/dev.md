@@ -106,3 +106,55 @@ Rules:
 - Re-test the previously working physics scene/interaction; no physics code is changed in this task.
 
 **Result:** implementation commit `42561496571ee6575bcea8cbb9f87f4325c2e4e0`. Compile-time assertions cover the 64-byte mouse-event size, critical field offsets, and wheel delta offset. GitHub reports no CI run for this commit. Build and browser runtime verification are still pending; do not mark this task complete until the user confirms the test.
+
+
+## Active task card: HTML5 PBR texture restoration
+
+**Status:** investigation complete; implementation not started.
+
+**Problem:** the standalone HTML5 runtime renders scene geometry and material factors, but surfaces assigned texture maps appear with flat/default colors. The editor's material texture workflow works through a shared atlas.
+
+**Baseline:**
+- Preserve the working Web runtime startup, camera/mouse-look, scene geometry, visual-script behavior, material color factors, and physics behavior.
+- Native/editor material rendering is the reference implementation.
+- The Web Emscripten build already preloads `assets/` at `/assets` and the staged project JSON at `/projects`; do not change packaging unless a targeted test proves it is incomplete.
+
+**Finding confirmed:**
+- `voodoo-runtime/src/bin/web.rs::load_project` restores only base color, metallic, roughness, and emissive factors from `SavedMaterial`.
+- It does not read `SavedMaterial.textures`, resolve `SavedMeshSlot.material_asset` / entity `material_asset`, decode referenced images, or call the renderer's material-atlas upload path.
+- The editor already builds `AtlasImage` values, calls `build_texture_atlas`, and uploads through `VoodooRenderer::upload_material_texture_atlas`.
+- The Web package config preloads `assets@/assets` and `projects@/projects`; runtime visual-script asset loading already reads from `/assets`.
+- The runtime crate currently has no direct image-decoding dependency. Add only the decoder formats supported by the editor's current texture workflow (PNG/WebP) unless evidence requires more.
+
+**Scope:**
+- Standalone runtime project/material restoration and its minimal dependencies.
+- Shared renderer atlas API may be reused, but avoid changing shader behavior unless tests show the atlas binding is broken.
+- Keep editor UI and editor-only crates out of the runtime dependency graph.
+- Do not modify mouse input, physics, visual-script execution, geometry generation, native packaging, or target feature selection.
+
+**Hypothesis:** the Web runtime's material restoration path is incomplete. The assets are already packaged into Emscripten's virtual filesystem, and the renderer already exposes the same atlas upload mechanism used by the editor. Restoring material texture sets and referenced material documents, decoding their image files from `/assets`, then building/uploading the atlas should restore PBR texture samples without a second renderer implementation.
+
+**Implementation steps:**
+1. Define a runtime-safe material-document deserialization shape matching the editor's saved `.material` schema, without importing `voodoo-editor` or shader-authoring dependencies.
+2. Resolve each mesh slot's material asset path with the same fallback precedence as the editor; preserve inline `SavedMaterial` data when no asset is assigned or readable.
+3. Collect the effective texture sets for every runtime material, including legacy entities without serialized mesh slots.
+4. Decode referenced images from the Emscripten `/assets` filesystem (PNG/WebP), validate dimensions/pixel data, and log missing/unsupported files with their asset paths.
+5. Pack decoded images with the existing `build_texture_atlas` and call `upload_material_texture_atlas` once after all scene materials are created.
+6. Add focused tests for material-document compatibility, path sanitization, fallback behavior, and texture-set collection where practical.
+
+**Acceptance checks:**
+- Web build succeeds with the standalone runtime dependency boundary intact.
+- A scene using inline saved material texture maps displays its base-color texture.
+- A scene using a reusable `.material` asset displays the referenced texture.
+- Multiple materials can share one texture without missing atlas regions.
+- A missing or corrupt texture logs a useful warning and falls back to the material factors; it must not blank/crash the runtime.
+- Gold/default-color pyramid and other untextured materials remain visually unchanged.
+
+**Regression checks:**
+- FPS mouse-look and keyboard movement remain working.
+- Physics remains enabled and behaves as in the known-good pre-separation test.
+- Visual Script startup and runtime GLB/OBJ/PLY asset spawning remain unchanged.
+- Native/editor build and editor texture workflow remain unchanged.
+- Do not mark complete on compile alone; record Web build and browser verification separately.
+
+**Result:** pending implementation and Web runtime test.
