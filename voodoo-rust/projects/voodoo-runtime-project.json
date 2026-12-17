@@ -1,7 +1,7 @@
 {
   "version": 1,
   "project_name": "voodoo_example_1",
-  "camera_mode": 3,
+  "camera_mode": 1,
   "cinematic_path": {
     "keyframes": [
       {
@@ -35,13 +35,13 @@
     "interpolation": "CatmullRom",
     "loop_mode": "Loop"
   },
-  "camera_yaw": -33.94503,
-  "camera_pitch": 0.07499984,
+  "camera_yaw": -33.140026,
+  "camera_pitch": 1.42,
   "camera_dist": 9.5999775,
   "camera_target": [
-    0.100611106,
-    2.1,
-    -0.5820199
+    0.0,
+    1.5,
+    0.0
   ],
   "ortho_height": 12.0,
   "render": {

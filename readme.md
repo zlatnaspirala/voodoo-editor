@@ -12,7 +12,9 @@
 ## DEV STATUS
 
  - network not resolved
- - fondation for gui editor generally done.
+### Build package status:
+  - HTML5 build success without editor deps and visuals.
+  - 
 
 
 <p align="center">

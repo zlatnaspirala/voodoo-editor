@@ -2950,6 +2950,7 @@ name = "voodoo-runtime"
 version = "0.1.0"
 dependencies = [
  "glam",
+ "image",
  "log",
  "serde",
  "serde_json",
