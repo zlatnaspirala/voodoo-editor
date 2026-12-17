@@ -161,6 +161,11 @@ cargo run -p voodoo-signaling --release   # Multiplayer server on ws://0.0.0.0:9
    ```
 4. Open in Chrome / Edge 121+ (or Chromium with `#enable-unsafe-webgpu` to test experimental WGSL `subgroups`).
 
+
+<p align="center">
+  <img src="voodoo-rust/docs/voodoo-rust-editor-first-web-build.png" alt="Voodoo Rust first web html5 build" width="612" />
+</p>
+
 ---
 
 ## Multiplayer Sessions

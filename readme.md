@@ -20,7 +20,6 @@
 <p align="center">
   <img src="voodoo-rust/assets/Voodoo Rust Skull Emblem.png" alt="Voodoo Rust logo" width="612" />
 </p>
-> Logo is ai generated with chatgpt
 
 
 High-performance 3D scene graph, GPU-driven WebGPU renderer, Jolt Physics simulation, cross-platform WebSocket multiplayer, and pure-Rust canvas shader/visual scripting editor — written in idiomatic Rust (crate prefix `voodoo-*`, general project name **Voodoo Rust**) and compiled natively, to the browser via **Emscripten (`wasm32-unknown-emscripten` + `emdawnwebgpu`)**, and adaptable to **Android (Vulkan)**.
@@ -44,26 +43,25 @@ Voodoo Rust is an actively evolving project. Platform support, rendering feature
 
 ## Crate Architecture (Single Responsibility)
 
-| Crate               | Responsibility                                                                                                                                                                                                                                                                 |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `voodoo-core`       | Generational IDs (`EntityId`, `SplatId`), flat SoA `TransformPool`, `GaussianSplat` / `SplatInstanceData`, bounding volumes, frustums, `KinematicCustomSystem` (`kinematicCustomSystem` cheap AABB solver), `Scene`                                                            |
-| `voodoo-rhi`        | Backend-agnostic GPU handles, `DeviceCaps` (subgroups / MDI), command & pass traits                                                                                                                                                                                            |
-| `voodoo-rhi-wgpu`   | Native Vulkan / DX12 / Metal implementation via `wgpu`                                                                                                                                                                                                                         |
-| `voodoo-rhi-emdawn` | Emscripten `webgpu.h` C-ABI FFI backend (`--use-port=emdawnwebgpu` + WebGL2/GLES3 fallback)                                                                                                                                                                                    |
-| `voodoo-gltf`       | `.glb`/`.gltf` + BVH/GLTF animations, `.obj`, `.ply` (**ASCII / Binary LE & BE** meshes, point clouds & **INRIA 3D Gaussian Splats**), `blocking-volumes-v1` terrain JSON, procedural mesh factory, `morphTo`, `LOD0..3` & `Meshlet64`                                         |
-| `voodoo-render`     | RenderGraph DAG, SDSM/CSM+PCSS+Contact Shadows, Hi-Z SSR, Clustered Forward+, Planar Water, GPU Vertex Anim Sets (`Wave`/`Tornado`/`Pulse`/`Flag`/`Morph`), **3D Gaussian Splat renderer** (`SplatPool` zero-alloc radix sort + `SplatPass` / Tier-3 WebGL2 `CompatSplatPass`) |
-| `voodoo-physics`    | Jolt Physics C++ `extern "C"` bridge (`build.rs` + deterministic Rust fallback)                                                                                                                                                                                                |
-| `voodoo-graph`      | Shader Node Graph (`naga` WGSL) + Visual Script VM (editable per-pin defaults, asset dropdown pickers, branching, 3DGS splat nodes, per-entity Sub-Scripts)                                                                                                                    |
-| `voodoo-net`        | Shared replication protocol, native WebSocket transport, and Emscripten browser bridge                                                                                                                                                                                         |
-| `voodoo-signaling`  | Standalone `axum` WebSocket room server, packet relay, matchmaking, and WebRTC signaling                                                                                                                                                                                       |
-| `voodoo-editor`     | Pure-Rust `egui` canvas viewport, folder-filtered Assets Panel with extension icons, Standalone Sub-Scene & Script Studio, Visual Script/Shader Graph canvas, and Render Debugger                                                                                              |
+| Crate | Responsibility |
+| --- | --- |
+| `voodoo-core` | Generational IDs (`EntityId`, `SplatId`), flat SoA `TransformPool`, `GaussianSplat` / `SplatInstanceData`, bounding volumes, frustums, `KinematicCustomSystem` (`kinematicCustomSystem` cheap AABB solver), `Scene` |
+| `voodoo-rhi` | Backend-agnostic GPU handles, `DeviceCaps` (subgroups / MDI), command & pass traits |
+| `voodoo-rhi-wgpu` | Native Vulkan / DX12 / Metal implementation via `wgpu` |
+| `voodoo-rhi-emdawn` | Emscripten `webgpu.h` C-ABI FFI backend (`--use-port=emdawnwebgpu` + WebGL2/GLES3 fallback) |
+| `voodoo-gltf` | `.glb`/`.gltf` + BVH/GLTF animations, `.obj`, `.ply` (**ASCII / Binary LE & BE** meshes, point clouds & **INRIA 3D Gaussian Splats**), `blocking-volumes-v1` terrain JSON, procedural mesh factory, `morphTo`, `LOD0..3` & `Meshlet64` |
+| `voodoo-render` | RenderGraph DAG, SDSM/CSM+PCSS+Contact Shadows, Hi-Z SSR, Clustered Forward+, Planar Water, GPU Vertex Anim Sets (`Wave`/`Tornado`/`Pulse`/`Flag`/`Morph`), **3D Gaussian Splat renderer** (`SplatPool` zero-alloc radix sort + `SplatPass` / Tier-3 WebGL2 `CompatSplatPass`) |
+| `voodoo-physics` | Jolt Physics C++ `extern "C"` bridge (`build.rs` + deterministic Rust fallback) |
+| `voodoo-graph` | Shader Node Graph (`naga` WGSL) + Visual Script VM (editable per-pin defaults, asset dropdown pickers, branching, 3DGS splat nodes, per-entity Sub-Scripts) |
+| `voodoo-net` | Shared replication protocol, native WebSocket transport, and Emscripten browser bridge |
+| `voodoo-signaling` | Standalone `axum` WebSocket room server, packet relay, matchmaking, and WebRTC signaling |
+| `voodoo-editor` | Pure-Rust `egui` canvas viewport, folder-filtered Assets Panel with extension icons, Standalone Sub-Scene & Script Studio, Visual Script/Shader Graph canvas, and Render Debugger |
 
 ---
 
 ## Examples (`examples/`)
 
 Run any single-source demo natively or compile it to `wasm32-unknown-emscripten`:
-
 ```bash
 cargo run -p voodoo-editor --example 01_draw_cube
 cargo run -p voodoo-editor --example 02_procedural_factory_morph
@@ -73,7 +71,6 @@ cargo run -p voodoo-editor --example 05_ragdoll_physics
 cargo run -p voodoo-editor --example 06_visual_script_multiplayer
 cargo run -p voodoo-editor --example 10_kinematic_custom_aabb
 ```
-
 See [`voodoo-rust/examples/README.md`](voodoo-rust/examples/README.md) for descriptions and Emscripten build commands.
 
 ---
@@ -95,44 +92,28 @@ See [`voodoo-rust/examples/README.md`](voodoo-rust/examples/README.md) for descr
 
 ## Prerequisites
 
-- **Rust toolchain (1.85+ / Edition 2024):** <https://rustup.rs>
-- **Optional Jolt Physics C++:** Clone [JoltPhysics](https://github.com/jrouwe/JoltPhysics) and build its static `Jolt` library (instructions below). Without `JOLT_PHYSICS_DIR`, `voodoo-physics` builds cleanly with its built-in deterministic fallback solver.
+* **Rust toolchain (1.85+ / Edition 2024):** <https://rustup.rs>
+* **Optional Jolt Physics C++:** Clone [JoltPhysics](https://github.com/jrouwe/JoltPhysics) and build its static `Jolt` library (instructions below). Without `JOLT_PHYSICS_DIR`, `voodoo-physics` builds cleanly with its built-in deterministic fallback solver.
 
 ---
 
-## Supported targets
-
-&nbsp;&nbsp;
-&nbsp;&nbsp;
-
 <p align="center">
-  <img src="voodoo-rust/assets/icons/linux.webp" alt="Linux" width="64" style="margin-right: 22px;" />
-  <span>&nbsp;&nbsp;&nbsp;&nbsp;</span>
-  <img src="voodoo-rust/assets/icons/windows.png" alt="Windows" width="64" style="margin-right: 22px;" />
-  <span>&nbsp;&nbsp;&nbsp;&nbsp;</span>
-  <img src="voodoo-rust/assets/icons/macos.png" alt="macOS" width="64" style="margin-right: 22px;" />
-  <span>&nbsp;&nbsp;&nbsp;&nbsp;</span>
-  <img src="voodoo-rust/assets/icons/html5.png" alt="HTML5" width="64" style="margin-right: 22px;" />
-  <span>&nbsp;&nbsp;&nbsp;&nbsp;</span>
-  <img src="voodoo-rust/assets/icons/android.png" alt="iOS" width="64" style="margin-right: 22px;" />
-  <span>&nbsp;&nbsp;&nbsp;&nbsp;</span>
-  <img src="voodoo-rust/assets/icons/ios.png" alt="iOS" width="64" style="margin-right: 22px;" />
-  <span>&nbsp;&nbsp;&nbsp;&nbsp;</span>
-  <img src="voodoo-rust/assets/icons/steamdeck.png" alt="Steam Deck" width="64" style="margin-right: 22px;" />
-  <span>&nbsp;&nbsp;&nbsp;&nbsp;</span>
-  <img src="voodoo-rust/assets/icons/raspberrypi.png" alt="Raspberry Pi" width="64" />
+  <img src="voodoo-rust/assets/icons/linux.webp" alt="Voodoo Rust" width="64" />
+  <img src="voodoo-rust/assets/icons/windows.png" alt="Voodoo Rust" width="64" />
+  <img src="voodoo-rust/assets/icons/macos.png" alt="Voodoo Rust" width="64" />
+  <img src="voodoo-rust/assets/icons/html5.png" alt="Voodoo Rust" width="64" />
+  <img src="voodoo-rust/assets/icons/ios.png" alt="Voodoo Rust" width="64" />
+  <img src="voodoo-rust/assets/icons/steamdeck.png" alt="Voodoo Rust" width="64" />
+  <img src="voodoo-rust/assets/icons/raspberrypi.png" alt="Voodoo Rust" width="64" />
 </p>
 
-&nbsp;&nbsp;
 
 ## Building on Desktop (Linux, macOS, Windows)
 
 ### Linux (Vulkan)
-
 Install Vulkan loader + windowing system dev packages before compiling:
 
 **Ubuntu / Debian:**
-
 ```bash
 sudo apt update
 sudo apt install -y build-essential pkg-config cmake \
@@ -142,21 +123,18 @@ sudo apt install -y build-essential pkg-config cmake \
 ```
 
 **Fedora:**
-
 ```bash
 sudo dnf install -y gcc gcc-c++ cmake pkg-config vulkan-loader-devel \
   libX11-devel libXcursor-devel libXrandr-devel libXi-devel libxkbcommon-devel wayland-devel
 ```
 
 **Run Editor & Signaling Server:**
-
 ```bash
 cargo run -p voodoo-editor --release
 cargo run -p voodoo-signaling --release   # Multiplayer server on ws://0.0.0.0:9090/ws
 ```
 
 ### macOS (Metal)
-
 1. Install Xcode Command Line Tools:
    ```bash
    xcode-select --install
@@ -165,10 +143,9 @@ cargo run -p voodoo-signaling --release   # Multiplayer server on ws://0.0.0.0:9
    ```bash
    cargo run -p voodoo-editor --release
    ```
-   _(Note: Apple Silicon / Metal supports subgroups on modern macOS; if a feature is unavailable on an older GPU, `voodoo-rhi` drops cleanly to Tier-2 indirect draws.)_
+   *(Note: Apple Silicon / Metal supports subgroups on modern macOS; if a feature is unavailable on an older GPU, `voodoo-rhi` drops cleanly to Tier-2 indirect draws.)*
 
 ### Windows (DirectX 12 / Vulkan)
-
 1. Install **Visual Studio Build Tools 2022** with the **Desktop development with C++** workload (MSVC + Windows 10/11 SDK).
 2. Run in PowerShell or Command Prompt:
    ```powershell
@@ -176,33 +153,34 @@ cargo run -p voodoo-signaling --release   # Multiplayer server on ws://0.0.0.0:9
    ```
    DX12 or Vulkan is selected automatically via `wgpu` (`Backends::PRIMARY`).
 
-   
-   cargo build -p voodoo-editor 
 ---
 
 ## Building for Web via Emscripten (`wasm32-unknown-emscripten` + `emdawnwebgpu`)
 
-1. Install and activate **emsdk 4.0+** (required for `--use-port=emdawnwebgpu`):
-   ```bash
-   git clone https://github.com/emscripten-core/emsdk.git
-   cd emsdk
-   ./emsdk install latest
-   ./emsdk activate latest
-   source ./emsdk_env.sh      # On Windows: emsdk_env.bat
+1. Install the complete Web toolchain once (Emscripten SDK, Rust target, and LLVM tools):
+   ```powershell
+   scripts\\install_all.bat --all
    ```
-2. Add the Rust Emscripten target:
-   ```bash
-   rustup target add wasm32-unknown-emscripten
+   On Linux/macOS use `./scripts/install_all.sh --all`. The installer validates that `emcc`, `em++`, `emar`, and `llvm-ar` are available. If Emscripten is already installed elsewhere, set `EMSDK` to its SDK root.
+2. Build using the platform wrapper. It activates `emsdk_env` for the current process, adds the Emscripten LLVM directory to `PATH`, selects the actual compiler executables (including the newer Windows `.exe` launchers), and installs the Rust target:
+   ```powershell
+   scripts\\build_web.bat
    ```
-3. Build the pure-Rust WASM binary + HTML shell:
+   On Linux/macOS:
    ```bash
-   cargo build -p voodoo-editor --target wasm32-unknown-emscripten --profile wasm-release
+   bash scripts/build_web.sh
    ```
-4. Serve the generated `.html`, `.js`, and `.wasm` from `target/wasm32-unknown-emscripten/wasm-release/` over HTTP/HTTPS (WebGPU requires a secure context or `localhost`):
+   These wrappers configure Cargo's target-specific `CC`, `CXX`, and `AR` variables, so a separate manually activated terminal is not required.
+3. Serve the generated Web artifacts from `target/wasm32-unknown-emscripten/wasm-release/` over HTTP/HTTPS (WebGPU requires a secure context or `localhost`):
    ```bash
    python3 -m http.server 8080 --directory target/wasm32-unknown-emscripten/wasm-release
    ```
-5. Open in Chrome / Edge 121+ (or Chromium with `#enable-unsafe-webgpu` to test experimental WGSL `subgroups`).
+4. Open in Chrome / Edge 121+ (or Chromium with `#enable-unsafe-webgpu` to test experimental WGSL `subgroups`).
+
+
+<p align="center">
+  <img src="voodoo-rust/docs/voodoo-rust-editor-first-web-build.png" alt="Voodoo Rust first web html5 build" width="612" />
+</p>
 
 ---
 
@@ -237,7 +215,7 @@ native integration tests for direct-room packet relay and matchmaking assignment
      -DENABLE_ALL_WARNINGS=OFF
    cmake --build JoltPhysics/Build/out -j
    ```
-   _(For Emscripten web builds, configure CMake with `emcmake cmake ...` so `libJolt.a` targets `wasm32`.)_
+   *(For Emscripten web builds, configure CMake with `emcmake cmake ...` so `libJolt.a` targets `wasm32`.)*
 2. Point `JOLT_PHYSICS_DIR` to `JoltPhysics` and pass `--features voodoo-physics/jolt-cpp`:
    ```bash
    export JOLT_PHYSICS_DIR=/absolute/path/to/JoltPhysics
@@ -314,6 +292,7 @@ Android TV streaming sticks and smart TVs often ship older WebViews without WebG
 
 See [`targets/alternative-os/README.md`](targets/alternative-os/README.md) for package setup and launch flags covering **FreeBSD 14+ (`x86_64-unknown-freebsd`)**, **SteamOS / Bazzite handhelds (`gamescope`)**, **OpenBSD 7.6+**, and **Haiku OS**.
 
+
 ## Interest feature : Stanford PLY & 3D Gaussian Splats (`3DGS`)
 
 `voodoo-gltf`, `voodoo-render`, `voodoo-graph`, and `voodoo-editor` provide full end-to-end support for `.ply` files:
@@ -328,11 +307,3 @@ See [`targets/alternative-os/README.md`](targets/alternative-os/README.md) for p
   - Click splat clouds in the 3D viewport to select them, adjust **`Splat Scale`** and **`Opacity`** live in the Hierarchy Inspector, and monitor active splat draws in the **Render Debugger**.
 
 ---
-
-## License and Asset Credits
-
-- **Voodoo Rust source code:** Apache-2.0, as declared in the workspace package metadata.
-- **Mixamo rigged characters and animations:** Character rigs and animation clips sourced from [Adobe Mixamo](https://www.mixamo.com/) are credited to Mixamo. Their use is subject to Adobe's [Mixamo FAQ](https://helpx.adobe.com/creative-cloud/faq/mixamo-faq.html) and [Mixamo Additional Terms](https://wwwimages2.adobe.com/content/dam/cc/en/legal/servicetou/Mixamo-Addl-Terms-en_US-20210623.pdf). Do not redistribute raw Mixamo assets as standalone stock assets.
-- **The Met Gaussian splat PLY dataset:** 3D splat assets are credited to [cfahlgren1's `met-splats-ply` dataset](https://huggingface.co/datasets/cfahlgren1/met-splats-ply), released under **CC0-1.0**. The source page notes that The Metropolitan Museum of Art's images and metadata come from its Open Access program and that the project is not affiliated with or endorsed by The Met.
-
-- Vulkan and the Vulkan logo are registered trademarks of the Khronos Group Inc.
