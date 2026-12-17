@@ -103,13 +103,26 @@ void voodoo_jolt_destroy(VoodooJoltWorld* world) {
 
 void voodoo_jolt_remove_body(VoodooJoltWorld* world, uint32_t body_id) {
     if (!world || body_id == 0) return;
+
     JPH::BodyID id(body_id);
+
+    if (id.IsInvalid()) return;
+
     auto& bi = world->physics.GetBodyInterface();
-    if (bi.IsAdded(id)) bi.RemoveBody(id);
-    if (bi.IsValid(id)) bi.DestroyBody(id);
+
+    if (bi.IsAdded(id)) {
+        bi.RemoveBody(id);
+        bi.DestroyBody(id);
+    }
+
     world->tracked_bodies.erase(
-        std::remove_if(world->tracked_bodies.begin(), world->tracked_bodies.end(),
-            [id](const JPH::BodyID& tracked) { return tracked == id; }),
+        std::remove_if(
+            world->tracked_bodies.begin(),
+            world->tracked_bodies.end(),
+            [id](const JPH::BodyID& tracked) {
+                return tracked == id;
+            }
+        ),
         world->tracked_bodies.end()
     );
 }
