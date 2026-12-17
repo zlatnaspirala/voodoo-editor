@@ -5,22 +5,23 @@
 
 #[cfg(target_os = "emscripten")]
 mod web {
-    use std::collections::HashMap;
+    use std::collections::{BTreeSet, HashMap};
     use std::ffi::{CStr, CString, c_char, c_int, c_void};
     use std::sync::atomic::{AtomicBool, Ordering};
 
     use glam::{EulerRot, Mat4, Quat, Vec3};
     use voodoo_core::{EntityId, ProjectionMode, Scene, Transform};
     use voodoo_gltf::{
-        PbrMaterialAsset, SceneImport, create_box, create_icosphere, create_named_geometry,
-        create_plane, load_glb_bytes, load_obj_bytes, load_ply_bytes,
+        PbrMaterialAsset, PbrMaterialTextureSet, SceneImport, create_box, create_icosphere,
+        create_named_geometry, create_plane, load_glb_bytes, load_obj_bytes, load_ply_bytes,
     };
     use voodoo_graph::{CompiledProgram, EngineScriptHost, ScriptVm, compile_visual_script};
     use voodoo_render::VoodooRenderer;
+    use voodoo_render::texture_atlas::{AtlasImage, build_texture_atlas};
     use voodoo_rhi::RhiDevice;
     use voodoo_rhi_emdawn::EmdawnRhiDevice;
     use voodoo_runtime::execute_main_script_frame;
-    use voodoo_runtime::project::{SavedPrimitiveKind, SavedProjectFile};
+    use voodoo_runtime::project::{SavedMaterial, SavedPrimitiveKind, SavedProjectFile};
 
     unsafe extern "C" {
         fn emscripten_set_main_loop_arg(
@@ -144,6 +145,189 @@ mod web {
 
     const PROJECT_PATH: &str = "/projects/voodoo-runtime-project.json";
 
+    #[derive(Debug, serde::Deserialize)]
+    struct RuntimeMaterialDocument {
+        #[serde(default)]
+        name: String,
+        #[serde(default)]
+        textures: PbrMaterialTextureSet,
+        #[serde(default = "runtime_material_default_color")]
+        base_color_factor: [f32; 4],
+        #[serde(default = "runtime_material_default_factor")]
+        metallic_factor: f32,
+        #[serde(default = "runtime_material_default_factor")]
+        roughness_factor: f32,
+        #[serde(default)]
+        emissive_factor: [f32; 3],
+    }
+
+    fn runtime_material_default_color() -> [f32; 4] {
+        [1.0; 4]
+    }
+
+    fn runtime_material_default_factor() -> f32 {
+        1.0
+    }
+
+    fn runtime_asset_relative_path(path: &str) -> Result<String, String> {
+        let normalized = path.trim().replace('\\', "/");
+        let normalized = normalized
+            .strip_prefix("./assets/")
+            .or_else(|| normalized.strip_prefix("/assets/"))
+            .or_else(|| normalized.strip_prefix("assets/"))
+            .or_else(|| normalized.strip_prefix("./"))
+            .unwrap_or(&normalized);
+
+        if normalized.is_empty()
+            || normalized.starts_with('/')
+            || normalized.contains(':')
+            || normalized.contains('\0')
+            || normalized
+                .split('/')
+                .any(|part| part.is_empty() || part == "." || part == "..")
+        {
+            return Err(format!("Invalid runtime asset path: {path}"));
+        }
+        Ok(normalized.to_owned())
+    }
+
+    fn read_runtime_asset_bytes(path: &str) -> Result<Vec<u8>, String> {
+        let relative = runtime_asset_relative_path(path)?;
+        std::fs::read(std::path::Path::new("/assets").join(&relative))
+            .map_err(|error| format!("Could not read asset '{relative}': {error}"))
+    }
+
+    fn load_runtime_material_document(path: &str) -> Option<RuntimeMaterialDocument> {
+        let bytes = match read_runtime_asset_bytes(path) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                log::warn!("[RuntimeMaterial] {error}; using inline material fallback");
+                return None;
+            }
+        };
+        match serde_json::from_slice(&bytes) {
+            Ok(document) => Some(document),
+            Err(error) => {
+                log::warn!(
+                    "[RuntimeMaterial] Could not parse material asset '{path}': {error}; using inline material fallback"
+                );
+                None
+            }
+        }
+    }
+
+    fn push_runtime_material(
+        rhi: &mut dyn RhiDevice,
+        renderer: &mut VoodooRenderer,
+        name: String,
+        inline: Option<&SavedMaterial>,
+        material_asset: Option<&str>,
+        material_textures: &mut HashMap<voodoo_core::MaterialId, PbrMaterialTextureSet>,
+    ) -> voodoo_core::MaterialId {
+        let document = material_asset.and_then(load_runtime_material_document);
+        let (material_name, base_color, metallic, roughness, emissive, textures) =
+            if let Some(document) = document {
+                (
+                    if document.name.is_empty() { name.clone() } else { document.name },
+                    document.base_color_factor,
+                    document.metallic_factor,
+                    document.roughness_factor,
+                    document.emissive_factor,
+                    document.textures,
+                )
+            } else if let Some(inline) = inline {
+                (
+                    name,
+                    inline.base_color,
+                    inline.metallic,
+                    inline.roughness,
+                    inline.emissive,
+                    inline.textures.clone(),
+                )
+            } else {
+                (
+                    name,
+                    [0.8, 0.84, 0.9, 1.0],
+                    0.3,
+                    0.35,
+                    [0.0; 3],
+                    PbrMaterialTextureSet::default(),
+                )
+            };
+
+        let material = renderer.push_material(
+            rhi,
+            &PbrMaterialAsset {
+                name: material_name,
+                base_color,
+                metallic,
+                roughness,
+                emissive,
+                ior: 1.5,
+                transmission: 0.0,
+            },
+        );
+        material_textures.insert(material, textures);
+        material
+    }
+
+    fn upload_runtime_material_texture_atlas(
+        rhi: &mut dyn RhiDevice,
+        renderer: &mut VoodooRenderer,
+        material_sets: &HashMap<voodoo_core::MaterialId, PbrMaterialTextureSet>,
+    ) {
+        let mut paths = BTreeSet::new();
+        for textures in material_sets.values() {
+            for path in [
+                textures.base_color.as_ref(),
+                textures.normal.as_ref(),
+                textures.roughness.as_ref(),
+                textures.metallic.as_ref(),
+                textures.ao.as_ref(),
+                textures.orm.as_ref(),
+                textures.displacement.as_ref(),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                paths.insert(path.clone());
+            }
+        }
+        if paths.is_empty() {
+            return;
+        }
+
+        let mut images = Vec::with_capacity(paths.len());
+        for path in paths {
+            let bytes = match read_runtime_asset_bytes(&path) {
+                Ok(bytes) => bytes,
+                Err(error) => {
+                    log::warn!("[RuntimeTexture] {error}");
+                    continue;
+                }
+            };
+            let decoded = match image::load_from_memory(&bytes) {
+                Ok(decoded) => decoded.to_rgba8(),
+                Err(error) => {
+                    log::warn!("[RuntimeTexture] Could not decode '{path}': {error}");
+                    continue;
+                }
+            };
+            let (width, height) = decoded.dimensions();
+            images.push(AtlasImage {
+                key: path,
+                width,
+                height,
+                rgba8: decoded.into_raw(),
+            });
+        }
+
+        match build_texture_atlas(&images, 4096) {
+            Ok(atlas) => renderer.upload_material_texture_atlas(rhi, &atlas, material_sets),
+            Err(error) => log::warn!("[RuntimeTexture] Could not build material atlas: {error}"),
+        }
+    }
+
     fn load_project(
         rhi: &mut dyn RhiDevice,
         renderer: &mut VoodooRenderer,
@@ -177,6 +361,7 @@ mod web {
             .map(|geometry| geometry.into_bucket())
             .collect();
         let mut uploaded_meshes = HashMap::new();
+        let mut material_textures = HashMap::new();
         let mut entities_by_name = HashMap::new();
 
         for saved in &doc.entities {
@@ -213,19 +398,17 @@ mod web {
                     .entry(slot.geometry_index)
                     .or_insert_with(|| renderer.geometry.push_geometry(bucket));
                 let material_data = slot.material.as_ref().or(saved.material.as_ref());
-                let material = renderer.push_material(
+                let material_asset = slot
+                    .material_asset
+                    .as_deref()
+                    .or(saved.material_asset.as_deref());
+                let material = push_runtime_material(
                     rhi,
-                    &PbrMaterialAsset {
-                        name: format!("{}_material_{}", saved.name, slot.slot_index),
-                        base_color: material_data
-                            .map(|m| m.base_color)
-                            .unwrap_or([0.8, 0.84, 0.9, 1.0]),
-                        metallic: material_data.map(|m| m.metallic).unwrap_or(0.3),
-                        roughness: material_data.map(|m| m.roughness).unwrap_or(0.35),
-                        emissive: material_data.map(|m| m.emissive).unwrap_or([0.0; 3]),
-                        ior: 1.5,
-                        transmission: 0.0,
-                    },
+                    renderer,
+                    format!("{}_material_{}", saved.name, slot.slot_index),
+                    material_data,
+                    material_asset,
+                    &mut material_textures,
                 );
                 scene.attach_mesh(entity, mesh, material, bucket.bounds);
                 if let Some(instance) = scene.instances.last_mut() {
@@ -249,30 +432,30 @@ mod web {
                 };
                 if let Some(bucket) = geometry {
                     let mesh = renderer.geometry.push_geometry(&bucket);
-                    let material = renderer.push_material(
+                    let primary_material_slot = saved
+                        .material_slots
+                        .iter()
+                        .find(|slot| slot.slot_index == 0);
+                    let material_data = primary_material_slot
+                        .and_then(|slot| slot.material.as_ref())
+                        .or(saved.material.as_ref());
+                    let material_asset = primary_material_slot
+                        .and_then(|slot| slot.material_asset.as_deref())
+                        .or(saved.material_asset.as_deref());
+                    let material = push_runtime_material(
                         rhi,
-                        &PbrMaterialAsset {
-                            name: format!("{}_default", saved.name),
-                            base_color: saved
-                                .material
-                                .as_ref()
-                                .map(|m| m.base_color)
-                                .unwrap_or([0.8, 0.84, 0.9, 1.0]),
-                            metallic: saved.material.as_ref().map(|m| m.metallic).unwrap_or(0.3),
-                            roughness: saved.material.as_ref().map(|m| m.roughness).unwrap_or(0.35),
-                            emissive: saved
-                                .material
-                                .as_ref()
-                                .map(|m| m.emissive)
-                                .unwrap_or([0.0; 3]),
-                            ior: 1.5,
-                            transmission: 0.0,
-                        },
+                        renderer,
+                        format!("{}_default", saved.name),
+                        material_data,
+                        material_asset,
+                        &mut material_textures,
                     );
                     scene.attach_mesh(entity, mesh, material, bucket.bounds);
                 }
             }
         }
+
+        upload_runtime_material_texture_atlas(rhi, renderer, &material_textures);
 
         for saved in &doc.entities {
             if let Some(parent_name) = saved.parent_name.as_deref() {
@@ -334,12 +517,7 @@ mod web {
         }
 
         fn asset_bytes(path: &str) -> Result<Vec<u8>, String> {
-            let path = path.trim().trim_start_matches('/');
-            let path = path.strip_prefix("assets/").unwrap_or(path);
-            if path.is_empty() || path.split('/').any(|part| part == "." || part == "..") {
-                return Err(format!("Invalid asset path: {path}"));
-            }
-            std::fs::read(std::path::Path::new("/assets").join(path))
+            read_runtime_asset_bytes(path)
                 .map_err(|error| format!("Could not read visual-script asset '{path}': {error}"))
         }
 
