@@ -82,16 +82,21 @@ mod web {
         screen_y: c_int,
         client_x: c_int,
         client_y: c_int,
-        ctrl_key: c_int,
-        shift_key: c_int,
-        alt_key: c_int,
-        meta_key: c_int,
+        // Emscripten declares these four modifier fields as C bool (1 byte).
+        // Using c_int here shifts every field after client_y and corrupts the
+        // button/movement data as well as the nested wheel-event layout.
+        ctrl_key: u8,
+        shift_key: u8,
+        alt_key: u8,
+        meta_key: u8,
         button: u16,
         buttons: u16,
         movement_x: c_int,
         movement_y: c_int,
         target_x: c_int,
         target_y: c_int,
+        canvas_x: c_int,
+        canvas_y: c_int,
         padding: c_int,
     }
 
@@ -103,6 +108,22 @@ mod web {
         delta_z: f64,
         delta_mode: u32,
     }
+
+    // Keep this FFI declaration synchronized with emscripten/html5.h.
+    // Emscripten pads EmscriptenMouseEvent to 8-byte alignment so the wheel
+    // event's first f64 delta starts at offset 64.
+    const _: () = {
+        assert!(std::mem::size_of::<RuntimeMouseEvent>() == 64);
+        assert!(std::mem::offset_of!(RuntimeMouseEvent, client_x) == 16);
+        assert!(std::mem::offset_of!(RuntimeMouseEvent, ctrl_key) == 24);
+        assert!(std::mem::offset_of!(RuntimeMouseEvent, button) == 28);
+        assert!(std::mem::offset_of!(RuntimeMouseEvent, buttons) == 30);
+        assert!(std::mem::offset_of!(RuntimeMouseEvent, movement_x) == 32);
+        assert!(std::mem::offset_of!(RuntimeMouseEvent, target_x) == 40);
+        assert!(std::mem::offset_of!(RuntimeMouseEvent, canvas_x) == 48);
+        assert!(std::mem::offset_of!(RuntimeMouseEvent, padding) == 56);
+        assert!(std::mem::offset_of!(RuntimeWheelEvent, delta_x) == 64);
+    };
 
     #[repr(C)]
     struct RuntimeKeyboardEvent {
@@ -756,9 +777,18 @@ mod web {
         let y = event.client_y as f32;
         state.look_dragging = event.buttons & 0x03 != 0;
         let look_active = state.camera_mode == 1 || state.look_dragging;
-        if state.cursor_initialized && look_active {
-            let dx = x - state.cursor_x;
-            let dy = y - state.cursor_y;
+        if look_active {
+            // With the ABI verified above, movementX/Y can be read safely.
+            // Prefer relative deltas (including pointer-lock motion); when a
+            // browser reports zero deltas, use ordinary client-coordinate
+            // movement so pointer capture still supports drag-look.
+            let client_dx = if state.cursor_initialized { x - state.cursor_x } else { 0.0 };
+            let client_dy = if state.cursor_initialized { y - state.cursor_y } else { 0.0 };
+            let (dx, dy) = if event.movement_x != 0 || event.movement_y != 0 {
+                (event.movement_x as f32, event.movement_y as f32)
+            } else {
+                (client_dx, client_dy)
+            };
             state.camera_yaw -= dx * 0.005;
             state.camera_pitch = (state.camera_pitch - dy * 0.005).clamp(-1.52, 1.52);
             state.scene.camera.forward = Vec3::new(
