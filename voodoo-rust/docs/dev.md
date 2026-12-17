@@ -77,13 +77,13 @@ Rules:
 
 ## Active task card: Web FPS mouse-look — test 2
 
-**Status:** ready for implementation on `dev`; test 1 was reverted.
+**Status:** implemented on `dev`; awaiting a Web build and user runtime test. Test 1 was reverted.
 
 **Problem:** the standalone Web runtime's FPS camera does not rotate with mouse movement.
 
 **Baseline:** preserve the current reverted `dev` implementation, the working editor mouse input, keyboard movement, and the pre-separation physics behavior.
 
-**Hypothesis:** `RuntimeMouseEvent` does not match Emscripten's C ABI. The current Rust declaration uses `c_int` for C `bool` modifier fields. That shifts `button`, `buttons`, movement, and wheel-event offsets. Test 2 will correct the complete ABI before relying on relative movement.
+**Finding confirmed:** the Rust `RuntimeMouseEvent` did not match Emscripten's C ABI. It used 32-bit `c_int` values for four C `bool` modifier fields, shifting all following fields. The upstream header defines those modifiers as one-byte `bool` fields and includes canvas coordinates plus padding. Reference: https://emscripten.org/docs/api_reference/html5.h. Test 2 corrects the complete layout before relying on relative movement.
 
 **Scope:**
 - Change only the standalone runtime's Emscripten input declarations/handlers, plus this task documentation.
@@ -105,4 +105,4 @@ Rules:
 - Editor mouse selection/gizmos remain unchanged.
 - Re-test the previously working physics scene/interaction; no physics code is changed in this task.
 
-**Result:** pending test 2. A successful build is not proof of runtime success; wait for the user's browser test before marking this task verified.
+**Result:** implementation commit `42561496571ee6575bcea8cbb9f87f4325c2e4e0`. Compile-time assertions cover the 64-byte mouse-event size, critical field offsets, and wheel delta offset. GitHub reports no CI run for this commit. Build and browser runtime verification are still pending; do not mark this task complete until the user confirms the test.
