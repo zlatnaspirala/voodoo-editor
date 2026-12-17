@@ -35,3 +35,74 @@ I don't want to force MSAA everywhere. The best solution is capability-based:
 - Use MSAA when the selected backend and render pipeline support it.
 - Otherwise use FXAA or another appropriate post-process fallback.
 - Avoid rendering at unnecessarily high resolution on weaker devices.
+
+
+---
+
+## Required engineering workflow: small, covered milestones
+
+Every non-trivial fix must have a task card in this file before implementation. Keep it short, but include:
+
+1. **Problem and baseline** — exact symptom and the last known-good behavior.
+2. **Scope** — files/interfaces allowed to change, and explicit non-goals.
+3. **Hypothesis** — the suspected cause and what evidence supports it.
+4. **Implementation steps** — small, ordered changes; one concern per commit where practical.
+5. **Acceptance checks** — exact build/runtime checks the user can perform.
+6. **Regression checks** — adjacent platforms/features that must remain working.
+7. **Result** — commit SHA, test status, and any remaining limitation.
+
+Rules:
+- Never call a change fixed merely because it compiles. Separate **compiled**, **locally tested**, and **user verified**.
+- Prefer the smallest reversible experiment. Do not bundle unrelated fixes.
+- Before changing an FFI/shared interface, verify the upstream ABI and every field's size, alignment, and offset. Add compile-time layout assertions where practical.
+- Preserve a known-good baseline. Do not remove or stub a working subsystem to make a target build pass without explicit approval.
+- For target separation, record which capabilities worked before separation and require parity tests after the split.
+- Keep a regression ledger: when a test causes a crash, blank/blue screen, or other severe regression, record the rejected approach and the safeguard that prevents repeating it.
+- Work on `dev`; do not merge to `main` unless explicitly requested.
+
+## Regression ledger
+
+### Web runtime mouse-look test 1 — rejected
+
+- **Symptom:** the next Web runtime test produced a blue screen; the user reverted commit `0334aa54`.
+- **Rejected approach:** extending the Rust Emscripten mouse-event struct and consuming `movementX/Y` without first matching the complete C ABI. The attempt added fields but retained 32-bit integers for the four C `bool` modifier fields, so subsequent field offsets were still wrong. It was not ABI-safe.
+- **Safeguard:** mirror the exact upstream `EmscriptenMouseEvent` layout, including 1-byte modifier booleans, all coordinate fields, and padding. Assert important offsets and total size at compile time. Verify the nested wheel-event layout too.
+- **Do not repeat:** never infer FFI layout from field names or add only the fields currently used. Verify the complete struct before dereferencing it.
+
+### Physics is a known-good runtime capability
+
+- Physics worked in the first test before target-dependency separation.
+- Treat that result as the regression baseline. Do not describe physics as intentionally unavailable in the Web runtime and do not replace working physics operations with warning-only stubs.
+- Any target-separation change affecting physics must include a Web runtime physics parity check against the original working test.
+
+## Active task card: Web FPS mouse-look — test 2
+
+**Status:** ready for implementation on `dev`; test 1 was reverted.
+
+**Problem:** the standalone Web runtime's FPS camera does not rotate with mouse movement.
+
+**Baseline:** preserve the current reverted `dev` implementation, the working editor mouse input, keyboard movement, and the pre-separation physics behavior.
+
+**Hypothesis:** `RuntimeMouseEvent` does not match Emscripten's C ABI. The current Rust declaration uses `c_int` for C `bool` modifier fields. That shifts `button`, `buttons`, movement, and wheel-event offsets. Test 2 will correct the complete ABI before relying on relative movement.
+
+**Scope:**
+- Change only the standalone runtime's Emscripten input declarations/handlers, plus this task documentation.
+- Do not change editor input, renderer, physics, project loading, or dependency/target configuration.
+- Keep the existing canvas pointer focus/capture behavior.
+
+**Implementation steps:**
+1. Match the complete upstream Emscripten mouse-event struct exactly: 1-byte modifier flags, 16-bit button fields, 32-bit coordinates/deltas, deprecated canvas coordinates, and padding.
+2. Add compile-time checks for struct size and critical field offsets; confirm the wheel event starts its delta fields at the correct aligned offset.
+3. Use valid relative mouse deltas when available; fall back to client-coordinate deltas for ordinary pointer movement.
+4. Keep FPS look active in FPS mode and preserve button-drag look in free-fly mode.
+5. Check callback registration results and avoid unrelated input or runtime changes.
+
+**Acceptance checks for the user:**
+- Web runtime loads without a blue/blank screen.
+- FPS mouse-look rotates horizontally and vertically.
+- Movement remains responsive near canvas edges while the pointer is captured.
+- Free-fly drag-look, wheel movement, and keyboard movement still work.
+- Editor mouse selection/gizmos remain unchanged.
+- Re-test the previously working physics scene/interaction; no physics code is changed in this task.
+
+**Result:** pending test 2. A successful build is not proof of runtime success; wait for the user's browser test before marking this task verified.
