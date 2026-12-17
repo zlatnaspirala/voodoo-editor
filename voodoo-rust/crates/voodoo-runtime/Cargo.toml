@@ -21,6 +21,7 @@ serde.workspace = true
 serde_json.workspace = true
 glam.workspace = true
 log.workspace = true
+image = { version = "0.25.10", default-features = false, features = ["png", "webp"] }
 
 [target.'cfg(target_os = "emscripten")'.dependencies]
 voodoo-rhi-emdawn = { path = "../voodoo-rhi-emdawn" }
