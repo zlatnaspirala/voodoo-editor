@@ -92,8 +92,6 @@ mod web {
         movement_y: c_int,
         target_x: c_int,
         target_y: c_int,
-        canvas_x: c_int,
-        canvas_y: c_int,
         padding: c_int,
     }
 
@@ -758,18 +756,9 @@ mod web {
         let y = event.client_y as f32;
         state.look_dragging = event.buttons & 0x03 != 0;
         let look_active = state.camera_mode == 1 || state.look_dragging;
-        if look_active {
-            // movementX/Y are relative deltas and keep FPS look responsive
-            // when the pointer is captured or reaches the edge of the canvas.
-            // Fall back to client-coordinate deltas for browsers that report
-            // zero movement values on ordinary, non-locked pointer motion.
-            let client_dx = if state.cursor_initialized { x - state.cursor_x } else { 0.0 };
-            let client_dy = if state.cursor_initialized { y - state.cursor_y } else { 0.0 };
-            let (dx, dy) = if event.movement_x != 0 || event.movement_y != 0 {
-                (event.movement_x as f32, event.movement_y as f32)
-            } else {
-                (client_dx, client_dy)
-            };
+        if state.cursor_initialized && look_active {
+            let dx = x - state.cursor_x;
+            let dy = y - state.cursor_y;
             state.camera_yaw -= dx * 0.005;
             state.camera_pitch = (state.camera_pitch - dy * 0.005).clamp(-1.52, 1.52);
             state.scene.camera.forward = Vec3::new(
