@@ -110,7 +110,7 @@ Rules:
 
 ## Active task card: HTML5 PBR texture restoration
 
-**Status:** investigation complete; implementation not started.
+**Status:** implementation committed on `dev`; automated workflow queued; Web build and browser verification pending.
 
 **Problem:** the standalone HTML5 runtime renders scene geometry and material factors, but surfaces assigned texture maps appear with flat/default colors. The editor's material texture workflow works through a shared atlas.
 
@@ -157,4 +157,8 @@ Rules:
 - Native/editor build and editor texture workflow remain unchanged.
 - Do not mark complete on compile alone; record Web build and browser verification separately.
 
-**Result:** pending implementation and Web runtime test.
+**Result:**
+- Runtime decoder dependency commit: `104949dc6ad58a43b2592a0ab7a98a47bc109df7`.
+- Texture restoration implementation commit: `3af79b3d8e1d3b3197092e38f733a9d1d4a1db39`.
+- The implementation reuses the existing renderer atlas API and the Emscripten-preloaded `/assets` filesystem.
+- GitHub Actions run `50105330592` was queued at the time of this update. No build or browser result is confirmed yet.
