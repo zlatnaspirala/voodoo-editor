@@ -284,6 +284,7 @@ struct PackageBuildOptions {
     output_dir: String,
     web_project_json: Option<String>,
     windows_project_json: Option<String>,
+    windows_app_name: String,
     use_jolt: bool,
     android_arm64: bool,
     android_armv7: bool,
@@ -326,6 +327,14 @@ fn clear_editor_release_build() -> Result<String, String> {
     }
 
     Ok("Editor release build cleared. Shared dependencies and Web build caches were preserved.".into())
+}
+
+fn windows_package_file_stem(name: &str) -> String {
+    let normalized: String = name.trim().chars().map(|ch| {
+        if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' { ch } else { '-' }
+    }).collect();
+    let normalized = normalized.trim_matches('-').trim_matches('_');
+    if normalized.is_empty() { "voodoo-game".into() } else { normalized.to_owned() }
 }
 
 fn package_path_status(path: &str) -> Result<(), String> {
@@ -521,26 +530,32 @@ fn run_platform_package_build(
             if let Err(e) = run_package_command(&mut command, "Windows release build") {
                 return e;
             }
-            let exe = target_dir.join("release").join(if cfg!(windows) {
-                "voodoo-runtime.exe"
-            } else {
-                "voodoo-runtime"
-            });
+            let exe = target_dir.join("release").join("voodoo-runtime.exe");
             if !exe.is_file() {
                 return format!("Build succeeded, but executable was not found: {}", exe.display());
             }
-            let destination = output_dir.join(if cfg!(windows) { "voodoo-runtime.exe" } else { "voodoo-runtime" });
+            let app_name = if options.windows_app_name.trim().is_empty() {
+                "Voodoo Rust Runtime"
+            } else {
+                options.windows_app_name.trim()
+            };
+            let app_stem = windows_package_file_stem(app_name);
+            let destination = output_dir.join(format!("{app_stem}.exe"));
             if let Err(e) = std::fs::copy(&exe, &destination) {
                 return format!("Could not copy executable: {e}");
             }
+            let runtime_settings = serde_json::json!({ "app_name": app_name });
+            if let Err(e) = std::fs::write(output_dir.join("voodoo.runtime.json"), runtime_settings.to_string()) {
+                return format!("Could not write runtime application settings: {e}");
+            }
             #[cfg(windows)]
             {
-                let shortcut = output_dir.join("Voodoo Rust.lnk");
+                let shortcut = output_dir.join(format!("{app_stem}.lnk"));
                 let icon = config.validate_desktop_icon().ok().flatten()
                     .filter(|path| path.extension().and_then(|ext| ext.to_str()).map(|ext| ext.eq_ignore_ascii_case("ico")).unwrap_or(false))
                     .map(|_| output_dir.join("desktop-icon.ico"))
                     .unwrap_or_else(|| destination.clone());
-                let quote = |path: &Path| format!("'{}'", path.to_string_lossy().replace('\'', "''"));
+                let quote = |path: &Path| format!("'{}'", path.to_string_lossy().replace("'", "''"));
                 let script = format!(
                     "$s=(New-Object -ComObject WScript.Shell).CreateShortcut({});$s.TargetPath={};$s.WorkingDirectory={};$s.IconLocation={};$s.Save()",
                     quote(&shortcut), quote(&destination), quote(&output_dir), quote(&icon)
@@ -2950,6 +2965,7 @@ pub struct VoodooEditorApp {
     show_package_config_popup: bool,
     package_target_popup: Option<PackageTarget>,
     package_windows_output: String,
+    package_windows_app_name: String,
     package_linux_output: String,
     package_macos_output: String,
     package_android_output: String,
@@ -3382,6 +3398,7 @@ impl VoodooEditorApp {
         let options = PackageBuildOptions {
             web_project_json: if target == PackageTarget::Web { project_json.clone() } else { None },
             windows_project_json: if target == PackageTarget::Windows { project_json } else { None },
+            windows_app_name: if self.package_windows_app_name.trim().is_empty() { "Voodoo Rust Runtime".into() } else { self.package_windows_app_name.trim().to_owned() },
             output_dir: match target {
                 PackageTarget::Windows => self.package_windows_output.clone(),
                 PackageTarget::Linux => self.package_linux_output.clone(),
@@ -3655,6 +3672,7 @@ impl VoodooEditorApp {
             show_package_config_popup: false,
             package_target_popup: None,
             package_windows_output: "packages/windows".into(),
+            package_windows_app_name: "Voodoo Rust Runtime".into(),
             package_linux_output: "packages/linux".into(),
             package_macos_output: "packages/macos".into(),
             package_android_output: "packages/android".into(),
@@ -5518,6 +5536,9 @@ impl VoodooEditorApp {
                         match target {
                             PackageTarget::Windows => {
                                 ui.label("Windows x64 · Cargo release profile");
+                                ui.label("Application name");
+                                ui.add(egui::TextEdit::singleline(&mut self.package_windows_app_name).desired_width(f32::INFINITY).hint_text("My Game"));
+                                ui.small("Used for the packaged EXE filename, window title and desktop shortcut.");
                                 ui.checkbox(&mut self.package_use_jolt, "Compile with Jolt Physics (jolt-cpp)");
                                 if self.package_use_jolt {
                                     if let Err(e) = self.package_config.validate_jolt() {
