@@ -20,7 +20,7 @@
 
 
 <p align="center">
-  <img src="voodoo-rust/assets/Voodoo Rust Skull Emblem.png" alt="Voodoo Rust logo" width="612" />
+  <img src="voodoo-rust/assets/Voodoo Rust Skull Emblem.png" alt="Voodoo Rust logo" width="512" />
 </p>
 
 
