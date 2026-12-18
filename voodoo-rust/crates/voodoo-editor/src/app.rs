@@ -465,9 +465,12 @@ fn run_platform_package_build(
             Err(e) => return format!("Desktop icon validation failed: {e}"),
         }
     }
-    // Keep all three Cargo caches isolated: desktop/native, standalone Web
-    // runtime, and WebEditor. The Web target must never reuse editor artifacts.
+    // Keep packaging artifacts separate from the running editor executable.
+    // Windows packaging must not ask Cargo to replace target/release/voodoo-editor-app.exe,
+    // because that executable may be the editor process currently running this build.
+    // Web Runtime and WebEditor also keep their own isolated caches.
     let target_dir = match target {
+        PackageTarget::Windows => workspace.join("target").join("windows-package"),
         PackageTarget::Web => workspace.join("target").join("web-runtime"),
         PackageTarget::WebEditor => workspace.join("target").join("web-editor"),
         _ => workspace.join("target"),
