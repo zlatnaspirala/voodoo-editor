@@ -555,7 +555,7 @@ fn run_platform_package_build(
                     .filter(|path| path.extension().and_then(|ext| ext.to_str()).map(|ext| ext.eq_ignore_ascii_case("ico")).unwrap_or(false))
                     .map(|_| output_dir.join("desktop-icon.ico"))
                     .unwrap_or_else(|| destination.clone());
-                let quote = |path: &Path| format!("'{}'", path.to_string_lossy().replace('\\'', "''"));
+                let quote = |path: &Path| format!("'{}'", path.to_string_lossy().replace("'", "''"));
                 let script = format!(
                     "$s=(New-Object -ComObject WScript.Shell).CreateShortcut({});$s.TargetPath={};$s.WorkingDirectory={};$s.IconLocation={};$s.Save()",
                     quote(&shortcut), quote(&destination), quote(&output_dir), quote(&icon)
