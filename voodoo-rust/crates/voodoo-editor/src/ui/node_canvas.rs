@@ -1101,7 +1101,7 @@ fn draw_graph_nodes<K>(
         // Drag node via its header so inline default widgets don't fight dragging
         let drag_resp = ui.interact(
             header_rect,
-            egui::Id::new(("node_hdr", node.id)),
+            ui.id().with(("node_hdr", node.id)),
             egui::Sense::click_and_drag(),
         );
         if drag_resp.clicked() {
@@ -1165,7 +1165,7 @@ fn draw_graph_nodes<K>(
             let socket_rect = Rect::from_center_size(socket_center, Vec2::splat(13.0));
             let s_resp = ui.interact(
                 socket_rect,
-                egui::Id::new(("in_pin", node.id, i)),
+                ui.id().with(("in_pin", node.id, i)),
                 egui::Sense::click(),
             );
             if s_resp.clicked() {
@@ -1343,7 +1343,7 @@ fn draw_graph_nodes<K>(
             let socket_rect = Rect::from_center_size(socket_center, Vec2::splat(13.0));
             let s_resp = ui.interact(
                 socket_rect,
-                egui::Id::new(("out_pin", node.id, i)),
+                ui.id().with(("out_pin", node.id, i)),
                 egui::Sense::click(),
             );
             if s_resp.clicked() {
