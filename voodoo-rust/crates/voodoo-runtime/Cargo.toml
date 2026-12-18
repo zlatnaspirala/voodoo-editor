@@ -8,6 +8,10 @@ license.workspace = true
 name = "voodoo-runtime-web"
 path = "src/bin/web.rs"
 
+[[bin]]
+name = "voodoo-runtime"
+path = "src/bin/native.rs"
+
 [dependencies]
 voodoo-core = { path = "../voodoo-core" }
 voodoo-rhi = { path = "../voodoo-rhi" }
@@ -22,6 +26,11 @@ serde_json.workspace = true
 glam.workspace = true
 log.workspace = true
 image = { version = "0.25.10", default-features = false, features = ["png", "webp"] }
+
+[target.'cfg(not(target_os = "emscripten"))'.dependencies]
+voodoo-rhi-wgpu = { path = "../voodoo-rhi-wgpu" }
+winit = "0.30"
+env_logger = "0.11"
 
 [target.'cfg(target_os = "emscripten")'.dependencies]
 voodoo-rhi-emdawn = { path = "../voodoo-rhi-emdawn" }

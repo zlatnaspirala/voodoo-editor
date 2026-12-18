@@ -1,0 +1,834 @@
+//! Standalone native game runtime; independent from voodoo-editor and egui.
+#![cfg_attr(target_os="windows",windows_subsystem="windows")]
+use std::{collections::{BTreeSet,HashMap},sync::Arc,time::Instant};
+use glam::{EulerRot,Mat4,Quat,Vec3};
+use voodoo_core::{EntityId,ProjectionMode,Scene,Transform};
+use voodoo_gltf::{PbrMaterialAsset,PbrMaterialTextureSet,SceneImport,create_box,create_icosphere,create_named_geometry,create_plane,load_glb_bytes,load_obj_bytes,load_ply_bytes};
+use voodoo_graph::{CompiledProgram,EngineScriptHost,ScriptVm,compile_visual_script};
+use voodoo_render::VoodooRenderer;
+use voodoo_render::texture_atlas::{AtlasImage,build_texture_atlas};
+use voodoo_rhi::RhiDevice;
+use voodoo_rhi_wgpu::WgpuRhiDevice;
+use voodoo_runtime::execute_main_script_frame;
+use voodoo_runtime::project::{SavedMaterial,SavedPrimitiveKind,SavedProjectFile};
+use winit::{application::ApplicationHandler,dpi::{LogicalSize,PhysicalPosition},event::{ElementState,MouseButton,MouseScrollDelta,WindowEvent},event_loop::{ActiveEventLoop,ControlFlow,EventLoop},keyboard::{KeyCode,PhysicalKey},window::{Fullscreen,Window,WindowId}};
+    fn runtime_root()->std::path::PathBuf{std::env::current_exe().ok().and_then(|p|p.parent().map(std::path::Path::to_path_buf)).unwrap_or_else(||std::env::current_dir().unwrap_or_default())}
+
+    #[derive(Debug, serde::Deserialize)]
+    struct RuntimeMaterialDocument {
+        #[serde(default)]
+        name: String,
+        #[serde(default)]
+        textures: PbrMaterialTextureSet,
+        #[serde(default = "runtime_material_default_color")]
+        base_color_factor: [f32; 4],
+        #[serde(default = "runtime_material_default_factor")]
+        metallic_factor: f32,
+        #[serde(default = "runtime_material_default_factor")]
+        roughness_factor: f32,
+        #[serde(default)]
+        emissive_factor: [f32; 3],
+    }
+
+    fn runtime_material_default_color() -> [f32; 4] {
+        [1.0; 4]
+    }
+
+    fn runtime_material_default_factor() -> f32 {
+        1.0
+    }
+
+    fn runtime_asset_relative_path(path: &str) -> Result<String, String> {
+        let normalized = path.trim().replace('\\', "/");
+        let normalized = normalized
+            .strip_prefix("./assets/")
+            .or_else(|| normalized.strip_prefix("/assets/"))
+            .or_else(|| normalized.strip_prefix("assets/"))
+            .or_else(|| normalized.strip_prefix("./"))
+            .unwrap_or(&normalized);
+
+        if normalized.is_empty()
+            || normalized.starts_with('/')
+            || normalized.contains(':')
+            || normalized.contains('\0')
+            || normalized
+                .split('/')
+                .any(|part| part.is_empty() || part == "." || part == "..")
+        {
+            return Err(format!("Invalid runtime asset path: {path}"));
+        }
+        Ok(normalized.to_owned())
+    }
+
+    fn read_runtime_asset_bytes(path: &str) -> Result<Vec<u8>, String> {
+        let relative = runtime_asset_relative_path(path)?;
+        std::fs::read(runtime_root().join("assets").join(&relative))
+            .map_err(|error| format!("Could not read asset '{relative}': {error}"))
+    }
+
+    fn load_runtime_material_document(path: &str) -> Option<RuntimeMaterialDocument> {
+        let bytes = match read_runtime_asset_bytes(path) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                log::warn!("[RuntimeMaterial] {error}; using inline material fallback");
+                return None;
+            }
+        };
+        match serde_json::from_slice(&bytes) {
+            Ok(document) => Some(document),
+            Err(error) => {
+                log::warn!(
+                    "[RuntimeMaterial] Could not parse material asset '{path}': {error}; using inline material fallback"
+                );
+                None
+            }
+        }
+    }
+
+    fn push_runtime_material(
+        rhi: &mut dyn RhiDevice,
+        renderer: &mut VoodooRenderer,
+        name: String,
+        inline: Option<&SavedMaterial>,
+        material_asset: Option<&str>,
+        material_textures: &mut HashMap<voodoo_core::MaterialId, PbrMaterialTextureSet>,
+    ) -> voodoo_core::MaterialId {
+        let document = material_asset.and_then(load_runtime_material_document);
+        let (material_name, base_color, metallic, roughness, emissive, textures) =
+            if let Some(document) = document {
+                (
+                    if document.name.is_empty() { name.clone() } else { document.name },
+                    document.base_color_factor,
+                    document.metallic_factor,
+                    document.roughness_factor,
+                    document.emissive_factor,
+                    document.textures,
+                )
+            } else if let Some(inline) = inline {
+                (
+                    name,
+                    inline.base_color,
+                    inline.metallic,
+                    inline.roughness,
+                    inline.emissive,
+                    inline.textures.clone(),
+                )
+            } else {
+                (
+                    name,
+                    [0.8, 0.84, 0.9, 1.0],
+                    0.3,
+                    0.35,
+                    [0.0; 3],
+                    PbrMaterialTextureSet::default(),
+                )
+            };
+
+        let material = renderer.push_material(
+            rhi,
+            &PbrMaterialAsset {
+                name: material_name,
+                base_color,
+                metallic,
+                roughness,
+                emissive,
+                ior: 1.5,
+                transmission: 0.0,
+            },
+        );
+        material_textures.insert(material, textures);
+        material
+    }
+
+    fn upload_runtime_material_texture_atlas(
+        rhi: &mut dyn RhiDevice,
+        renderer: &mut VoodooRenderer,
+        material_sets: &HashMap<voodoo_core::MaterialId, PbrMaterialTextureSet>,
+    ) {
+        let mut paths = BTreeSet::new();
+        for textures in material_sets.values() {
+            for path in [
+                textures.base_color.as_ref(),
+                textures.normal.as_ref(),
+                textures.roughness.as_ref(),
+                textures.metallic.as_ref(),
+                textures.ao.as_ref(),
+                textures.orm.as_ref(),
+                textures.displacement.as_ref(),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                paths.insert(path.clone());
+            }
+        }
+        if paths.is_empty() {
+            return;
+        }
+
+        let mut images = Vec::with_capacity(paths.len());
+        for path in paths {
+            let bytes = match read_runtime_asset_bytes(&path) {
+                Ok(bytes) => bytes,
+                Err(error) => {
+                    log::warn!("[RuntimeTexture] {error}");
+                    continue;
+                }
+            };
+            let decoded = match image::load_from_memory(&bytes) {
+                Ok(decoded) => decoded.to_rgba8(),
+                Err(error) => {
+                    log::warn!("[RuntimeTexture] Could not decode '{path}': {error}");
+                    continue;
+                }
+            };
+            let (width, height) = decoded.dimensions();
+            images.push(AtlasImage {
+                key: path,
+                width,
+                height,
+                rgba8: decoded.into_raw(),
+            });
+        }
+
+        match build_texture_atlas(&images, 4096) {
+            Ok(atlas) => renderer.upload_material_texture_atlas(rhi, &atlas, material_sets),
+            Err(error) => log::warn!("[RuntimeTexture] Could not build material atlas: {error}"),
+        }
+    }
+
+    fn load_project(
+        rhi: &mut dyn RhiDevice,
+        renderer: &mut VoodooRenderer,
+    ) -> Result<(Scene, u8, CompiledProgram), String> {
+        let json = std::fs::read_to_string(runtime_root().join("projects").join("voodoo-runtime-project.json"))
+            .map_err(|error| format!("Could not read packaged project {PROJECT_PATH}: {error}"))?;
+        let doc = SavedProjectFile::from_json(&json)?;
+        let script = compile_visual_script(&doc.script_graph)
+            .map_err(|error| format!("Could not compile project visual script: {error}"))?;
+
+        let mut scene = Scene::new();
+        scene.entities.clear();
+        scene.transforms = voodoo_core::TransformPool::new();
+        scene.instances.clear();
+        scene.lights.clear();
+        scene.probes.clear();
+        scene.water = None;
+        scene.water_entity = None;
+
+        for light in &doc.lights {
+            scene.lights.insert(*light);
+        }
+        for probe in &doc.probes {
+            scene.probes.insert(*probe);
+        }
+
+        let buckets: Vec<_> = doc
+            .mesh_geometries
+            .iter()
+            .cloned()
+            .map(|geometry| geometry.into_bucket())
+            .collect();
+        let mut uploaded_meshes = HashMap::new();
+        let mut material_textures = HashMap::new();
+        let mut entities_by_name = HashMap::new();
+
+        for saved in &doc.entities {
+            let entity = if saved.primitive == SavedPrimitiveKind::PlanarWater {
+                let mut water = saved.water.unwrap_or_default();
+                water.height = saved.transform.translation.y;
+                water.enabled = saved.active;
+                let entity = scene.spawn_water_plane(water);
+                scene.transforms.set_local(entity, saved.transform);
+                entity
+            } else if saved.primitive == SavedPrimitiveKind::Light || saved.light.is_some() {
+                let light = saved.light.unwrap_or_default();
+                let entity = scene.spawn_light(saved.name.clone(), light);
+                scene.transforms.set_local(entity, saved.transform);
+                entity
+            } else {
+                scene.spawn_entity(saved.name.clone(), saved.transform, None)
+            };
+
+            if let Some(meta) = scene.entities.get_mut(entity) {
+                meta.name = saved.name.clone();
+                meta.active = saved.active;
+            }
+            entities_by_name.insert(saved.name.clone(), entity);
+
+            for slot in &saved.mesh_slots {
+                let Some(bucket) = buckets.get(slot.geometry_index) else {
+                    return Err(format!(
+                        "Entity '{}' references missing mesh geometry {}",
+                        saved.name, slot.geometry_index
+                    ));
+                };
+                let mesh = *uploaded_meshes
+                    .entry(slot.geometry_index)
+                    .or_insert_with(|| renderer.geometry.push_geometry(bucket));
+                let material_data = slot.material.as_ref().or(saved.material.as_ref());
+                let material_asset = slot
+                    .material_asset
+                    .as_deref()
+                    .or(saved.material_asset.as_deref());
+                let material = push_runtime_material(
+                    rhi,
+                    renderer,
+                    format!("{}_material_{}", saved.name, slot.slot_index),
+                    material_data,
+                    material_asset,
+                    &mut material_textures,
+                );
+                scene.attach_mesh(entity, mesh, material, bucket.bounds);
+                if let Some(instance) = scene.instances.last_mut() {
+                    if let Some(anim) = slot.vertex_anim {
+                        instance.vertex_anim = anim;
+                    }
+                    if let Some(sprite) = slot.sprite {
+                        instance.sprite = sprite;
+                    }
+                    instance.cast_shadows = slot.cast_shadows;
+                    instance.visible = slot.visible;
+                }
+            }
+
+            if saved.mesh_slots.is_empty() {
+                let geometry = match saved.primitive {
+                    SavedPrimitiveKind::Box => Some(create_box(Vec3::splat(0.5))),
+                    SavedPrimitiveKind::Sphere => Some(create_icosphere(0.5, 2)),
+                    SavedPrimitiveKind::Plane => Some(create_plane(0.5, 1)),
+                    _ => None,
+                };
+                if let Some(bucket) = geometry {
+                    let mesh = renderer.geometry.push_geometry(&bucket);
+                    let primary_material_slot = saved
+                        .material_slots
+                        .iter()
+                        .find(|slot| slot.slot_index == 0);
+                    let material_data = primary_material_slot
+                        .and_then(|slot| slot.material.as_ref())
+                        .or(saved.material.as_ref());
+                    let material_asset = primary_material_slot
+                        .and_then(|slot| slot.material_asset.as_deref())
+                        .or(saved.material_asset.as_deref());
+                    let material = push_runtime_material(
+                        rhi,
+                        renderer,
+                        format!("{}_default", saved.name),
+                        material_data,
+                        material_asset,
+                        &mut material_textures,
+                    );
+                    scene.attach_mesh(entity, mesh, material, bucket.bounds);
+                }
+            }
+        }
+
+        upload_runtime_material_texture_atlas(rhi, renderer, &material_textures);
+
+        for saved in &doc.entities {
+            if let Some(parent_name) = saved.parent_name.as_deref() {
+                if let (Some(&child), Some(&parent)) = (
+                    entities_by_name.get(&saved.name),
+                    entities_by_name.get(parent_name),
+                ) {
+                    scene.set_parent(child, Some(parent));
+                }
+            }
+        }
+        scene.transforms.propagate();
+
+        let target = Vec3::from_array(doc.camera_target);
+        let yaw = doc.camera_yaw;
+        let pitch = doc.camera_pitch;
+        let distance = doc.camera_dist.max(0.1);
+        let direction = Vec3::new(
+            pitch.cos() * yaw.sin(),
+            pitch.sin(),
+            pitch.cos() * yaw.cos(),
+        )
+        .normalize_or_zero();
+        // Match the editor orbit controller: the camera sits behind the target
+        // and looks along the saved orbit direction toward the scene.
+        scene.camera.position = target - direction * distance;
+        scene.camera.forward = direction;
+        scene.camera.projection = if matches!(doc.camera_mode, 2 | 5) {
+            ProjectionMode::Orthographic
+        } else {
+            ProjectionMode::Perspective
+        };
+        scene.camera.ortho_height = doc.ortho_height.max(0.1);
+        renderer.settings.enable_hiz_occlusion = doc.render.enable_hiz_occlusion;
+        renderer.settings.enable_ssr = doc.render.enable_ssr;
+        renderer.settings.enable_contact_shadows = doc.render.enable_contact_shadows;
+        renderer.settings.enable_planar_water = doc.render.enable_planar_water;
+        renderer.settings.enable_postfx = doc.render.enable_postfx;
+        renderer.settings.enable_bloom = doc.render.enable_bloom;
+        renderer.settings.enable_fxaa = doc.render.enable_fxaa;
+        renderer.settings.enable_motion_blur = doc.render.enable_motion_blur;
+        renderer.settings.pcss_softness = doc.render.pcss_softness;
+        renderer.settings.bloom_strength = doc.render.bloom_strength;
+        renderer.settings.motion_blur_strength = doc.render.motion_blur_strength;
+        renderer.settings.exposure = doc.render.exposure;
+        Ok((scene, doc.camera_mode, script))
+    }
+
+    struct RuntimeScriptHost<'a> {
+        scene: &'a mut Scene,
+        renderer: &'a mut VoodooRenderer,
+        rhi: &'a mut dyn RhiDevice,
+        dt: f32,
+    }
+
+    impl RuntimeScriptHost<'_> {
+        fn slot_entity(&self, slot: usize) -> Option<EntityId> {
+            (slot < self.scene.transforms.len()).then(|| self.scene.transforms.entity_at_slot(slot))
+        }
+
+        fn asset_bytes(path: &str) -> Result<Vec<u8>, String> {
+            read_runtime_asset_bytes(path)
+                .map_err(|error| format!("Could not read visual-script asset '{path}': {error}"))
+        }
+
+        fn spawn_asset(
+            &mut self,
+            asset_path: &str,
+            name: &str,
+            position: Vec3,
+            rotation_deg: Vec3,
+            scale: Vec3,
+        ) -> usize {
+            let bytes = match Self::asset_bytes(asset_path) {
+                Ok(bytes) => bytes,
+                Err(error) => {
+                    log::warn!("[VisualScript] {error}");
+                    return 0;
+                }
+            };
+            let lower = asset_path.to_ascii_lowercase();
+            let imported = if lower.ends_with(".obj") {
+                load_obj_bytes(&bytes)
+            } else if lower.ends_with(".ply") {
+                load_ply_bytes(&bytes)
+            } else {
+                load_glb_bytes(&bytes)
+            };
+            let imported = match imported {
+                Ok(imported) => imported,
+                Err(error) => {
+                    log::warn!("[VisualScript] Could not decode '{asset_path}': {error}");
+                    return 0;
+                }
+            };
+            self.spawn_imported(imported, name, position, rotation_deg, scale)
+        }
+
+        fn spawn_imported(
+            &mut self,
+            imported: SceneImport,
+            name: &str,
+            position: Vec3,
+            rotation_deg: Vec3,
+            scale: Vec3,
+        ) -> usize {
+            let material_assets = if imported.materials.is_empty() {
+                vec![default_material(name, [0.8, 0.84, 0.9, 1.0], 0.3, 0.35)]
+            } else {
+                imported.materials.clone()
+            };
+            let material_ids: Vec<_> = material_assets
+                .iter()
+                .map(|material| self.renderer.push_material(self.rhi, material))
+                .collect();
+            let mesh_ids: Vec<_> = imported
+                .meshes
+                .iter()
+                .map(|mesh| self.renderer.geometry.push_geometry(&mesh.geometry))
+                .collect();
+            let splat_ids: Vec<_> = imported
+                .splats
+                .iter()
+                .map(|splat| self.renderer.splats.push_cloud(&splat.splats, splat.bounds))
+                .collect();
+            let root_rotation = Quat::from_euler(
+                EulerRot::XYZ,
+                rotation_deg.x.to_radians(),
+                rotation_deg.y.to_radians(),
+                rotation_deg.z.to_radians(),
+            );
+
+            if imported.nodes.is_empty() {
+                let root = self.scene.spawn_entity(
+                    name.to_owned(),
+                    Transform {
+                        translation: position,
+                        rotation: root_rotation,
+                        scale,
+                    },
+                    None,
+                );
+                for (index, mesh) in imported.meshes.iter().enumerate() {
+                    if let (Some(&mesh_id), Some(&material_id)) = (
+                        mesh_ids.get(index),
+                        material_ids.get(mesh.material_index.min(material_ids.len() - 1)),
+                    ) {
+                        self.scene
+                            .attach_mesh(root, mesh_id, material_id, mesh.geometry.bounds);
+                    }
+                }
+                for (index, splat) in imported.splats.iter().enumerate() {
+                    if let Some(&splat_id) = splat_ids.get(index) {
+                        self.scene.attach_splat(root, splat_id, splat.bounds);
+                    }
+                }
+                return self.scene.transforms.slot_of(root).unwrap_or(0);
+            }
+
+            let mut entities = vec![None; imported.nodes.len()];
+            let mut root_entity = None;
+            for (index, node) in imported.nodes.iter().enumerate() {
+                let parent = node
+                    .parent
+                    .and_then(|parent| entities.get(parent).copied().flatten());
+                let mut transform = node.transform;
+                let entity_name = if parent.is_none() && root_entity.is_none() {
+                    transform.translation += position;
+                    transform.rotation = (root_rotation * transform.rotation).normalize();
+                    transform.scale *= scale;
+                    name.to_owned()
+                } else {
+                    node.name.clone()
+                };
+                let entity = self.scene.spawn_entity(entity_name, transform, parent);
+                root_entity.get_or_insert(entity);
+                entities[index] = Some(entity);
+                for &mesh_index in &node.mesh_indices {
+                    let Some(mesh) = imported.meshes.get(mesh_index) else {
+                        continue;
+                    };
+                    let Some(&mesh_id) = mesh_ids.get(mesh_index) else {
+                        continue;
+                    };
+                    let material_index = mesh.material_index.min(material_ids.len() - 1);
+                    if let Some(&material_id) = material_ids.get(material_index) {
+                        self.scene
+                            .attach_mesh(entity, mesh_id, material_id, mesh.geometry.bounds);
+                    }
+                }
+                for &splat_index in &node.splat_indices {
+                    if let (Some(splat), Some(&splat_id)) =
+                        (imported.splats.get(splat_index), splat_ids.get(splat_index))
+                    {
+                        self.scene.attach_splat(entity, splat_id, splat.bounds);
+                    }
+                }
+            }
+            root_entity
+                .and_then(|entity| self.scene.transforms.slot_of(entity))
+                .unwrap_or(0)
+        }
+    }
+
+    fn default_material(
+        name: &str,
+        base_color: [f32; 4],
+        metallic: f32,
+        roughness: f32,
+    ) -> PbrMaterialAsset {
+        PbrMaterialAsset {
+            name: format!("{name}_material"),
+            base_color,
+            metallic,
+            roughness,
+            emissive: [0.0; 3],
+            ior: 1.5,
+            transmission: 0.0,
+        }
+    }
+
+    impl EngineScriptHost for RuntimeScriptHost<'_> {
+        fn time_sec(&self) -> f32 {
+            self.scene.time_sec
+        }
+        fn delta_time(&self) -> f32 {
+            self.dt
+        }
+
+        fn get_scene_object(&self, name: &str) -> (usize, bool) {
+            let entity = if name.trim().is_empty() || name.trim() == "*" {
+                if self.scene.transforms.is_empty() {
+                    return (0, false);
+                }
+                self.scene.transforms.entity_at_slot(0)
+            } else {
+                match self.scene.find_entity_by_name(name.trim()) {
+                    Some(entity) => entity,
+                    None => return (0, false),
+                }
+            };
+            self.scene
+                .transforms
+                .slot_of(entity)
+                .map(|slot| (slot, true))
+                .unwrap_or((0, false))
+        }
+
+        fn get_entity_count(&self) -> usize {
+            self.scene.transforms.len()
+        }
+
+        fn get_position(&self, slot: usize) -> Vec3 {
+            self.slot_entity(slot)
+                .and_then(|entity| self.scene.transforms.local(entity))
+                .map(|transform| transform.translation)
+                .unwrap_or(Vec3::ZERO)
+        }
+
+        fn get_rotation_euler(&self, slot: usize) -> (Vec3, Vec3) {
+            let Some(transform) = self
+                .slot_entity(slot)
+                .and_then(|entity| self.scene.transforms.local(entity))
+            else {
+                return (Vec3::ZERO, Vec3::ZERO);
+            };
+            let (x, y, z) = transform.rotation.to_euler(EulerRot::XYZ);
+            let radians = Vec3::new(x, y, z);
+            (
+                Vec3::new(x.to_degrees(), y.to_degrees(), z.to_degrees()),
+                radians,
+            )
+        }
+
+        fn get_scale(&self, slot: usize) -> Vec3 {
+            self.slot_entity(slot)
+                .and_then(|entity| self.scene.transforms.local(entity))
+                .map(|transform| transform.scale)
+                .unwrap_or(Vec3::ONE)
+        }
+
+        fn get_camera_position(&self) -> Vec3 {
+            self.scene.camera.position
+        }
+
+        fn get_sun_intensity(&self) -> f32 {
+            self.scene
+                .lights
+                .iter()
+                .next()
+                .map(|(_, light)| light.intensity)
+                .unwrap_or(4.5)
+        }
+
+        fn set_position(&mut self, slot: usize, position: Vec3) {
+            if let Some(entity) = self.slot_entity(slot) {
+                if let Some(mut transform) = self.scene.transforms.local(entity) {
+                    transform.translation = position;
+                    self.scene.transforms.set_local(entity, transform);
+                }
+            }
+        }
+
+        fn translate_entity(&mut self, slot: usize, delta: Vec3) {
+            if let Some(entity) = self.slot_entity(slot) {
+                if let Some(mut transform) = self.scene.transforms.local(entity) {
+                    transform.translation += delta;
+                    self.scene.transforms.set_local(entity, transform);
+                }
+            }
+        }
+
+        fn rotate_entity(&mut self, slot: usize, axis: Vec3, angle_rad: f32) {
+            let Some(entity) = self.slot_entity(slot) else {
+                return;
+            };
+            let Some(mut transform) = self.scene.transforms.local(entity) else {
+                return;
+            };
+            let axis = axis.normalize_or_zero();
+            if axis.length_squared() > 1e-6 {
+                transform.rotation =
+                    (Quat::from_axis_angle(axis, angle_rad) * transform.rotation).normalize();
+                self.scene.transforms.set_local(entity, transform);
+            }
+        }
+
+        fn set_rotation_euler(&mut self, slot: usize, degrees: Vec3) {
+            if let Some(entity) = self.slot_entity(slot) {
+                if let Some(mut transform) = self.scene.transforms.local(entity) {
+                    transform.rotation = Quat::from_euler(
+                        EulerRot::XYZ,
+                        degrees.x.to_radians(),
+                        degrees.y.to_radians(),
+                        degrees.z.to_radians(),
+                    );
+                    self.scene.transforms.set_local(entity, transform);
+                }
+            }
+        }
+
+        fn rotate_euler(&mut self, slot: usize, delta_degrees: Vec3) {
+            if let Some(entity) = self.slot_entity(slot) {
+                if let Some(mut transform) = self.scene.transforms.local(entity) {
+                    let delta = Quat::from_euler(
+                        EulerRot::XYZ,
+                        delta_degrees.x.to_radians(),
+                        delta_degrees.y.to_radians(),
+                        delta_degrees.z.to_radians(),
+                    );
+                    transform.rotation = (delta * transform.rotation).normalize();
+                    self.scene.transforms.set_local(entity, transform);
+                }
+            }
+        }
+
+        fn look_at(&mut self, slot: usize, target: Vec3) {
+            if let Some(entity) = self.slot_entity(slot) {
+                if let Some(mut transform) = self.scene.transforms.local(entity) {
+                    let forward = (target - transform.translation).normalize_or_zero();
+                    if forward.length_squared() > 1e-6 {
+                        let matrix = Mat4::look_to_rh(Vec3::ZERO, forward, Vec3::Y).inverse();
+                        transform.rotation = matrix.to_scale_rotation_translation().1.normalize();
+                        self.scene.transforms.set_local(entity, transform);
+                    }
+                }
+            }
+        }
+
+        fn set_scale(&mut self, slot: usize, scale: Vec3) {
+            if let Some(entity) = self.slot_entity(slot) {
+                if let Some(mut transform) = self.scene.transforms.local(entity) {
+                    transform.scale = scale;
+                    self.scene.transforms.set_local(entity, transform);
+                }
+            }
+        }
+
+        fn scale_entity(&mut self, slot: usize, factor: Vec3) {
+            if let Some(entity) = self.slot_entity(slot) {
+                if let Some(mut transform) = self.scene.transforms.local(entity) {
+                    transform.scale *= factor;
+                    self.scene.transforms.set_local(entity, transform);
+                }
+            }
+        }
+
+        fn add_scale(&mut self, slot: usize, delta: Vec3) {
+            if let Some(entity) = self.slot_entity(slot) {
+                if let Some(mut transform) = self.scene.transforms.local(entity) {
+                    transform.scale = (transform.scale + delta).max(Vec3::splat(0.01));
+                    self.scene.transforms.set_local(entity, transform);
+                }
+            }
+        }
+
+        fn despawn_entity(&mut self, slot: usize) {
+            if let Some(entity) = self.slot_entity(slot) {
+                self.scene.despawn_entity(entity);
+            }
+        }
+
+        fn apply_impulse(&mut self, _slot: usize, _impulse: Vec3) {
+            log::warn!(
+                "[VisualScript] Physics impulses are not available in the standalone web runtime"
+            );
+        }
+
+        fn add_mesh(
+            &mut self,
+            name: &str,
+            source: &str,
+            position: Vec3,
+            rotation_deg: Vec3,
+            scale: Vec3,
+            color: Vec3,
+            metallic: f32,
+            roughness: f32,
+        ) -> usize {
+            let source_lower = source.trim().to_ascii_lowercase();
+            if [".glb", ".gltf", ".obj", ".ply"]
+                .iter()
+                .any(|extension| source_lower.ends_with(extension))
+            {
+                return self.spawn_asset(source, name, position, rotation_deg, scale);
+            }
+            let geometry_name = match source_lower.as_str() {
+                "torus_knot" | "knot" => "torusKnot",
+                "torus" | "ring" => "ring",
+                "plane" | "quad" => "quad",
+                "pbr_sphere" | "icosphere" | "ico" => "sphere",
+                _ => source.trim(),
+            };
+            let geometry = create_named_geometry(geometry_name);
+            let mesh = self.renderer.geometry.push_geometry(&geometry);
+            let material = self.renderer.push_material(
+                self.rhi,
+                &default_material(
+                    name,
+                    [color.x, color.y, color.z, 1.0],
+                    metallic.clamp(0.0, 1.0),
+                    roughness.clamp(0.04, 1.0),
+                ),
+            );
+            let transform = Transform {
+                translation: position,
+                rotation: Quat::from_euler(
+                    EulerRot::XYZ,
+                    rotation_deg.x.to_radians(),
+                    rotation_deg.y.to_radians(),
+                    rotation_deg.z.to_radians(),
+                ),
+                scale,
+            };
+            let entity = self.scene.spawn_entity(name.to_owned(), transform, None);
+            self.scene
+                .attach_mesh(entity, mesh, material, geometry.bounds);
+            self.scene.transforms.slot_of(entity).unwrap_or(0)
+        }
+
+        fn add_glb(
+            &mut self,
+            asset_path: &str,
+            name: &str,
+            position: Vec3,
+            rotation_deg: Vec3,
+            scale: Vec3,
+        ) -> usize {
+            self.spawn_asset(asset_path, name, position, rotation_deg, scale)
+        }
+
+        fn set_sun_intensity(&mut self, intensity: f32) {
+            if let Some((_, light)) = self.scene.lights.iter_mut().next() {
+                light.intensity = intensity.max(0.0);
+            }
+        }
+    }
+
+
+struct RuntimeState{rhi:WgpuRhiDevice,renderer:VoodooRenderer,scene:Scene,script:CompiledProgram,vm:ScriptVm,started:bool,width:u32,height:u32,yaw:f32,pitch:f32,cursor:Option<PhysicalPosition<f64>>,drag:bool,keys:[bool;8],mode:u8,feet:Vec3,velocity:Vec3,grounded:bool,bob:f32}
+fn key_i(k:KeyCode)->Option<usize>{match k{KeyCode::KeyW|KeyCode::ArrowUp=>Some(0),KeyCode::KeyS|KeyCode::ArrowDown=>Some(1),KeyCode::KeyA|KeyCode::ArrowLeft=>Some(2),KeyCode::KeyD|KeyCode::ArrowRight=>Some(3),KeyCode::KeyQ=>Some(4),KeyCode::KeyE=>Some(5),KeyCode::ShiftLeft|KeyCode::ShiftRight=>Some(6),KeyCode::Space=>Some(7),_=>None}}
+fn look(s:&mut RuntimeState,x:f32,y:f32){if s.mode!=1&&!s.drag{return}s.yaw-=x*0.005;s.pitch=(s.pitch-y*0.005).clamp(-1.52,1.52);s.scene.camera.forward=Vec3::new(s.pitch.cos()*s.yaw.sin(),s.pitch.sin(),s.pitch.cos()*s.yaw.cos()).normalize_or_zero()}
+fn frame(s:&mut RuntimeState,dt:f32){
+ let(w,h)=s.rhi.surface_size();if w==0||h==0{return}if w!=s.width||h!=s.height{s.width=w;s.height=h;s.renderer.resize(&mut s.rhi,w,h)}
+ s.scene.time_sec+=dt;s.scene.camera.aspect=w as f32/h as f32;
+ {let mut host=RuntimeScriptHost{scene:&mut s.scene,renderer:&mut s.renderer,rhi:&mut s.rhi,dt};execute_main_script_frame(&mut s.vm,&s.script,&mut s.started,false,false,&mut host)}
+ s.scene.transforms.propagate();let f=s.scene.camera.forward.normalize_or_zero();
+ if s.mode==1{let yf=Vec3::new(s.yaw.sin(),0.0,s.yaw.cos()).normalize_or_zero();let r=yf.cross(Vec3::Y).normalize_or_zero();let wish=(yf*((s.keys[0]as i8-s.keys[1]as i8)as f32)+r*((s.keys[3]as i8-s.keys[2]as i8)as f32)).normalize_or_zero();let v=wish*(6.2*if s.keys[6]{1.65}else{1.0});let a=if s.grounded{18.0}else{5.5};let b=(a*dt).clamp(0.0,1.0);s.velocity.x+=(v.x-s.velocity.x)*b;s.velocity.z+=(v.z-s.velocity.z)*b;if s.grounded&&s.keys[7]{s.velocity.y=8.0;s.grounded=false}s.velocity.y-=21.0*dt;s.feet+=s.velocity*dt;if s.feet.y<=0.0{s.feet.y=0.0;s.velocity.y=0.0;s.grounded=true}else{s.grounded=false}let hs=s.velocity.x.hypot(s.velocity.z);if s.grounded&&hs>0.4{s.bob+=dt*hs*2.1}else{s.bob*=(1.0-10.0*dt).max(0.0)}s.scene.camera.position=s.feet+Vec3::Y*(1.72+if s.grounded{s.bob.sin()*0.055}else{0.0});s.scene.camera.forward=Vec3::new(s.pitch.cos()*s.yaw.sin(),s.pitch.sin(),s.pitch.cos()*s.yaw.cos()).normalize_or_zero()
+ }else{let r=Vec3::new(f.z,0.0,-f.x).normalize_or_zero();let v=6.0*dt*if s.keys[6]{1.65}else{1.0};if s.keys[0]{s.scene.camera.position+=f*v}if s.keys[1]{s.scene.camera.position-=f*v}if s.keys[2]{s.scene.camera.position-=r*v}if s.keys[3]{s.scene.camera.position+=r*v}if s.keys[4]{s.scene.camera.position.y-=v}if s.keys[5]{s.scene.camera.position.y+=v}}
+ let view=match s.rhi.acquire_surface_view(){Ok(v)=>v,Err(e)=>{log::warn!("Runtime surface error: {e}");return}};let mut enc=s.rhi.create_command_encoder("Voodoo Runtime Frame");s.renderer.render_frame(&mut s.rhi,&s.scene,view,enc.as_mut());s.rhi.submit_and_present(enc,view)
+}
+struct RuntimeApp{window:Option<Arc<Window>>,state:Option<RuntimeState>,last:Instant}
+impl Default for RuntimeApp{fn default()->Self{Self{window:None,state:None,last:Instant::now()}}}
+impl ApplicationHandler for RuntimeApp{
+ fn resumed(&mut self,el:&ActiveEventLoop){if self.window.is_some(){return}let root=runtime_root();let full=std::fs::read_to_string(root.join("voodoo.desktop.config.json")).ok().and_then(|j|serde_json::from_str::<serde_json::Value>(&j).ok()).and_then(|v|v.get("desktop_start_fullscreen").and_then(serde_json::Value::as_bool)).unwrap_or(false);let attrs=Window::default_attributes().with_title("Voodoo Rust Runtime").with_inner_size(LogicalSize::new(1280.0,720.0)).with_fullscreen(if full{Some(Fullscreen::Borderless(None))}else{None});let win=Arc::new(el.create_window(attrs).expect("create runtime window"));let z=win.inner_size();let mut rhi=WgpuRhiDevice::new(win.clone(),z.width.max(1),z.height.max(1)).expect("initialize native RHI");let mut renderer=VoodooRenderer::new(&mut rhi);let(scene,mode,script)=load_project(&mut rhi,&mut renderer).unwrap_or_else(|e|panic!("Runtime project startup failed: {e}"));let f=scene.camera.forward.normalize_or_zero();let feet=scene.camera.position-Vec3::Y*1.72;self.state=Some(RuntimeState{rhi,renderer,scene,script,vm:ScriptVm::new(),started:false,width:z.width.max(1),height:z.height.max(1),yaw:f.x.atan2(f.z),pitch:f.y.clamp(-1.0,1.0).asin(),cursor:None,drag:false,keys:[false;8],mode,feet,velocity:Vec3::ZERO,grounded:true,bob:0.0});self.window=Some(win);self.last=Instant::now()}
+ fn window_event(&mut self,el:&ActiveEventLoop,_:WindowId,e:WindowEvent){match e{
+ WindowEvent::CloseRequested=>el.exit(),
+ WindowEvent::Resized(z)=>if let Some(s)=self.state.as_mut(){if z.width>0&&z.height>0{s.rhi.resize_surface(z.width,z.height);s.renderer.resize(&mut s.rhi,z.width,z.height);s.width=z.width;s.height=z.height}},
+ WindowEvent::Focused(false)=>if let Some(s)=self.state.as_mut(){s.keys=[false;8];s.drag=false;s.cursor=None},
+ WindowEvent::KeyboardInput{event,..}=>if let PhysicalKey::Code(k)=event.physical_key{if let(Some(s),Some(i))=(self.state.as_mut(),key_i(k)){s.keys[i]=event.state==ElementState::Pressed}},
+ WindowEvent::CursorMoved{position,..}=>if let Some(s)=self.state.as_mut(){if let Some(p)=s.cursor{look(s,(position.x-p.x)as f32,(position.y-p.y)as f32)}s.cursor=Some(position)},
+ WindowEvent::MouseInput{state,button,..}=>if let Some(s)=self.state.as_mut(){if matches!(button,MouseButton::Left|MouseButton::Right){s.drag=state==ElementState::Pressed}},
+ WindowEvent::MouseWheel{delta,..}=>if let Some(s)=self.state.as_mut(){if s.mode!=1{let d=match delta{MouseScrollDelta::LineDelta(_,y)=>y*0.8,MouseScrollDelta::PixelDelta(p)=>p.y as f32*0.01};s.scene.camera.position+=s.scene.camera.forward.normalize_or_zero()*d}},
+ WindowEvent::RedrawRequested=>if let Some(s)=self.state.as_mut(){let n=Instant::now();let dt=n.duration_since(self.last).as_secs_f32().clamp(0.001,0.1);self.last=n;frame(s,dt)},_=>{}}}
+ fn about_to_wait(&mut self,_:&ActiveEventLoop){if let Some(w)=self.window.as_ref(){w.request_redraw()}}
+}
+fn main(){env_logger::init();let e=EventLoop::new().expect("create event loop");e.set_control_flow(ControlFlow::Poll);e.run_app(&mut RuntimeApp::default()).expect("run runtime")}

@@ -283,6 +283,7 @@ impl PackageTarget {
 struct PackageBuildOptions {
     output_dir: String,
     web_project_json: Option<String>,
+    windows_project_json: Option<String>,
     use_jolt: bool,
     android_arm64: bool,
     android_armv7: bool,
@@ -490,6 +491,11 @@ fn run_platform_package_build(
             return format!("Could not stage the open project for Web Runtime: {error}");
         }
     }
+    if target == PackageTarget::Windows {
+        let Some(json)=options.windows_project_json.as_deref() else{return "Windows Runtime packaging requires an open project snapshot.".into()};
+        let dir=output_dir.join("projects");if let Err(e)=std::fs::create_dir_all(&dir){return format!("Could not create Windows Runtime project directory: {e}")}
+        if let Err(e)=std::fs::write(dir.join("voodoo-runtime-project.json"),json){return format!("Could not stage Windows Runtime project: {e}")}
+    }
 
     let mut command = Command::new("cargo");
     command.current_dir(&workspace);
@@ -508,7 +514,7 @@ fn run_platform_package_build(
             if !cfg!(windows) {
                 return "Windows packaging currently requires running the editor on Windows (native MSVC build).".into();
             }
-            command.args(["build", "-p", "voodoo-editor", "--release"]);
+            command.args(["build", "-p", "voodoo-runtime", "--bin", "voodoo-runtime", "--release"]);
             if options.use_jolt {
                 command.args(["--features", "voodoo-physics/jolt-cpp"]);
             }
@@ -516,14 +522,14 @@ fn run_platform_package_build(
                 return e;
             }
             let exe = target_dir.join("release").join(if cfg!(windows) {
-                "voodoo-editor-app.exe"
+                "voodoo-runtime.exe"
             } else {
-                "voodoo-editor-app"
+                "voodoo-runtime"
             });
             if !exe.is_file() {
                 return format!("Build succeeded, but executable was not found: {}", exe.display());
             }
-            let destination = output_dir.join(if cfg!(windows) { "voodoo-editor.exe" } else { "voodoo-editor" });
+            let destination = output_dir.join(if cfg!(windows) { "voodoo-runtime.exe" } else { "voodoo-runtime" });
             if let Err(e) = std::fs::copy(&exe, &destination) {
                 return format!("Could not copy executable: {e}");
             }
@@ -3370,19 +3376,12 @@ impl VoodooEditorApp {
         if self.package_build_running {
             return;
         }
-        let web_project_json = if target == PackageTarget::Web {
-            match self.capture_snapshot().to_json() {
-                Ok(json) => Some(json),
-                Err(error) => {
-                    self.package_status = format!("Could not serialize the open project for Web Runtime: {error}");
-                    return;
-                }
-            }
-        } else {
-            None
-        };
+        let project_json = if matches!(target, PackageTarget::Web | PackageTarget::Windows) {
+            match self.capture_snapshot().to_json() { Ok(json)=>Some(json), Err(error)=>{self.package_status=format!("Could not serialize the open project for runtime packaging: {error}");return;} }
+        } else { None };
         let options = PackageBuildOptions {
-            web_project_json,
+            web_project_json: if target == PackageTarget::Web { project_json.clone() } else { None },
+            windows_project_json: if target == PackageTarget::Windows { project_json } else { None },
             output_dir: match target {
                 PackageTarget::Windows => self.package_windows_output.clone(),
                 PackageTarget::Linux => self.package_linux_output.clone(),
