@@ -315,4 +315,5 @@ impl FpsControllerState {
         } else {
             self.bob_phase *= (1.0 - 10.0 * dt).max(0.0);
         }
-    }}
+    }
+}
