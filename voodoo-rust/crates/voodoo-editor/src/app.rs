@@ -2054,6 +2054,13 @@ impl<'a> EngineScriptHost for AppScriptHost<'a> {
         } else {
             self.controllers.cinematic.stop();
         }
+        if next == ControllerKind::FirstPerson && self.controllers.active != ControllerKind::FirstPerson {
+            self.controllers.fps.feet_pos =
+                self.scene.camera.position - Vec3::Y * self.controllers.fps.eye_height;
+            self.controllers.fps.vel = Vec3::ZERO;
+            self.controllers.fps.grounded = false;
+            self.controllers.fps.bob_phase = 0.0;
+        }
         self.controllers.active = next;
         self.controllers.ortho_height = ortho_height.max(1.0);
     }
@@ -2074,6 +2081,8 @@ impl<'a> EngineScriptHost for AppScriptHost<'a> {
             self.controllers.fps.feet_pos =
                 self.scene.camera.position - Vec3::Y * self.controllers.fps.eye_height;
             self.controllers.fps.vel = Vec3::ZERO;
+            self.controllers.fps.grounded = false;
+            self.controllers.fps.bob_phase = 0.0;
         }
         self.controllers.active = next;
     }
@@ -4867,8 +4876,7 @@ impl VoodooEditorApp {
                         .selectable_label(self.controllers.active == ControllerKind::FirstPerson, "FPS")
                         .clicked()
                     {
-                        self.controllers.active = ControllerKind::FirstPerson;
-                        self.controllers.cinematic.stop();
+                        self.switch_controller("fps");
                     }
                     if ui
                         .selectable_label(self.controllers.active == ControllerKind::Ortho2D, "Ortho2D")
