@@ -75,6 +75,10 @@ jobs:
         working-directory: voodoo-rust
         run: cargo build -p voodoo-editor --release
 
+      - name: Build Standalone Native Runtime
+        working-directory: voodoo-rust
+        run: cargo build -p voodoo-runtime --bin voodoo-runtime --release
+
       - name: Build Signaling
         working-directory: voodoo-rust
         run: cargo build -p voodoo-signaling --release
