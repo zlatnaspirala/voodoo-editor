@@ -530,26 +530,32 @@ fn run_platform_package_build(
             if let Err(e) = run_package_command(&mut command, "Windows release build") {
                 return e;
             }
-            let exe = target_dir.join("release").join(if cfg!(windows) {
-                "voodoo-runtime.exe"
-            } else {
-                "voodoo-runtime"
-            });
+            let exe = target_dir.join("release").join("voodoo-runtime.exe");
             if !exe.is_file() {
                 return format!("Build succeeded, but executable was not found: {}", exe.display());
             }
-            let destination = output_dir.join(if cfg!(windows) { "voodoo-runtime.exe" } else { "voodoo-runtime" });
+            let app_name = if options.windows_app_name.trim().is_empty() {
+                "Voodoo Rust Runtime"
+            } else {
+                options.windows_app_name.trim()
+            };
+            let app_stem = windows_package_file_stem(app_name);
+            let destination = output_dir.join(format!("{app_stem}.exe"));
             if let Err(e) = std::fs::copy(&exe, &destination) {
                 return format!("Could not copy executable: {e}");
             }
+            let runtime_settings = serde_json::json!({ "app_name": app_name });
+            if let Err(e) = std::fs::write(output_dir.join("voodoo.runtime.json"), runtime_settings.to_string()) {
+                return format!("Could not write runtime application settings: {e}");
+            }
             #[cfg(windows)]
             {
-                let shortcut = output_dir.join("Voodoo Rust.lnk");
+                let shortcut = output_dir.join(format!("{app_stem}.lnk"));
                 let icon = config.validate_desktop_icon().ok().flatten()
                     .filter(|path| path.extension().and_then(|ext| ext.to_str()).map(|ext| ext.eq_ignore_ascii_case("ico")).unwrap_or(false))
                     .map(|_| output_dir.join("desktop-icon.ico"))
                     .unwrap_or_else(|| destination.clone());
-                let quote = |path: &Path| format!("'{}'", path.to_string_lossy().replace('\'', "''"));
+                let quote = |path: &Path| format!("'{}'", path.to_string_lossy().replace('\\'', "''"));
                 let script = format!(
                     "$s=(New-Object -ComObject WScript.Shell).CreateShortcut({});$s.TargetPath={};$s.WorkingDirectory={};$s.IconLocation={};$s.Save()",
                     quote(&shortcut), quote(&destination), quote(&output_dir), quote(&icon)
@@ -557,17 +563,6 @@ fn run_platform_package_build(
                 if let Ok(status) = Command::new("powershell").args(["-NoProfile", "-Command", &script]).status() {
                     if !status.success() { log::warn!("Could not create Windows desktop shortcut (exit {status})"); }
                 }
-            }
-            let assets = workspace.join("assets");
-            if assets.is_dir() {
-                if let Err(e) = copy_package_directory(&assets, &output_dir.join("assets")) {
-                    return e;
-                }
-            }
-            format!("Windows build completed: {}", destination.display())
-        }
-dir.join("voodoo.runtime.json"), runtime_settings.to_string()) {
-                return format!("Could not write runtime application settings: {e}");
             }
             let assets = workspace.join("assets");
             if assets.is_dir() {
@@ -3403,7 +3398,7 @@ impl VoodooEditorApp {
         let options = PackageBuildOptions {
             web_project_json: if target == PackageTarget::Web { project_json.clone() } else { None },
             windows_project_json: if target == PackageTarget::Windows { project_json } else { None },
-            windows_app_name: self.package_windows_app_name.trim().to_owned(),
+            windows_app_name: if self.package_windows_app_name.trim().is_empty() { "Voodoo Rust Runtime".into() } else { self.package_windows_app_name.trim().to_owned() },
             output_dir: match target {
                 PackageTarget::Windows => self.package_windows_output.clone(),
                 PackageTarget::Linux => self.package_linux_output.clone(),
