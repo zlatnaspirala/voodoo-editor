@@ -202,7 +202,7 @@ use winit::{application::ApplicationHandler,dpi::{LogicalSize,PhysicalPosition},
         renderer: &mut VoodooRenderer,
     ) -> Result<(Scene, u8, CompiledProgram), String> {
         let json = std::fs::read_to_string(runtime_root().join("projects").join("voodoo-runtime-project.json"))
-            .map_err(|error| format!("Could not read packaged project {PROJECT_PATH}: {error}"))?;
+            .map_err(|error| format!("Could not read packaged project projects/voodoo-runtime-project.json: {error}"))?;
         let doc = SavedProjectFile::from_json(&json)?;
         let script = compile_visual_script(&doc.script_graph)
             .map_err(|error| format!("Could not compile project visual script: {error}"))?;
