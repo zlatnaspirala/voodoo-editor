@@ -1,5 +1,6 @@
 use crate::assets::{AssetEntry, AssetKind, AssetRegistry};
 use egui::{Color32, FontId, Pos2, Rect, RichText, Shape, Stroke, Vec2};
+use std::collections::HashMap;
 use std::path::Path;
 use voodoo_gltf::{
     import_blocking_volumes_json, inspect_ply_summary, load_glb_bytes, load_obj_bytes,
@@ -87,8 +88,29 @@ pub fn kind_color(kind: AssetKind) -> Color32 {
     }
 }
 
-/// Paints a crisp, handcrafted vector icon corresponding to the asset format.
-pub fn paint_asset_icon(painter: &egui::Painter, rect: Rect, kind: AssetKind, _ext: &str) {
+const OBJ_ICON: &[u8] = include_bytes!("../../../../assets/icons/assets-icons/file-icon-obj.webp");
+const GLB_ICON: &[u8] = include_bytes!("../../../../assets/icons/assets-icons/file-icon-glb.webp");
+const BVH_ICON: &[u8] = include_bytes!("../../../../assets/icons/assets-icons/file-icon-bvh.webp");
+const MP3_ICON: &[u8] = include_bytes!("../../../../assets/icons/assets-icons/file-icon-mp3.webp");
+const MP4_ICON: &[u8] = include_bytes!("../../../../assets/icons/assets-icons/file-icon-mp4.webp");
+
+/// Paints a bundled format icon when one exists, retaining vector fallbacks for other assets.
+pub fn paint_asset_icon(
+    painter: &egui::Painter,
+    rect: Rect,
+    kind: AssetKind,
+    ext: &str,
+    texture: Option<&egui::TextureHandle>,
+) {
+    if let Some(texture) = texture {
+        painter.image(
+            texture.id(),
+            rect,
+            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+            Color32::WHITE,
+        );
+        return;
+    }
     let kcol = kind_color(kind);
     // Dark rounded background tile
     painter.rect_filled(rect, 3.0, Color32::from_rgb(20, 24, 34));
@@ -309,14 +331,43 @@ pub struct AssetsPanelState {
     cached: Option<CachedAssetPreview>,
     folder_index_scratch: Vec<usize>,
     matching_index_scratch: Vec<usize>,
+    icon_textures: HashMap<String, egui::TextureHandle>,
 }
 
 impl AssetsPanelState {
+    fn ensure_icon_textures(&mut self, ctx: &egui::Context) {
+        for (ext, bytes) in [
+            ("obj", OBJ_ICON),
+            ("glb", GLB_ICON),
+            ("bvh", BVH_ICON),
+            ("mp3", MP3_ICON),
+            ("mp4", MP4_ICON),
+        ] {
+            if self.icon_textures.contains_key(ext) {
+                continue;
+            }
+            let Ok(decoded) = image::load_from_memory(bytes) else {
+                log::warn!("Could not decode bundled {ext} asset icon");
+                continue;
+            };
+            let rgba = decoded.to_rgba8();
+            let size = [rgba.width() as usize, rgba.height() as usize];
+            let color_image = egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
+            let texture = ctx.load_texture(
+                format!("asset-format-icon-{ext}"),
+                color_image,
+                egui::TextureOptions::LINEAR,
+            );
+            self.icon_textures.insert(ext.to_string(), texture);
+        }
+    }
+
     pub fn invalidate_cache(&mut self) {
         self.cached = None;
     }
 
     pub fn draw(&mut self, ui: &mut egui::Ui, assets: &mut AssetRegistry) -> AssetsPanelAction {
+        self.ensure_icon_textures(ui.ctx());
         let mut action = AssetsPanelAction::None;
 
         // Top Header
@@ -557,7 +608,7 @@ impl AssetsPanelState {
                         Vec2::new(18.0, 18.0),
                     );
                     let ext = entry.extension();
-                    paint_asset_icon(ui.painter(), icon_rect, entry.kind, &ext);
+                    paint_asset_icon(ui.painter(), icon_rect, entry.kind, &ext, self.icon_textures.get(&ext));
 
                     // 2. Format Badge (e.g. GLB, PNG, BVH)
                     let badge_rect = Rect::from_min_size(
@@ -640,7 +691,7 @@ impl AssetsPanelState {
                                 Vec2::new(22.0, 22.0),
                                 egui::Sense::hover(),
                             );
-                            paint_asset_icon(ui.painter(), tip_icon_rect, entry.kind, &ext);
+                            paint_asset_icon(ui.painter(), tip_icon_rect, entry.kind, &ext, self.icon_textures.get(&ext));
                             ui.vertical(|ui| {
                                 ui.strong(&entry.rel_path);
                                 ui.small(format!(
@@ -686,7 +737,7 @@ impl AssetsPanelState {
                                 .and_then(|e| e.to_str())
                                 .map(|s| s.to_ascii_lowercase())
                                 .unwrap_or_default();
-                            paint_asset_icon(ui.painter(), preview_icon_rect, preview.kind, &ext);
+                            paint_asset_icon(ui.painter(), preview_icon_rect, preview.kind, &ext, self.icon_textures.get(&ext));
 
                             let kind_col = kind_color(preview.kind);
                             ui.colored_label(

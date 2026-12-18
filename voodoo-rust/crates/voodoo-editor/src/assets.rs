@@ -405,7 +405,13 @@ fn scan_dir_recursive(root: &Path, dir: &Path, out: &mut BTreeMap<String, AssetE
             continue;
         }
         let kind = classify_extension(&path);
-        if kind == AssetKind::Other {
+        let extension = path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        // Audio/video assets are previewable even though they are not scene-importable.
+        if kind == AssetKind::Other && !matches!(extension.as_str(), "mp3" | "mp4") {
             continue;
         }
         let Ok(rel) = path.strip_prefix(root) else {
