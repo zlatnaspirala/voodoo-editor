@@ -4119,6 +4119,12 @@ impl VoodooEditorApp {
             );
         }
 
+        // The FPS character is physics-owned: create it lazily on activation and
+        // destroy it immediately when another camera controller becomes active.
+        if self.controllers.active != ControllerKind::FirstPerson && self.physics.has_character() {
+            self.physics.destroy_character();
+        }
+
         // 2. Camera mode update (Orbit, FPS, third-person, fly and pseudo-2D)
         let (w, h) = rhi.surface_size();
         self.scene.camera.aspect = w as f32 / h.max(1) as f32;
@@ -4132,7 +4138,20 @@ impl VoodooEditorApp {
             }
             ControllerKind::FirstPerson => {
                 self.scene.camera.projection = ProjectionMode::Perspective;
+                if !self.physics.has_character() {
+                    let _ = self.physics.create_character(
+                        self.controllers.fps.feet_pos,
+                        self.controllers.fps.radius,
+                        0.55, // 1.8 m total height with a 0.35 m capsule radius.
+                    );
+                }
                 self.controllers.fps.step(dt, self.controllers.orbit.yaw, &self.keys);
+                if let Some(character) = self.physics.move_character(self.controllers.fps.vel, dt) {
+                    self.controllers.fps.feet_pos = character.position;
+                    self.controllers.fps.vel = character.velocity;
+                    self.controllers.fps.grounded = character.grounded;
+                }
+                self.controllers.fps.update_bob(dt);
                 let dir = Vec3::new(self.controllers.orbit.pitch.cos() * self.controllers.orbit.yaw.sin(), self.controllers.orbit.pitch.sin(),
                     self.controllers.orbit.pitch.cos() * self.controllers.orbit.yaw.cos()).normalize();
                 self.scene.camera.position = self.controllers.fps.eye_position();

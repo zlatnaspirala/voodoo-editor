@@ -10,6 +10,8 @@
 #include <Jolt/Physics/PhysicsSystem.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
+#include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
+#include <Jolt/Physics/Character/CharacterVirtual.h>
 #include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
@@ -17,6 +19,7 @@
 #include <vector>
 #include <algorithm>
 #include <mutex>
+#include <memory>
 
 namespace Layers {
     static constexpr JPH::ObjectLayer NON_MOVING = 0;
@@ -76,6 +79,7 @@ struct VoodooJoltWorld {
     ContactQueueListener contact_listener;
     JPH::PhysicsSystem physics;
     std::vector<JPH::BodyID> tracked_bodies;
+    std::unique_ptr<JPH::CharacterVirtual> fps_character;
 };
 
 static inline JPH::EMotionType map_motion(uint8_t mt) {
@@ -99,6 +103,57 @@ VoodooJoltWorld* voodoo_jolt_create(float gx, float gy, float gz) {
 
 void voodoo_jolt_destroy(VoodooJoltWorld* world) {
     delete world;
+}
+
+uint8_t voodoo_jolt_character_create(VoodooJoltWorld* world, float radius, float half_height, float px, float py, float pz) {
+    if (!world || radius <= 0.0f || half_height <= 0.0f) return 0;
+    JPH::CapsuleShapeSettings capsule_settings(half_height, radius);
+    auto shape_result = capsule_settings.Create();
+    if (!shape_result.IsValid()) return 0;
+    JPH::CharacterVirtualSettings settings;
+    settings.mShape = shape_result.Get();
+    settings.mShapeOffset = JPH::Vec3(0.0f, half_height + radius, 0.0f);
+    settings.mInnerBodyShape = shape_result.Get();
+    settings.mInnerBodyLayer = Layers::MOVING;
+    settings.mMaxSlopeAngle = JPH::DegreesToRadians(50.0f);
+    settings.mCharacterPadding = 0.02f;
+    settings.mPredictiveContactDistance = 0.1f;
+    settings.mPenetrationRecoverySpeed = 1.0f;
+    world->fps_character = std::make_unique<JPH::CharacterVirtual>(
+        &settings, JPH::RVec3(px, py, pz), JPH::Quat::sIdentity(), &world->physics);
+    return world->fps_character ? 1 : 0;
+}
+
+uint8_t voodoo_jolt_character_exists(VoodooJoltWorld* world) {
+    return world && world->fps_character ? 1 : 0;
+}
+
+void voodoo_jolt_character_destroy(VoodooJoltWorld* world) {
+    if (world) world->fps_character.reset();
+}
+
+uint8_t voodoo_jolt_character_move(VoodooJoltWorld* world, float vx, float vy, float vz, float dt, float* out_position, float* out_velocity, uint8_t* out_grounded) {
+    if (!world || !world->fps_character || !out_position || !out_velocity || !out_grounded) return 0;
+    auto& character = *world->fps_character;
+    character.SetLinearVelocity(JPH::Vec3(vx, vy, vz));
+    JPH::CharacterVirtual::ExtendedUpdateSettings update_settings;
+    const float safe_dt = std::clamp(dt, 0.0f, 0.1f);
+    if (safe_dt > 0.0f) {
+        character.ExtendedUpdate(safe_dt, world->physics.GetGravity(), update_settings,
+            world->physics.GetDefaultBroadPhaseLayerFilter(Layers::MOVING),
+            world->physics.GetDefaultLayerFilter(Layers::MOVING),
+            JPH::BodyFilter(), JPH::ShapeFilter(), world->temp_alloc);
+    }
+    const JPH::RVec3 position = character.GetPosition();
+    const JPH::Vec3 velocity = character.GetLinearVelocity();
+    out_position[0] = static_cast<float>(position.GetX());
+    out_position[1] = static_cast<float>(position.GetY());
+    out_position[2] = static_cast<float>(position.GetZ());
+    out_velocity[0] = velocity.GetX();
+    out_velocity[1] = velocity.GetY();
+    out_velocity[2] = velocity.GetZ();
+    *out_grounded = character.IsSupported() ? 1 : 0;
+    return 1;
 }
 
 void voodoo_jolt_remove_body(VoodooJoltWorld* world, uint32_t body_id) {

@@ -84,6 +84,15 @@ struct FallbackTerrainTri {
     c: Vec3,
 }
 
+/// Resolved state returned by the physics character controller.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct CharacterState {
+    /// Character base position (feet), in world space.
+    pub position: Vec3,
+    pub velocity: Vec3,
+    pub grounded: bool,
+}
+
 pub struct PhysicsWorld {
     gravity: Vec3,
     accum_dt: f32,
@@ -95,6 +104,8 @@ pub struct PhysicsWorld {
     jolt_ptr: *mut crate::ffi::VoodooJoltWorld,
     #[cfg(feature = "jolt-cpp")]
     jolt_transform_scratch: Vec<crate::ffi::VoodooJoltBodyTransform>,
+    #[cfg(not(feature = "jolt-cpp"))]
+    fallback_character: Option<CharacterState>,
     #[cfg(not(feature = "jolt-cpp"))]
     fallback_bodies: Vec<FallbackBody>,
     #[cfg(not(feature = "jolt-cpp"))]
@@ -122,6 +133,8 @@ impl PhysicsWorld {
             jolt_ptr,
             #[cfg(feature = "jolt-cpp")]
             jolt_transform_scratch: Vec::new(),
+            #[cfg(not(feature = "jolt-cpp"))]
+            fallback_character: None,
             #[cfg(not(feature = "jolt-cpp"))]
             fallback_bodies: Vec::new(),
             #[cfg(not(feature = "jolt-cpp"))]
@@ -169,6 +182,7 @@ impl PhysicsWorld {
     }
 
     pub fn clear(&mut self) {
+        self.destroy_character();
         self.accum_dt = 0.0;
         #[cfg(feature = "jolt-cpp")]
         {
@@ -189,6 +203,66 @@ impl PhysicsWorld {
         self.body_to_entity.clear();
         self.entity_to_body.clear();
         self.entity_motions.clear();
+    }
+
+    /// Creates the world's single player character as a feet-origin capsule.
+    /// The capsule is owned by the physics backend and is not an ECS rigid body.
+    pub fn create_character(&mut self, feet_position: Vec3, radius: f32, half_height: f32) -> bool {
+        let radius = radius.clamp(0.1, 1.0);
+        let half_height = half_height.max(0.05);
+        #[cfg(feature = "jolt-cpp")]
+        unsafe {
+            crate::ffi::voodoo_jolt_character_create(self.jolt_ptr, radius, half_height,
+                feet_position.x, feet_position.y, feet_position.z) != 0
+        }
+        #[cfg(not(feature = "jolt-cpp"))]
+        {
+            self.fallback_character = Some(CharacterState {
+                position: feet_position, velocity: Vec3::ZERO, grounded: feet_position.y <= 0.001,
+            });
+            true
+        }
+    }
+
+    /// Advances the player after the rigid-body world step and returns its resolved state.
+    pub fn move_character(&mut self, velocity: Vec3, dt: f32) -> Option<CharacterState> {
+        let dt = dt.clamp(0.0, 0.1);
+        #[cfg(feature = "jolt-cpp")]
+        unsafe {
+            let mut position = [0.0_f32; 3];
+            let mut resolved_velocity = [0.0_f32; 3];
+            let mut grounded = 0_u8;
+            let ok = crate::ffi::voodoo_jolt_character_move(self.jolt_ptr,
+                velocity.x, velocity.y, velocity.z, dt,
+                position.as_mut_ptr(), resolved_velocity.as_mut_ptr(), &mut grounded);
+            if ok == 0 { return None; }
+            Some(CharacterState { position: Vec3::from_array(position),
+                velocity: Vec3::from_array(resolved_velocity), grounded: grounded != 0 })
+        }
+        #[cfg(not(feature = "jolt-cpp"))]
+        {
+            let state = self.fallback_character.as_mut()?;
+            state.position += velocity * dt;
+            state.velocity = velocity;
+            if state.position.y <= 0.0 {
+                state.position.y = 0.0; state.velocity.y = 0.0; state.grounded = true;
+            } else { state.grounded = false; }
+            Some(*state)
+        }
+    }
+
+    pub fn has_character(&self) -> bool {
+        #[cfg(feature = "jolt-cpp")]
+        unsafe { crate::ffi::voodoo_jolt_character_exists(self.jolt_ptr) != 0 }
+        #[cfg(not(feature = "jolt-cpp"))]
+        { self.fallback_character.is_some() }
+    }
+
+    pub fn destroy_character(&mut self) {
+        #[cfg(feature = "jolt-cpp")]
+        unsafe { crate::ffi::voodoo_jolt_character_destroy(self.jolt_ptr); }
+        #[cfg(not(feature = "jolt-cpp"))]
+        { self.fallback_character = None; }
     }
 
     pub fn backend_name(&self) -> &'static str {

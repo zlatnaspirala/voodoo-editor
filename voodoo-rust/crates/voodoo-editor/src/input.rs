@@ -265,7 +265,7 @@ impl Default for FpsControllerState {
             feet_pos: Vec3::new(0.0, 0.0, 9.0),
             vel: Vec3::ZERO,
             eye_height: 1.72,
-            radius: 0.45,
+            radius: 0.35,
             walk_speed: 6.2,
             sprint_mult: 1.65,
             jump_speed: 8.0,
@@ -288,94 +288,31 @@ impl FpsControllerState {
         self.feet_pos + Vec3::new(0.0, self.eye_height + bob, 0.0)
     }
 
+    /// Builds desired velocity only. PhysicsWorld/Jolt owns position and collision response.
     pub fn step(&mut self, dt: f32, yaw: f32, keys: &KeyboardState) {
+        let dt = dt.clamp(0.0, 0.1);
         let fwd = Vec3::new(yaw.sin(), 0.0, yaw.cos()).normalize_or_zero();
         let right = fwd.cross(Vec3::Y).normalize_or_zero();
-
-        let mx = keys.move_x();
-        let mz = keys.move_z();
-        let wish_dir = (fwd * mz + right * mx).normalize_or_zero();
+        let wish_dir = (fwd * keys.move_z() + right * keys.move_x()).normalize_or_zero();
         let speed = self.walk_speed * if keys.shift { self.sprint_mult } else { 1.0 };
-
-        // Responsive ground / air horizontal velocity
         let target_h = wish_dir * speed;
         let accel = if self.grounded { 18.0 } else { 5.5 };
         let blend = (accel * dt).clamp(0.0, 1.0);
         self.vel.x += (target_h.x - self.vel.x) * blend;
         self.vel.z += (target_h.z - self.vel.z) * blend;
-
-        if self.grounded && keys.space {
-            self.vel.y = self.jump_speed;
-            self.grounded = false;
+        if self.grounded {
+            if keys.space { self.vel.y = self.jump_speed; self.grounded = false; }
+            else { self.vel.y = 0.0; }
         }
-        self.vel.y += self.gravity * dt;
+        if !self.grounded { self.vel.y += self.gravity * dt; }
+    }
 
-        // Horizontal integration + platform/wall pushout
-        let prev_feet_y = self.feet_pos.y;
-        self.feet_pos.x += self.vel.x * dt;
-        self.feet_pos.z += self.vel.z * dt;
-
-        for p in &self.platforms {
-            let inside_y =
-                self.feet_pos.y + self.eye_height > p.min.y + 0.05 && prev_feet_y < p.max.y - 0.18;
-            if inside_y {
-                let min_x = p.min.x - self.radius;
-                let max_x = p.max.x + self.radius;
-                let min_z = p.min.z - self.radius;
-                let max_z = p.max.z + self.radius;
-                if self.feet_pos.x > min_x
-                    && self.feet_pos.x < max_x
-                    && self.feet_pos.z > min_z
-                    && self.feet_pos.z < max_z
-                {
-                    let dx_min = (self.feet_pos.x - min_x).abs();
-                    let dx_max = (max_x - self.feet_pos.x).abs();
-                    let dz_min = (self.feet_pos.z - min_z).abs();
-                    let dz_max = (max_z - self.feet_pos.z).abs();
-                    let m = dx_min.min(dx_max).min(dz_min).min(dz_max);
-                    if m == dx_min {
-                        self.feet_pos.x = min_x;
-                    } else if m == dx_max {
-                        self.feet_pos.x = max_x;
-                    } else if m == dz_min {
-                        self.feet_pos.z = min_z;
-                    } else {
-                        self.feet_pos.z = max_z;
-                    }
-                }
-            }
-        }
-
-        let lim = self.arena_half_extent.max(2.0);
-        self.feet_pos.x = self.feet_pos.x.clamp(-lim, lim);
-        self.feet_pos.z = self.feet_pos.z.clamp(-lim, lim);
-
-        // Vertical integration & walkable platform landing
-        self.feet_pos.y += self.vel.y * dt;
-        let mut support_y = 0.0_f32;
-        for p in &self.platforms {
-            if self.feet_pos.x >= p.min.x - self.radius
-                && self.feet_pos.x <= p.max.x + self.radius
-                && self.feet_pos.z >= p.min.z - self.radius
-                && self.feet_pos.z <= p.max.z + self.radius
-                && prev_feet_y >= p.max.y - 0.25
-            {
-                support_y = support_y.max(p.max.y);
-            }
-        }
-        if self.feet_pos.y <= support_y {
-            self.feet_pos.y = support_y;
-            self.vel.y = 0.0;
-            self.grounded = true;
-        } else {
-            self.grounded = false;
-        }
-
+    /// Camera-only presentation motion; never changes the physical capsule.
+    pub fn update_bob(&mut self, dt: f32) {
         let horiz_speed = (self.vel.x * self.vel.x + self.vel.z * self.vel.z).sqrt();
         if self.grounded && horiz_speed > 0.4 {
-            self.bob_phase += dt * horiz_speed * 2.1;
+            self.bob_phase += dt.clamp(0.0, 0.1) * horiz_speed * 2.1;
         } else {
             self.bob_phase *= (1.0 - 10.0 * dt).max(0.0);
         }
-    }
-}
+    }}
