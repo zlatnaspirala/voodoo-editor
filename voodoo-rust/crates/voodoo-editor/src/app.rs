@@ -4160,6 +4160,44 @@ impl VoodooEditorApp {
                     self.controllers.fps.vel = character.velocity;
                     self.controllers.fps.grounded = character.grounded;
                 }
+
+                // Keep the scene's player/controller entity attached to the physics-owned
+                // FPS character. The camera is only the eye; the entity root is the body.
+                // Resolve the same controller entity used by third-person mode, falling
+                // back to the current hierarchy selection for simple editor scenes.
+                if let Some(player_eid) = self
+                    .entity_sub_scripts
+                    .iter()
+                    .find(|(_, script)| script.is_controller)
+                    .map(|(eid, _)| *eid)
+                    .or(self.hierarchy.selected_entity)
+                {
+                    // Parent world matrices must be current before converting the
+                    // character's world-space feet position into the player's local space.
+                    self.scene.transforms.propagate();
+                    let feet_world = self.controllers.fps.feet_pos;
+                    let feet_local = self
+                        .scene
+                        .transforms
+                        .parent(player_eid)
+                        .and_then(|parent| self.scene.transforms.world(parent))
+                        .map(|parent_world| {
+                            parent_world.inverse().transform_point3(feet_world)
+                        })
+                        .unwrap_or(feet_world);
+                    if let Some(mut player_transform) =
+                        self.scene.transforms.local(player_eid)
+                    {
+                        player_transform.translation = feet_local;
+                        self.scene
+                            .transforms
+                            .set_local(player_eid, player_transform);
+                        // Propagate immediately so every child of the player root follows
+                        // this frame's collision-resolved character position.
+                        self.scene.transforms.propagate();
+                    }
+                }
+
                 self.controllers.fps.update_bob(dt);
                 let dir = Vec3::new(self.controllers.orbit.pitch.cos() * self.controllers.orbit.yaw.sin(), self.controllers.orbit.pitch.sin(),
                     self.controllers.orbit.pitch.cos() * self.controllers.orbit.yaw.cos()).normalize();
