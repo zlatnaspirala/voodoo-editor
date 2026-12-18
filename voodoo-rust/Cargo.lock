@@ -2949,6 +2949,7 @@ dependencies = [
 name = "voodoo-runtime"
 version = "0.1.0"
 dependencies = [
+ "env_logger",
  "glam",
  "image",
  "log",
@@ -2962,7 +2963,9 @@ dependencies = [
  "voodoo-render",
  "voodoo-rhi",
  "voodoo-rhi-emdawn",
+ "voodoo-rhi-wgpu",
  "voodoo-ui",
+ "winit",
 ]
 
 [[package]]

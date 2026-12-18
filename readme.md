@@ -1,6 +1,6 @@
 # Voodoo Rust
 
-> version 0.2 beta wip/underconstruction
+> version 0.3 beta wip/underconstruction
 
 >
 > Before release in main focus is functionality of multiplatform build pass,
@@ -11,10 +11,12 @@
 
 ## DEV STATUS
 
+### Not tested features:
  - network not resolved
+
 ### Build package status:
-  - HTML5 build success without editor deps and visuals.
-  - 
+  - HTML5 build success
+  - Windows build success
 
 
 <p align="center">
