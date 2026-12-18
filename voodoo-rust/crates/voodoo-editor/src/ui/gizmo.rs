@@ -55,6 +55,7 @@ pub struct GizmoState {
     pub active_axis: Option<GizmoAxis>,
     pub hovered_axis: Option<GizmoAxis>,
     last_pointer_pos: Option<Pos2>,
+    debug_drag_entity: Option<EntityId>,
 }
 
 impl GizmoState {
@@ -149,6 +150,15 @@ impl GizmoState {
 
         if !primary_down {
             self.active_axis = None;
+            if let Some(dragged_entity) = self.debug_drag_entity.take() {
+                log::info!(
+                    "[physics-debug][gizmo] drag end entity={:?} backend={} has_body={} motion={:?}",
+                    dragged_entity,
+                    physics.backend_name(),
+                    physics.has_body(dragged_entity),
+                    physics.motion_type(dragged_entity),
+                );
+            }
         }
 
         let painter = ctx
@@ -434,8 +444,41 @@ impl GizmoState {
         }
 
         if modified {
+            let has_body = physics.has_body(eid);
+            let motion = physics.motion_type(eid);
+            if self.debug_drag_entity != Some(eid) {
+                self.debug_drag_entity = Some(eid);
+                log::info!(
+                    "[physics-debug][gizmo] drag start entity={:?} backend={} mode={:?} axis={:?} has_body={} motion={:?} position=({:.3}, {:.3}, {:.3})",
+                    eid,
+                    physics.backend_name(),
+                    self.mode,
+                    self.active_axis,
+                    has_body,
+                    motion,
+                    tr.translation.x,
+                    tr.translation.y,
+                    tr.translation.z,
+                );
+            }
+            log::debug!(
+                "[physics-debug][gizmo] drag update entity={:?} mode={:?} axis={:?} has_body={} motion={:?} transform_position=({:.4}, {:.4}, {:.4})",
+                eid,
+                self.mode,
+                self.active_axis,
+                has_body,
+                motion,
+                tr.translation.x,
+                tr.translation.y,
+                tr.translation.z,
+            );
             scene.transforms.set_local(eid, tr);
-            if physics.has_body(eid) {
+            if has_body {
+                log::debug!(
+                    "[physics-debug][gizmo] syncing body via set_body_transform entity={:?} motion={:?}",
+                    eid,
+                    motion,
+                );
                 physics.set_body_transform(eid, tr.translation, tr.rotation);
             }
         }
