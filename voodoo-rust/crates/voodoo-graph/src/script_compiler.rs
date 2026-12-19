@@ -2163,6 +2163,17 @@ pub fn create_subscript_graph(_owner_name: &str, _is_controller: bool) -> NodeGr
     g
 }
 
+fn script_value_to_vm_value(value: &ScriptValue) -> Value {
+    match value {
+        ScriptValue::Number(number) => Value::Float(if number.is_finite() { *number as f32 } else { 0.0 }),
+        ScriptValue::Boolean(value) => Value::Bool(*value),
+        ScriptValue::String(value) => Value::Str(value.clone()),
+        ScriptValue::Null | ScriptValue::Array(_) | ScriptValue::Object(_) => {
+            Value::Str(serde_json::to_string(value).unwrap_or_else(|_| "null".into()))
+        }
+    }
+}
+
 fn pin_default_to_value(def: &PinDefault) -> Value {
     match def {
         PinDefault::None => Value::Float(0.0),
@@ -2183,6 +2194,15 @@ fn alloc_reg(next_reg: &mut u16) -> u16 {
 
 pub fn compile_visual_script(
     graph: &NodeGraph<ScriptNodeKind>,
+) -> Result<CompiledProgram, GraphError> {
+    compile_visual_script_with_variables(graph, &[])
+}
+
+/// Compile the main project graph with project-level variable definitions. Sub-scripts
+/// continue to use `compile_visual_script` and therefore retain independent scopes.
+pub fn compile_visual_script_with_variables(
+    graph: &NodeGraph<ScriptNodeKind>,
+    variables: &[ScriptVariable],
 ) -> Result<CompiledProgram, GraphError> {
     let order = graph.topological_order()?;
     let mut reg_map: HashMap<(NodeId, usize), u16> = HashMap::new();
@@ -2300,6 +2320,15 @@ pub fn compile_visual_script(
             ScriptNodeKind::DeltaTime => {
                 let dst = alloc_reg(&mut next_reg);
                 data_ops.push(OpCode::LoadDeltaTime { dst });
+                reg_map.insert((*id, 0), dst);
+            }
+            ScriptNodeKind::GetVariable(variable_id) => {
+                let dst = alloc_reg(&mut next_reg);
+                let default = variables.iter()
+                    .find(|variable| variable.id == variable_id)
+                    .map(|variable| script_value_to_vm_value(&variable.default_value))
+                    .unwrap_or_else(Value::default);
+                data_ops.push(OpCode::LoadVariable { dst, id: variable_id, default });
                 reg_map.insert((*id, 0), dst);
             }
             ScriptNodeKind::GetSceneObject => {
@@ -2940,6 +2969,17 @@ fn emit_exec_node(
                 *target_ip = end_ip;
             }
             return;
+        }
+        ScriptNodeKind::SetVariable(variable_id) => {
+            let src = resolve_in(node_id, 1);
+            let refresh_registers = graph.nodes.iter().filter_map(|candidate| {
+                if matches!(candidate.kind, ScriptNodeKind::GetVariable(id) if id == variable_id) {
+                    reg_map.get(&(candidate.id, 0)).copied()
+                } else {
+                    None
+                }
+            }).collect();
+            ops.push(OpCode::StoreVariable { id: variable_id, src, refresh_registers });
         }
         ScriptNodeKind::SetPosition => {
             let slot_reg = resolve_in(node_id, 1);
