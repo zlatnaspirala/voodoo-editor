@@ -3863,6 +3863,16 @@ impl VoodooEditorApp {
         let ground = app.scene.spawn_entity("GroundStage", ground_tr, None);
         app.scene
             .attach_mesh(ground, floor_mesh, stone_mat, floor_b.bounds);
+        let ground_body = BodyDesc {
+            shape: BodyShape::Box {
+                half_extents: Vec3::new(14.0, 0.2, 14.0),
+            },
+            motion: MotionType::Static,
+            mass: 0.0,
+            restitution: 0.0,
+        };
+        app.physics.add_body(ground, ground_tr, ground_body.clone());
+        app.entity_physics_desc.insert(ground, ground_body);
         app.entity_primitives.insert(ground, SavedPrimitiveKind::Plane);
 
         let water_eid = app.scene.spawn_water_plane(WaterPlaneData::default());
@@ -6736,6 +6746,16 @@ impl VoodooEditorApp {
         let ground = self.scene.spawn_entity("GroundStage", ground_tr, None);
         self.scene
             .attach_mesh(ground, floor_mesh, stone_mat, floor_b.bounds);
+        let ground_body = BodyDesc {
+            shape: BodyShape::Box {
+                half_extents: Vec3::new(14.0, 0.2, 14.0),
+            },
+            motion: MotionType::Static,
+            mass: 0.0,
+            restitution: 0.0,
+        };
+        self.physics.add_body(ground, ground_tr, ground_body.clone());
+        self.entity_physics_desc.insert(ground, ground_body);
         self.entity_primitives
             .insert(ground, SavedPrimitiveKind::Plane);
 
