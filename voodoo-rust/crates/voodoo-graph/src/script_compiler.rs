@@ -143,7 +143,7 @@ impl ScriptVariable {
 pub fn script_variable_pin(variable: &ScriptVariable) -> (PinType, PinDefault) {
     match (&variable.ty, &variable.default_value) {
         (ScriptVariableType::Number, ScriptValue::Number(value)) => {
-            let value = if value.is_finite() { *value as f32 } else { 0.0 };
+            let value = if value.is_finite() { value.clamp(-(f32::MAX as f64), f32::MAX as f64) as f32 } else { 0.0 };
             (PinType::Float, PinDefault::Float(value))
         }
         (ScriptVariableType::Boolean, ScriptValue::Boolean(value)) => (PinType::Bool, PinDefault::Bool(*value)),
@@ -2165,7 +2165,7 @@ pub fn create_subscript_graph(_owner_name: &str, _is_controller: bool) -> NodeGr
 
 fn script_value_to_vm_value(value: &ScriptValue) -> Value {
     match value {
-        ScriptValue::Number(number) => Value::Float(if number.is_finite() { *number as f32 } else { 0.0 }),
+        ScriptValue::Number(number) => Value::Float(if number.is_finite() { number.clamp(-(f32::MAX as f64), f32::MAX as f64) as f32 } else { 0.0 }),
         ScriptValue::Boolean(value) => Value::Bool(*value),
         ScriptValue::String(value) => Value::Str(value.clone()),
         ScriptValue::Null | ScriptValue::Array(_) | ScriptValue::Object(_) => {
