@@ -5,7 +5,7 @@ use glam::{EulerRot,Mat4,Quat,Vec3};
 use voodoo_core::{EntityId,ProjectionMode,Scene,Transform};
 use voodoo_runtime::physics::{BodyDesc,BodyShape,CollisionEvent,MotionType,PhysicsWorld};
 use voodoo_gltf::{PbrMaterialAsset,PbrMaterialTextureSet,SceneImport,create_box,create_icosphere,create_named_geometry,create_plane,load_glb_bytes,load_obj_bytes,load_ply_bytes};
-use voodoo_graph::{CompiledProgram,EngineScriptHost,ScriptVm,compile_visual_script};
+use voodoo_graph::{CompiledProgram,EngineScriptHost,ScriptVm,compile_visual_script_with_variables};
 use voodoo_render::VoodooRenderer;
 use voodoo_render::texture_atlas::{AtlasImage,build_texture_atlas};
 use voodoo_rhi::RhiDevice;
@@ -205,7 +205,7 @@ use winit::{application::ApplicationHandler,dpi::{LogicalSize,PhysicalPosition},
         let json = std::fs::read_to_string(runtime_root().join("projects").join("voodoo-runtime-project.json"))
             .map_err(|error| format!("Could not read packaged project projects/voodoo-runtime-project.json: {error}"))?;
         let doc = SavedProjectFile::from_json(&json)?;
-        let script = compile_visual_script(&doc.script_graph)
+        let script = compile_visual_script_with_variables(&doc.script_graph, &doc.script_variables)
             .map_err(|error| format!("Could not compile project visual script: {error}"))?;
 
         let mut scene = Scene::new();
