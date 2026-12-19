@@ -35,8 +35,8 @@
     "interpolation": "CatmullRom",
     "loop_mode": "Loop"
   },
-  "camera_yaw": -19.965038,
-  "camera_pitch": 1.0150001,
+  "camera_yaw": -14.330032,
+  "camera_pitch": -0.8999999,
   "camera_dist": 9.5999775,
   "camera_target": [
     0.0,
@@ -65,15 +65,15 @@
       "active": true,
       "transform": {
         "translation": [
-          0.7659685,
-          -46899.883,
-          8.097506
+          -5.726789,
+          -57798.547,
+          26.578735
         ],
         "rotation": [
-          0.0,
-          0.0,
-          0.0,
-          1.0
+          -0.021284327,
+          0.0009962805,
+          -0.021851525,
+          0.9995342
         ],
         "scale": [
           1.0,
@@ -286,7 +286,7 @@
       "transform": {
         "translation": [
           4.5,
-          -9026.032,
+          -20766.783,
           0.0
         ],
         "rotation": [
@@ -476,7 +476,7 @@
       "transform": {
         "translation": [
           -1.9670125e-7,
-          -9026.032,
+          -20766.783,
           4.5
         ],
         "rotation": [
@@ -666,7 +666,7 @@
       "transform": {
         "translation": [
           -4.5,
-          -9026.032,
+          -20766.783,
           -3.934025e-7
         ],
         "rotation": [
@@ -856,7 +856,7 @@
       "transform": {
         "translation": [
           5.3661964e-8,
-          -9026.032,
+          -20766.783,
           -4.5
         ],
         "rotation": [
@@ -1316,6 +1316,81 @@
       "sprite": null,
       "parent_name": null,
       "sub_script": null
+    },
+    {
+      "name": "Physics_Box_7",
+      "active": true,
+      "transform": {
+        "translation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "scale": [
+          10.0,
+          1.0,
+          10.0
+        ]
+      },
+      "primitive": "Empty",
+      "water": null,
+      "light": null,
+      "material": null,
+      "material_asset": null,
+      "material_slots": [],
+      "mesh_slots": [],
+      "physics": {
+        "shape_kind": 0,
+        "half_extents": [
+          0.75,
+          0.75,
+          0.75
+        ],
+        "radius": 0.75,
+        "motion": 0,
+        "mass": 0.1,
+        "restitution": 0.15
+      },
+      "vertex_anim": null,
+      "sprite": null,
+      "parent_name": null,
+      "sub_script": {
+        "id": "subscript_physics_box_7_1797708442784",
+        "name": "Physics_Box_7_SubScript",
+        "is_controller": false,
+        "graph": {
+          "next_id": 2,
+          "nodes": [
+            {
+              "id": 1,
+              "title": "Event: Loaded In Scene",
+              "kind": {
+                "Event": "LoadedInScene"
+              },
+              "pos": [
+                60.0,
+                60.0
+              ],
+              "inputs": [],
+              "outputs": [
+                {
+                  "name": "exec",
+                  "dir": "Output",
+                  "ty": "Exec",
+                  "default_value": "None"
+                }
+              ]
+            }
+          ],
+          "edges": []
+        }
+      }
     }
   ],
   "mesh_geometries": [
