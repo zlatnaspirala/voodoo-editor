@@ -1805,7 +1805,7 @@ impl<'a> EngineScriptHost for AppScriptHost<'a> {
                     max_convex_radius: 0.05,
                 },
                 motion: motion_ty,
-                mass: mass.max(0.1),
+                mass,
                 restitution: restitution.clamp(0.0, 1.0),
             },
         );
@@ -2926,7 +2926,7 @@ fn spawn_blocking_volumes_document(
                     } else {
                         MotionType::Static
                     },
-                    mass: vol.physics.mass.max(0.1),
+                    mass: vol.physics.mass,
                     restitution: 0.35,
                 },
             );
