@@ -12,6 +12,7 @@ shader-authoring = ["dep:naga"]
 glam = { workspace = true }
 naga = { workspace = true, optional = true }
 serde = { workspace = true }
+serde_json = { workspace = true }
 thiserror = { workspace = true }
 
 [dev-dependencies]
