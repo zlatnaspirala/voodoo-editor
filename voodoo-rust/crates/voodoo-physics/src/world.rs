@@ -121,7 +121,10 @@ impl PhysicsWorld {
         #[cfg(feature = "jolt-cpp")]
         let jolt_ptr = unsafe { crate::ffi::voodoo_jolt_create(gravity.x, gravity.y, gravity.z) };
         #[cfg(feature = "jolt-cpp")]
-        assert!(!jolt_ptr.is_null(), "Jolt failed to create a physics world");
+        assert!(
+            !jolt_ptr.is_null(),
+            "Jolt failed to create a physics world; check that JOLT_PHYSICS_DIR headers and the linked Jolt library have matching versions and build settings"
+        );
         Self {
             gravity,
             accum_dt: 0.0,

@@ -88,6 +88,10 @@ static inline JPH::EMotionType map_motion(uint8_t mt) {
 }
 
 VoodooJoltWorld* voodoo_jolt_create(float gx, float gy, float gz) {
+    if (!JPH::VerifyJoltVersionID()) {
+        return nullptr;
+    }
+
     JPH::RegisterDefaultAllocator();
     if (!JPH::Factory::sInstance) {
         JPH::Factory::sInstance = new JPH::Factory();
