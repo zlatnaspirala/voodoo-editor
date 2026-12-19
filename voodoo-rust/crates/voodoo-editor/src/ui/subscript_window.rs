@@ -620,7 +620,8 @@ impl SubScriptWindowState {
                             3 => {
                                 desc.motion = MotionType::Static;
                                 BodyShape::Plane {
-                                    half_extents: Vec2::new((scale.x * 5.0).max(1.0), (scale.z * 5.0).max(1.0)),
+                                    // half_extents: Vec2::new((scale.x * 5.0).max(1.0), (scale.z * 5.0).max(1.0)),
+                                    half_extents: glam::Vec2::new(    (scale.x * 5.0).max(1.0),    (scale.z * 5.0).max(1.0)),
                                 }
                             }
                             _ => desc.shape.clone(),
@@ -640,12 +641,18 @@ impl SubScriptWindowState {
                         MotionType::Dynamic => 2,
                     };
                     let motion_labels = ["Static (Wall/Floor)", "Kinematic (Script/Anim)", "Dynamic (RigidBody)"];
-                    ui.horizontal(|ui| {
-                        ui.label("Motion:");
-                        egui::ComboBox::from_id_salt(format!("phys_motion_{:?}", target_eid))
-                            .enabled(!matches!(&desc.shape, BodyShape::Plane { .. } | BodyShape::TriangleMesh { .. }))
-                            .selected_text(motion_labels[motion_choice])
-                            .show_ui(ui, |ui| {
+               ui.horizontal(|ui| {
+                  ui.label("Motion:");
+
+                  let motion_enabled = !matches!(
+                  &desc.shape,
+                  BodyShape::Plane { .. } | BodyShape::TriangleMesh { .. }
+                  );
+
+                  ui.add_enabled_ui(motion_enabled, |ui| {
+                  egui::ComboBox::from_id_salt(format!("phys_motion_{:?}", target_eid))
+                    .selected_text(motion_labels[motion_choice])
+                    .show_ui(ui, |ui| {
                                 for (idx, label) in motion_labels.iter().enumerate() {
                                     if ui.selectable_value(&mut motion_choice, idx, *label).clicked() {
                                         desc.motion = match idx {
@@ -670,6 +677,7 @@ impl SubScriptWindowState {
                                 }
                             });
                     });
+                  });
 
                     // Mass & Restitution
                     ui.horizontal(|ui| {
