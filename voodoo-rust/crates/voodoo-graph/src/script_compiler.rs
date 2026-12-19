@@ -12,6 +12,7 @@ pub enum ScriptNodeCategory {
     Transform,
     MathAndVector,
     Conversions,
+    Variables,
     Flow,
     VertexAnimAndPhysics,
     RenderAndNet,
@@ -29,6 +30,7 @@ impl ScriptNodeCategory {
             Self::Transform => "Transform (Pos/Rot/Scale)",
             Self::MathAndVector => "Math & Vector",
             Self::Conversions => "Conversions & Parsing",
+            Self::Variables => "Variables",
             Self::Flow => "Logic & Flow",
             Self::VertexAnimAndPhysics => "VertexAnim & Physics",
             Self::RenderAndNet => "Render & Net",
@@ -46,6 +48,7 @@ impl ScriptNodeCategory {
             Self::Transform,
             Self::MathAndVector,
             Self::Conversions,
+            Self::Variables,
             Self::Flow,
             Self::VertexAnimAndPhysics,
             Self::RenderAndNet,
@@ -135,6 +138,49 @@ impl ScriptVariable {
     }
 }
 
+/// Returns the typed value pin used by Get/Set nodes for a project variable.
+/// Object variables are represented as JSON text on a String pin, avoiding unsafe casts.
+pub fn script_variable_pin(variable: &ScriptVariable) -> (PinType, PinDefault) {
+    match (&variable.ty, &variable.default_value) {
+        (ScriptVariableType::Number, ScriptValue::Number(value)) => {
+            let value = if value.is_finite() { value.clamp(-(f32::MAX as f64), f32::MAX as f64) as f32 } else { 0.0 };
+            (PinType::Float, PinDefault::Float(value))
+        }
+        (ScriptVariableType::Boolean, ScriptValue::Boolean(value)) => (PinType::Bool, PinDefault::Bool(*value)),
+        (ScriptVariableType::String, ScriptValue::String(value)) => (PinType::String, PinDefault::String(value.clone())),
+        (ScriptVariableType::Object, value) => {
+            let json = serde_json::to_string(value).unwrap_or_else(|_| "{}".into());
+            (PinType::String, PinDefault::String(json))
+        }
+        _ => (PinType::Float, PinDefault::Float(0.0)),
+    }
+}
+
+/// Adds a stable-ID Get/Set pair. Repeated propagation creates another pair without
+/// changing or disconnecting existing graph nodes.
+pub fn add_script_variable_nodes(
+    graph: &mut NodeGraph<ScriptNodeKind>,
+    variable: &ScriptVariable,
+    pos: [f32; 2],
+) -> (NodeId, NodeId) {
+    let (pin_type, default_value) = script_variable_pin(variable);
+    let value_pin_name = if variable.ty == ScriptVariableType::Object { "json" } else { "value" };
+    let get_id = graph.add_node(
+        format!("Get {}", variable.name),
+        ScriptNodeKind::GetVariable(variable.id),
+        pos,
+        vec![],
+        vec![PinDef::output(value_pin_name, pin_type)],
+    );
+    let set_id = graph.add_node(
+        format!("Set {}", variable.name),
+        ScriptNodeKind::SetVariable(variable.id),
+        [pos[0] + 250.0, pos[1]],
+        vec![PinDef::input_exec("exec"), PinDef::input(value_pin_name, pin_type, default_value)],
+        vec![PinDef::output("exec", PinType::Exec)],
+    );
+    (get_id, set_id)
+}
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ScriptNodeKind {
     /// Editor-only annotation; ignored by the VM compiler.
@@ -154,6 +200,10 @@ pub enum ScriptNodeKind {
     ConstBvhAsset,
     Time,
     DeltaTime,
+
+    // Project-level VM Variables (stable project variable IDs)
+    GetVariable(u64),
+    SetVariable(u64),
 
     // Scene Object Getters
     GetSceneObject,
@@ -464,6 +514,8 @@ pub fn script_node_category(kind: ScriptNodeKind) -> ScriptNodeCategory {
         | ScriptNodeKind::FetchUrl
         | ScriptNodeKind::GetHttpResponse => ScriptNodeCategory::RenderAndNet,
 
+        ScriptNodeKind::GetVariable(_) | ScriptNodeKind::SetVariable(_) => ScriptNodeCategory::Variables,
+
         ScriptNodeKind::Comment => ScriptNodeCategory::Comments,
 
         ScriptNodeKind::Event(EventKind::OnUiClick)
@@ -654,6 +706,16 @@ pub fn script_node_catalog() -> &'static [ScriptNodeKind] {
 
 pub fn script_node_spec(kind: ScriptNodeKind) -> (&'static str, Vec<PinDef>, Vec<PinDef>) {
     match kind {
+        ScriptNodeKind::GetVariable(_) => (
+            "Get Variable",
+            vec![],
+            vec![PinDef::output("value", PinType::Float)],
+        ),
+        ScriptNodeKind::SetVariable(_) => (
+            "Set Variable",
+            vec![PinDef::input_exec("exec"), PinDef::input("value", PinType::Float, PinDefault::Float(0.0))],
+            vec![PinDef::output("exec", PinType::Exec)],
+        ),
         ScriptNodeKind::Comment => (
             "Comment",
             vec![PinDef::input(
@@ -2102,6 +2164,17 @@ pub fn create_subscript_graph(_owner_name: &str, _is_controller: bool) -> NodeGr
     g
 }
 
+fn script_value_to_vm_value(value: &ScriptValue) -> Value {
+    match value {
+        ScriptValue::Number(number) => Value::Float(if number.is_finite() { number.clamp(-(f32::MAX as f64), f32::MAX as f64) as f32 } else { 0.0 }),
+        ScriptValue::Boolean(value) => Value::Bool(*value),
+        ScriptValue::String(value) => Value::Str(value.clone()),
+        ScriptValue::Null | ScriptValue::Array(_) | ScriptValue::Object(_) => {
+            Value::Str(serde_json::to_string(value).unwrap_or_else(|_| "null".into()))
+        }
+    }
+}
+
 fn pin_default_to_value(def: &PinDefault) -> Value {
     match def {
         PinDefault::None => Value::Float(0.0),
@@ -2122,6 +2195,15 @@ fn alloc_reg(next_reg: &mut u16) -> u16 {
 
 pub fn compile_visual_script(
     graph: &NodeGraph<ScriptNodeKind>,
+) -> Result<CompiledProgram, GraphError> {
+    compile_visual_script_with_variables(graph, &[])
+}
+
+/// Compile the main project graph with project-level variable definitions. Sub-scripts
+/// continue to use `compile_visual_script` and therefore retain independent scopes.
+pub fn compile_visual_script_with_variables(
+    graph: &NodeGraph<ScriptNodeKind>,
+    variables: &[ScriptVariable],
 ) -> Result<CompiledProgram, GraphError> {
     let order = graph.topological_order()?;
     let mut reg_map: HashMap<(NodeId, usize), u16> = HashMap::new();
@@ -2239,6 +2321,16 @@ pub fn compile_visual_script(
             ScriptNodeKind::DeltaTime => {
                 let dst = alloc_reg(&mut next_reg);
                 data_ops.push(OpCode::LoadDeltaTime { dst });
+                reg_map.insert((*id, 0), dst);
+            }
+            ScriptNodeKind::GetVariable(variable_id) => {
+                let dst = alloc_reg(&mut next_reg);
+                let variable = variables.iter().find(|variable| variable.id == variable_id);
+                let default = variable
+                    .map(|variable| script_value_to_vm_value(&variable.default_value))
+                    .unwrap_or_else(Value::default);
+                let validate_json = variable.map(|variable| variable.ty == ScriptVariableType::Object).unwrap_or(false);
+                data_ops.push(OpCode::LoadVariable { dst, id: variable_id, default, validate_json });
                 reg_map.insert((*id, 0), dst);
             }
             ScriptNodeKind::GetSceneObject => {
@@ -2748,7 +2840,7 @@ pub fn compile_visual_script(
         for root in roots {
             let mut visited = HashSet::new();
             for next_id in graph.exec_targets(root, 0) {
-                emit_exec_node(graph, next_id, resolve_in, reg_map, &mut chain_ops, &mut visited);
+                emit_exec_node(graph, next_id, variables, resolve_in, reg_map, &mut chain_ops, &mut visited);
             }
         }
         chain_ops
@@ -2796,6 +2888,7 @@ pub fn compile_visual_script(
             emit_exec_node(
                 graph,
                 next_id,
+                variables,
                 &mut resolve_action_input,
                 &reg_map,
                 &mut ui_click_chain,
@@ -2817,6 +2910,9 @@ pub fn compile_visual_script(
             match op {
                 OpCode::JumpIfFalse { target_ip, .. } | OpCode::Jump { target_ip } => {
                     *target_ip += prelude_len;
+                }
+                OpCode::StoreVariable { refresh_prelude_len, .. } => {
+                    *refresh_prelude_len = prelude_len;
                 }
                 _ => {}
             }
@@ -2845,6 +2941,7 @@ pub fn compile_visual_script(
 fn emit_exec_node(
     graph: &NodeGraph<ScriptNodeKind>,
     node_id: NodeId,
+    variables: &[ScriptVariable],
     resolve_in: &mut dyn FnMut(NodeId, usize) -> u16,
     reg_map: &HashMap<(NodeId, usize), u16>,
     ops: &mut Vec<OpCode>,
@@ -2863,7 +2960,7 @@ fn emit_exec_node(
             let jmp_false_idx = ops.len();
             ops.push(OpCode::JumpIfFalse { cond, target_ip: 0 });
             for t_id in graph.exec_targets(node_id, 0) {
-                emit_exec_node(graph, t_id, resolve_in, reg_map, ops, visited);
+                emit_exec_node(graph, t_id, variables, resolve_in, reg_map, ops, visited);
             }
             let jmp_end_idx = ops.len();
             ops.push(OpCode::Jump { target_ip: 0 });
@@ -2872,13 +2969,27 @@ fn emit_exec_node(
                 *target_ip = false_start;
             }
             for f_id in graph.exec_targets(node_id, 1) {
-                emit_exec_node(graph, f_id, resolve_in, reg_map, ops, visited);
+                emit_exec_node(graph, f_id, variables, resolve_in, reg_map, ops, visited);
             }
             let end_ip = ops.len();
             if let OpCode::Jump { target_ip } = &mut ops[jmp_end_idx] {
                 *target_ip = end_ip;
             }
             return;
+        }
+        ScriptNodeKind::SetVariable(variable_id) => {
+            let src = resolve_in(node_id, 1);
+            let variable = variables.iter().find(|variable| variable.id == variable_id);
+            let default = variable.map(|variable| script_value_to_vm_value(&variable.default_value)).unwrap_or_default();
+            let validate_json = variable.map(|variable| variable.ty == ScriptVariableType::Object).unwrap_or(false);
+            let refresh_registers = graph.nodes.iter().filter_map(|candidate| {
+                if matches!(candidate.kind, ScriptNodeKind::GetVariable(id) if id == variable_id) {
+                    reg_map.get(&(candidate.id, 0)).copied()
+                } else {
+                    None
+                }
+            }).collect();
+            ops.push(OpCode::StoreVariable { id: variable_id, src, default, validate_json, refresh_registers, refresh_prelude_len: 0 });
         }
         ScriptNodeKind::SetPosition => {
             let slot_reg = resolve_in(node_id, 1);
@@ -3523,7 +3634,7 @@ fn emit_exec_node(
     }
 
     for next_id in graph.exec_targets(node_id, 0) {
-        emit_exec_node(graph, next_id, resolve_in, reg_map, ops, visited);
+        emit_exec_node(graph, next_id, variables, resolve_in, reg_map, ops, visited);
     }
 }
 
@@ -3874,5 +3985,54 @@ mod script_variable_model_tests {
         variable.ty = ScriptVariableType::Object;
         variable.normalize_default();
         assert_eq!(variable.default_value, ScriptValue::Object(BTreeMap::new()));
+    }
+}
+
+
+#[cfg(test)]
+mod script_variable_compiler_tests {
+    use super::*;
+
+    #[test]
+    fn propagated_nodes_compile_with_stable_variable_ids_and_defaults() {
+        let variable = ScriptVariable {
+            id: 101,
+            name: "score".into(),
+            ty: ScriptVariableType::Number,
+            default_value: ScriptValue::Number(12.5),
+        };
+        let mut graph = NodeGraph::new();
+        let start = add_script_node(&mut graph, ScriptNodeKind::Event(EventKind::OnStart), [0.0, 0.0]);
+        let (get_id, set_id) = add_script_variable_nodes(&mut graph, &variable, [200.0, 0.0]);
+        graph.connect(start, 0, set_id, 0).expect("connect Set Variable to OnStart");
+
+        let program = compile_visual_script_with_variables(&graph, &[variable])
+            .expect("compile project variables");
+        assert!(program.on_start.iter().any(|op| matches!(
+            op,
+            OpCode::LoadVariable { id: 101, default: Value::Float(value), .. }
+                if (*value - 12.5).abs() < 1e-5
+        )));
+        assert!(program.on_start.iter().any(|op| matches!(
+            op,
+            OpCode::StoreVariable { id: 101, refresh_registers, .. }
+                if refresh_registers.contains(&0) || !refresh_registers.is_empty()
+        )));
+        assert!(graph.node(get_id).is_some());
+    }
+
+    #[test]
+    fn object_variable_nodes_use_json_string_pins() {
+        let variable = ScriptVariable {
+            id: 202,
+            name: "settings".into(),
+            ty: ScriptVariableType::Object,
+            default_value: ScriptValue::Object(BTreeMap::from([
+                ("enabled".into(), ScriptValue::Boolean(true)),
+            ])),
+        };
+        let (pin_type, default) = script_variable_pin(&variable);
+        assert_eq!(pin_type, PinType::String);
+        assert!(matches!(default, PinDefault::String(ref json) if json.contains("\"enabled\":true")));
     }
 }

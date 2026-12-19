@@ -1,4 +1,5 @@
 use crate::script_bytecode::{CompiledProgram, EventKind, OpCode, Value};
+use std::collections::HashMap;
 use glam::{Vec2, Vec3, Vec4};
 
 fn parse_components(text: &str, expected: usize) -> Option<Vec<f32>> {
@@ -8,6 +9,27 @@ fn parse_components(text: &str, expected: usize) -> Option<Vec<f32>> {
         .filter(|part| !part.is_empty()).collect();
     if parts.len() != expected { return None; }
     parts.into_iter().map(|part| part.parse::<f32>().ok().filter(|v| v.is_finite())).collect()
+}
+
+fn normalize_variable_value(raw: Value, default: &Value, validate_json: bool) -> Value {
+    if validate_json {
+        return match raw {
+            Value::Str(json) => serde_json::from_str::<serde_json::Value>(&json)
+                .ok()
+                .filter(serde_json::Value::is_object)
+                .map(|parsed| Value::Str(parsed.to_string()))
+                .unwrap_or_else(|| default.clone()),
+            _ => default.clone(),
+        };
+    }
+    match default {
+        Value::Float(_) => Value::Float(raw.as_f32()),
+        Value::Bool(_) => Value::Bool(raw.as_bool()),
+        Value::Str(_) => Value::Str(raw.as_str()),
+        Value::Vec2(_) => Value::Vec2(raw.as_vec2()),
+        Value::Vec3(_) => Value::Vec3(raw.as_vec3()),
+        Value::Vec4(_) => Value::Vec4(raw.as_vec4()),
+    }
 }
 
 pub trait EngineScriptHost {
@@ -322,6 +344,8 @@ pub trait EngineScriptHost {
 
 pub struct ScriptVm {
     registers: Vec<Value>,
+    /// Persistent storage shared by all events executed by this VM instance.
+    variables: HashMap<u64, Value>,
 }
 
 impl Default for ScriptVm {
@@ -334,6 +358,7 @@ impl ScriptVm {
     pub fn new() -> Self {
         Self {
             registers: vec![Value::default(); 64],
+            variables: HashMap::new(),
         }
     }
 
@@ -362,10 +387,39 @@ impl ScriptVm {
 
         let mut ip = 0;
         let mut guard = 0_usize;
+        let mut pending_refresh: Option<(usize, usize)> = None;
         while ip < ops.len() && guard < 8192 {
             guard += 1;
+            if let Some((refresh_until, resume_ip)) = pending_refresh {
+                if ip >= refresh_until {
+                    ip = resume_ip;
+                    pending_refresh = None;
+                    continue;
+                }
+            }
             match &ops[ip] {
                 OpCode::LoadConst { dst, val } => self.registers[*dst as usize] = val.clone(),
+                OpCode::LoadVariable { dst, id, default, validate_json } => {
+                    let raw = self.variables.entry(*id).or_insert_with(|| default.clone()).clone();
+                    let value = normalize_variable_value(raw, default, *validate_json);
+                    self.variables.insert(*id, value.clone());
+                    self.registers[*dst as usize] = value;
+                }
+                OpCode::StoreVariable { id, src, default, validate_json, refresh_registers, refresh_prelude_len } => {
+                    let raw = self.registers[*src as usize].clone();
+                    let value = normalize_variable_value(raw, default, *validate_json);
+                    self.variables.insert(*id, value.clone());
+                    for &register in refresh_registers {
+                        if let Some(slot) = self.registers.get_mut(register as usize) {
+                            *slot = value.clone();
+                        }
+                    }
+                    if *refresh_prelude_len > 0 {
+                        pending_refresh = Some((*refresh_prelude_len, ip + 1));
+                        ip = 0;
+                        continue;
+                    }
+                }
                 OpCode::LoadTime { dst } => {
                     self.registers[*dst as usize] = Value::Float(host.time_sec());
                 }
@@ -1423,5 +1477,82 @@ impl ScriptVm {
             }
             ip += 1;
         }
+    }
+}
+
+
+#[cfg(test)]
+mod variable_tests {
+    use super::*;
+
+    struct TestHost;
+
+    impl EngineScriptHost for TestHost {
+        fn time_sec(&self) -> f32 { 0.0 }
+        fn delta_time(&self) -> f32 { 0.016 }
+        fn rotate_entity(&mut self, _slot: usize, _axis: Vec3, _angle_rad: f32) {}
+        fn apply_impulse(&mut self, _slot: usize, _impulse: Vec3) {}
+        fn set_sun_intensity(&mut self, _intensity: f32) {}
+    }
+
+    #[test]
+    fn variables_persist_between_events_and_refresh_cached_reads() {
+        let mut vm = ScriptVm::new();
+        let mut host = TestHost;
+        let program = CompiledProgram {
+            on_start: vec![
+                OpCode::LoadConst { dst: 0, val: Value::Float(42.0) },
+                OpCode::StoreVariable { id: 7, src: 0, default: Value::Float(3.0), validate_json: false, refresh_registers: vec![1], refresh_prelude_len: 0 },
+            ],
+            on_tick: vec![
+                OpCode::LoadVariable { dst: 1, id: 7, default: Value::Float(3.0), validate_json: false },
+            ],
+            ..Default::default()
+        };
+
+        vm.execute(&program, EventKind::OnStart, &mut host);
+        assert!(matches!(vm.variables.get(&7), Some(Value::Float(value)) if (*value - 42.0).abs() < f32::EPSILON));
+        vm.execute(&program, EventKind::OnTick, &mut host);
+        assert!(matches!(vm.registers.get(1), Some(Value::Float(value)) if (*value - 42.0).abs() < f32::EPSILON));
+    }
+
+    #[test]
+    fn set_variable_refreshes_dependent_data_in_the_same_event() {
+        let mut vm = ScriptVm::new();
+        let mut host = TestHost;
+        let program = CompiledProgram {
+            on_start: vec![
+                OpCode::LoadVariable { dst: 1, id: 5, default: Value::Float(0.0), validate_json: false },
+                OpCode::LoadConst { dst: 0, val: Value::Float(10.0) },
+                OpCode::StoreVariable { id: 5, src: 0, default: Value::Float(0.0), validate_json: false, refresh_registers: vec![1], refresh_prelude_len: 2 },
+                OpCode::Add { dst: 2, a: 1, b: 0 },
+            ],
+            ..Default::default()
+        };
+        vm.execute(&program, EventKind::OnStart, &mut host);
+        assert!(matches!(vm.registers.get(2), Some(Value::Float(value)) if (*value - 20.0).abs() < f32::EPSILON));
+    }
+
+    #[test]
+    fn invalid_object_json_falls_back_to_the_declared_default() {
+        let default = Value::Str(r#"{"safe":true}"#.into());
+        let value = normalize_variable_value(Value::Str("not-json".into()), &default, true);
+        assert!(matches!(value, Value::Str(ref json) if json == r#"{"safe":true}"#));
+    }
+
+    #[test]
+    fn object_payloads_can_be_stored_as_json_strings() {
+        let mut vm = ScriptVm::new();
+        let mut host = TestHost;
+        let json = r#"{"score":12,"enabled":true}"#;
+        let program = CompiledProgram {
+            on_start: vec![
+                OpCode::LoadConst { dst: 0, val: Value::Str(json.into()) },
+                OpCode::StoreVariable { id: 9, src: 0, default: Value::Str("{}".into()), validate_json: true, refresh_registers: vec![], refresh_prelude_len: 0 },
+            ],
+            ..Default::default()
+        };
+        vm.execute(&program, EventKind::OnStart, &mut host);
+        assert!(matches!(vm.variables.get(&9), Some(Value::Str(value)) if value == json));
     }
 }

@@ -2,10 +2,11 @@ use crate::assets::{AssetEntry, AssetKind, AssetRegistry};
 use egui::{Color32, Pos2, Rect, Stroke, Vec2};
 use std::collections::HashMap;
 use voodoo_graph::{
-    CompiledProgram, NodeGraph, NodeId, PinDefault, PinType, ScriptNodeCategory, ScriptNodeKind,
+    CompiledProgram, NodeGraph, NodeId, PinDef, PinDefault, PinType, ScriptNodeCategory, ScriptNodeKind,
     ScriptValue, ScriptVariable, ScriptVariableType,
     ShaderNodeKind, WgslValidationReport, add_script_node, add_shader_node,
-    compile_shader_graph_wgsl, compile_visual_script, default_material_shader_graph,
+    add_script_variable_nodes, compile_shader_graph_wgsl, compile_visual_script,
+    compile_visual_script_with_variables, default_material_shader_graph, script_variable_pin,
     demo_shader_graph, demo_visual_script,
     script_node_catalog, script_node_category, script_node_spec, shader_node_catalog,
     shader_node_spec, validate_wgsl,
@@ -190,6 +191,7 @@ impl NodeCanvasState {
             .saturating_add(1);
         self.next_script_variable_id = next_id.max(minimum_next_id).max(1);
         self.object_json_drafts.clear();
+        self.recompile_script();
     }
 
     pub fn set_shader_graph(&mut self, graph: NodeGraph<ShaderNodeKind>) {
@@ -213,8 +215,44 @@ impl NodeCanvasState {
         }
     }
 
+    fn sync_script_variable_nodes(&mut self) {
+        for node in &mut self.script_graph.nodes {
+            match node.kind {
+                ScriptNodeKind::GetVariable(id) => {
+                    if let Some(variable) = self.script_variables.iter().find(|variable| variable.id == id) {
+                        let (pin_type, _) = script_variable_pin(variable);
+                        let value_pin_name = if variable.ty == ScriptVariableType::Object { "json" } else { "value" };
+                        node.title = format!("Get {}", variable.name);
+                        node.outputs = vec![PinDef::output(value_pin_name, pin_type)];
+                    }
+                }
+                ScriptNodeKind::SetVariable(id) => {
+                    if let Some(variable) = self.script_variables.iter().find(|variable| variable.id == id) {
+                        let (pin_type, default_value) = script_variable_pin(variable);
+                        let value_pin_name = if variable.ty == ScriptVariableType::Object { "json" } else { "value" };
+                        node.title = format!("Set {}", variable.name);
+                        node.inputs = vec![
+                            PinDef::input_exec("exec"),
+                            PinDef::input(value_pin_name, pin_type, default_value),
+                        ];
+                    }
+                }
+                _ => {}
+            }
+        }
+        let nodes = &self.script_graph.nodes;
+        self.script_graph.edges.retain(|edge| {
+            let output_type = nodes.iter().find(|node| node.id == edge.from_node)
+                .and_then(|node| node.outputs.get(edge.from_pin)).map(|pin| pin.ty);
+            let input_type = nodes.iter().find(|node| node.id == edge.to_node)
+                .and_then(|node| node.inputs.get(edge.to_pin)).map(|pin| pin.ty);
+            output_type.is_some() && output_type == input_type
+        });
+    }
+
     pub fn recompile_script(&mut self) -> bool {
-        match compile_visual_script(&self.script_graph) {
+        self.sync_script_variable_nodes();
+        match compile_visual_script_with_variables(&self.script_graph, &self.script_variables) {
             Ok(prog) => {
                 self.compiled_script = prog;
                 self.script_status = "Compiled successfully".into();
@@ -256,7 +294,11 @@ impl NodeCanvasState {
             }
         });
 
-        let cur_name = script_node_spec(self.add_script_kind).0;
+        let cur_name = match self.add_script_kind {
+            ScriptNodeKind::GetVariable(id) => self.script_variables.iter().find(|variable| variable.id == id).map(|variable| format!("Get {}", variable.name)).unwrap_or_else(|| "Get Missing Variable".into()),
+            ScriptNodeKind::SetVariable(id) => self.script_variables.iter().find(|variable| variable.id == id).map(|variable| format!("Set {}", variable.name)).unwrap_or_else(|| "Set Missing Variable".into()),
+            kind => script_node_spec(kind).0.to_owned(),
+        };
         egui::ComboBox::from_id_salt(if allow_vm_controls {
             "add_script_node_cb"
         } else {
@@ -273,15 +315,25 @@ impl NodeCanvasState {
                 let (name, _, _) = script_node_spec(kind);
                 ui.selectable_value(&mut self.add_script_kind, kind, name);
             }
+            if allow_vm_controls && matches!(self.script_category, ScriptNodeCategory::All | ScriptNodeCategory::Variables) {
+                for variable in &self.script_variables {
+                    ui.selectable_value(&mut self.add_script_kind, ScriptNodeKind::GetVariable(variable.id), format!("Get {}", variable.name));
+                    ui.selectable_value(&mut self.add_script_kind, ScriptNodeKind::SetVariable(variable.id), format!("Set {}", variable.name));
+                }
+            }
         });
 
         if ui.button("+ Add Node").clicked() {
             let offset = self.script_graph.nodes.len() as f32 * 24.0;
-            add_script_node(
-                &mut self.script_graph,
-                self.add_script_kind,
-                [200.0 + (offset % 320.0), 60.0 + (offset % 180.0)],
-            );
+            let pos = [200.0 + (offset % 320.0), 60.0 + (offset % 180.0)];
+            match self.add_script_kind {
+                ScriptNodeKind::GetVariable(id) | ScriptNodeKind::SetVariable(id) => {
+                    if let Some(variable) = self.script_variables.iter().find(|variable| variable.id == id).cloned() {
+                        add_script_variable_nodes(&mut self.script_graph, &variable, pos);
+                    }
+                }
+                kind => { add_script_node(&mut self.script_graph, kind, pos); }
+            }
             self.recompile_script();
             self.modified = true;
         }
@@ -547,6 +599,7 @@ impl NodeCanvasState {
         let drafts = &mut self.object_json_drafts;
         let mut changed = false;
         let mut remove_id = None;
+        let mut propagate_variables = Vec::new();
         egui::ScrollArea::vertical()
             .id_salt("visual_script_variables_panel")
             .auto_shrink([false, false])
@@ -559,7 +612,7 @@ impl NodeCanvasState {
                         ui.horizontal(|ui| {
                             if ui.add(
                                 egui::TextEdit::singleline(&mut variable.name)
-                                    .desired_width(105.0)
+                                    .desired_width(78.0)
                                     .hint_text("Variable name"),
                             ).changed() {
                                 changed = true;
@@ -572,7 +625,7 @@ impl NodeCanvasState {
                             };
                             egui::ComboBox::from_id_salt(("script_variable_type", variable.id))
                                 .selected_text(type_label)
-                                .width(88.0)
+                                .width(68.0)
                                 .show_ui(ui, |ui| {
                                     for (ty, label) in [
                                         (ScriptVariableType::Number, "Number"),
@@ -587,6 +640,9 @@ impl NodeCanvasState {
                                         }
                                     }
                                 });
+                            if ui.small_button("Propagate").on_hover_text("Add Get and Set nodes to the main graph").clicked() {
+                                propagate_variables.push(variable.clone());
+                            }
                             if ui.small_button("×").on_hover_text("Remove variable").clicked() {
                                 remove_id = Some(variable.id);
                             }
@@ -659,9 +715,22 @@ impl NodeCanvasState {
         if let Some(id) = remove_id {
             self.script_variables.retain(|variable| variable.id != id);
             self.object_json_drafts.remove(&id);
+            self.script_graph.nodes.retain(|node| !matches!(node.kind, ScriptNodeKind::GetVariable(variable_id) | ScriptNodeKind::SetVariable(variable_id) if variable_id == id));
+            let node_ids: std::collections::HashSet<_> = self.script_graph.nodes.iter().map(|node| node.id).collect();
+            self.script_graph.edges.retain(|edge| node_ids.contains(&edge.from_node) && node_ids.contains(&edge.to_node));
+            changed = true;
+        }
+        for variable in propagate_variables {
+            let offset = self.script_graph.nodes.len() as f32 * 22.0;
+            add_script_variable_nodes(
+                &mut self.script_graph,
+                &variable,
+                [220.0 + (offset % 320.0), 90.0 + (offset % 180.0)],
+            );
             changed = true;
         }
         if changed {
+            self.recompile_script();
             self.modified = true;
         }
     }
