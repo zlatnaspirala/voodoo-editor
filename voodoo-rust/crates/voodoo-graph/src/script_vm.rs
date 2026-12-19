@@ -1505,7 +1505,7 @@ mod variable_tests {
     fn object_payloads_can_be_stored_as_json_strings() {
         let mut vm = ScriptVm::new();
         let mut host = TestHost;
-        let json = r#"{ "score": 12, "enabled": true }"#;
+        let json = r#"{"score":12,"enabled":true}"#;
         let program = CompiledProgram {
             on_start: vec![
                 OpCode::LoadConst { dst: 0, val: Value::Str(json.into()) },
