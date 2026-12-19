@@ -1,4 +1,5 @@
 use crate::script_bytecode::{CompiledProgram, EventKind, OpCode, Value};
+use std::collections::HashMap;
 use glam::{Vec2, Vec3, Vec4};
 
 fn parse_components(text: &str, expected: usize) -> Option<Vec<f32>> {
@@ -322,6 +323,8 @@ pub trait EngineScriptHost {
 
 pub struct ScriptVm {
     registers: Vec<Value>,
+    /// Persistent storage shared by all events executed by this VM instance.
+    variables: HashMap<u64, Value>,
 }
 
 impl Default for ScriptVm {
@@ -334,6 +337,7 @@ impl ScriptVm {
     pub fn new() -> Self {
         Self {
             registers: vec![Value::default(); 64],
+            variables: HashMap::new(),
         }
     }
 
@@ -366,6 +370,19 @@ impl ScriptVm {
             guard += 1;
             match &ops[ip] {
                 OpCode::LoadConst { dst, val } => self.registers[*dst as usize] = val.clone(),
+                OpCode::LoadVariable { dst, id, default } => {
+                    let value = self.variables.entry(*id).or_insert_with(|| default.clone()).clone();
+                    self.registers[*dst as usize] = value;
+                }
+                OpCode::StoreVariable { id, src, refresh_registers } => {
+                    let value = self.registers[*src as usize].clone();
+                    self.variables.insert(*id, value.clone());
+                    for &register in refresh_registers {
+                        if let Some(slot) = self.registers.get_mut(register as usize) {
+                            *slot = value.clone();
+                        }
+                    }
+                }
                 OpCode::LoadTime { dst } => {
                     self.registers[*dst as usize] = Value::Float(host.time_sec());
                 }
@@ -1423,5 +1440,58 @@ impl ScriptVm {
             }
             ip += 1;
         }
+    }
+}
+
+
+#[cfg(test)]
+mod variable_tests {
+    use super::*;
+
+    struct TestHost;
+
+    impl EngineScriptHost for TestHost {
+        fn time_sec(&self) -> f32 { 0.0 }
+        fn delta_time(&self) -> f32 { 0.016 }
+        fn rotate_entity(&mut self, _slot: usize, _axis: Vec3, _angle_rad: f32) {}
+        fn apply_impulse(&mut self, _slot: usize, _impulse: Vec3) {}
+        fn set_sun_intensity(&mut self, _intensity: f32) {}
+    }
+
+    #[test]
+    fn variables_persist_between_events_and_refresh_cached_reads() {
+        let mut vm = ScriptVm::new();
+        let mut host = TestHost;
+        let program = CompiledProgram {
+            on_start: vec![
+                OpCode::LoadConst { dst: 0, val: Value::Float(42.0) },
+                OpCode::StoreVariable { id: 7, src: 0, refresh_registers: vec![1] },
+            ],
+            on_tick: vec![
+                OpCode::LoadVariable { dst: 1, id: 7, default: Value::Float(3.0) },
+            ],
+            ..Default::default()
+        };
+
+        vm.execute(&program, EventKind::OnStart, &mut host);
+        assert!(matches!(vm.variables.get(&7), Some(Value::Float(value)) if (*value - 42.0).abs() < f32::EPSILON));
+        vm.execute(&program, EventKind::OnTick, &mut host);
+        assert!(matches!(vm.registers.get(1), Some(Value::Float(value)) if (*value - 42.0).abs() < f32::EPSILON));
+    }
+
+    #[test]
+    fn object_payloads_can_be_stored_as_json_strings() {
+        let mut vm = ScriptVm::new();
+        let mut host = TestHost;
+        let json = r#"{ "score": 12, "enabled": true }"#;
+        let program = CompiledProgram {
+            on_start: vec![
+                OpCode::LoadConst { dst: 0, val: Value::Str(json.into()) },
+                OpCode::StoreVariable { id: 9, src: 0, refresh_registers: vec![] },
+            ],
+            ..Default::default()
+        };
+        vm.execute(&program, EventKind::OnStart, &mut host);
+        assert!(matches!(vm.variables.get(&9), Some(Value::Str(value)) if value == json));
     }
 }
