@@ -191,7 +191,7 @@ impl NodeCanvasState {
             .saturating_add(1);
         self.next_script_variable_id = next_id.max(minimum_next_id).max(1);
         self.object_json_drafts.clear();
-        self.sync_script_variable_nodes();
+        self.recompile_script();
     }
 
     pub fn set_shader_graph(&mut self, graph: NodeGraph<ShaderNodeKind>) {
