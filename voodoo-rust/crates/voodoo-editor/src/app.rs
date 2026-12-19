@@ -5251,7 +5251,7 @@ impl VoodooEditorApp {
 
             }
 
-            if self.show_panels && self.show_node_canvas {
+            if self.show_panels && self.show_node_canvas && !self.subscript_window.is_open {
                 // The graph dock belongs to the central editor column. Keep it
                 // out of egui's full-width bottom-panel layout so it cannot
                 // cover hierarchy or inspector content.
