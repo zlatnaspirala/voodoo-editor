@@ -15,8 +15,10 @@ fn normalize_variable_value(raw: Value, default: &Value, validate_json: bool) ->
     if validate_json {
         return match raw {
             Value::Str(json) => serde_json::from_str::<serde_json::Value>(&json)
+                .ok()
+                .filter(serde_json::Value::is_object)
                 .map(|parsed| Value::Str(parsed.to_string()))
-                .unwrap_or_else(|_| default.clone()),
+                .unwrap_or_else(|| default.clone()),
             _ => default.clone(),
         };
     }
