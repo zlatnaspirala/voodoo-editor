@@ -2055,8 +2055,13 @@ impl<'a> EngineScriptHost for AppScriptHost<'a> {
             self.controllers.cinematic.stop();
         }
         if next == ControllerKind::FirstPerson && self.controllers.active != ControllerKind::FirstPerson {
-            self.controllers.fps.feet_pos =
-                self.scene.camera.position - Vec3::Y * self.controllers.fps.eye_height;
+            // Diagnostic spawn: start the FPS character high above the scene.
+            self.physics.destroy_character();
+            self.controllers.fps.feet_pos = Vec3::new(
+                self.scene.camera.position.x,
+                100.0,
+                self.scene.camera.position.z,
+            );
             self.controllers.fps.vel = Vec3::ZERO;
             self.controllers.fps.grounded = false;
             self.controllers.fps.bob_phase = 0.0;
@@ -2076,8 +2081,18 @@ impl<'a> EngineScriptHost for AppScriptHost<'a> {
             self.controllers.cinematic.stop();
         }
 
-        // Preserve the current view when entering a movement controller.
-        if matches!(next, ControllerKind::FirstPerson | ControllerKind::FlyMachine) {
+        // Start FPS at a known elevated world position for the ground-collision test.
+        if next == ControllerKind::FirstPerson && self.controllers.active != ControllerKind::FirstPerson {
+            self.physics.destroy_character();
+            self.controllers.fps.feet_pos = Vec3::new(
+                self.scene.camera.position.x,
+                100.0,
+                self.scene.camera.position.z,
+            );
+            self.controllers.fps.vel = Vec3::ZERO;
+            self.controllers.fps.grounded = false;
+            self.controllers.fps.bob_phase = 0.0;
+        } else if next == ControllerKind::FlyMachine {
             self.controllers.fps.feet_pos =
                 self.scene.camera.position - Vec3::Y * self.controllers.fps.eye_height;
             self.controllers.fps.vel = Vec3::ZERO;
