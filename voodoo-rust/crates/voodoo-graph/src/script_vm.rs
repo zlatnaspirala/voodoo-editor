@@ -374,8 +374,25 @@ impl ScriptVm {
                     let value = self.variables.entry(*id).or_insert_with(|| default.clone()).clone();
                     self.registers[*dst as usize] = value;
                 }
-                OpCode::StoreVariable { id, src, refresh_registers } => {
-                    let value = self.registers[*src as usize].clone();
+                OpCode::StoreVariable { id, src, default, validate_json, refresh_registers } => {
+                    let raw = self.registers[*src as usize].clone();
+                    let value = if *validate_json {
+                        match raw {
+                            Value::Str(json) => serde_json::from_str::<serde_json::Value>(&json)
+                                .map(|parsed| Value::Str(parsed.to_string()))
+                                .unwrap_or_else(|_| default.clone()),
+                            _ => default.clone(),
+                        }
+                    } else {
+                        match default {
+                            Value::Float(_) => Value::Float(raw.as_f32()),
+                            Value::Bool(_) => Value::Bool(raw.as_bool()),
+                            Value::Str(_) => Value::Str(raw.as_str()),
+                            Value::Vec2(_) => Value::Vec2(raw.as_vec2()),
+                            Value::Vec3(_) => Value::Vec3(raw.as_vec3()),
+                            Value::Vec4(_) => Value::Vec4(raw.as_vec4()),
+                        }
+                    };
                     self.variables.insert(*id, value.clone());
                     for &register in refresh_registers {
                         if let Some(slot) = self.registers.get_mut(register as usize) {
@@ -1465,7 +1482,7 @@ mod variable_tests {
         let program = CompiledProgram {
             on_start: vec![
                 OpCode::LoadConst { dst: 0, val: Value::Float(42.0) },
-                OpCode::StoreVariable { id: 7, src: 0, refresh_registers: vec![1] },
+                OpCode::StoreVariable { id: 7, src: 0, default: Value::Float(3.0), validate_json: false, refresh_registers: vec![1] },
             ],
             on_tick: vec![
                 OpCode::LoadVariable { dst: 1, id: 7, default: Value::Float(3.0) },
@@ -1487,7 +1504,7 @@ mod variable_tests {
         let program = CompiledProgram {
             on_start: vec![
                 OpCode::LoadConst { dst: 0, val: Value::Str(json.into()) },
-                OpCode::StoreVariable { id: 9, src: 0, refresh_registers: vec![] },
+                OpCode::StoreVariable { id: 9, src: 0, default: Value::Str("{}".into()), validate_json: true, refresh_registers: vec![] },
             ],
             ..Default::default()
         };
