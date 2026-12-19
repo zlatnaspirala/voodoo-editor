@@ -105,7 +105,7 @@ pub enum OpCode {
     /// Read a project-scoped VM variable into a register.
     LoadVariable { dst: u16, id: u64, default: Value },
     /// Write a register to a project-scoped VM variable and refresh cached reads.
-    StoreVariable { id: u64, src: u16, refresh_registers: Vec<u16> },
+    StoreVariable { id: u64, src: u16, default: Value, validate_json: bool, refresh_registers: Vec<u16> },
     LoadTime { dst: u16 },
     LoadDeltaTime { dst: u16 },
 
