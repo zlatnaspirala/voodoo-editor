@@ -3857,6 +3857,12 @@ impl VoodooEditorApp {
             app.physics.add_body(cube, tr, cube_body.clone());
             app.entity_primitives.insert(cube, SavedPrimitiveKind::Box);
             app.entity_physics_desc.insert(cube, cube_body);
+            let cube_script = SubScriptData::new(&format!("Monolith_{i}"), false);
+            if let Ok(program) = compile_visual_script(&cube_script.graph) {
+                app.entity_compiled_sub_scripts.insert(cube, program);
+                app.entity_sub_script_vms.insert(cube, ScriptVm::new());
+            }
+            app.entity_sub_scripts.insert(cube, cube_script);
         }
 
         let ground_tr = Transform::from_position(Vec3::new(0.0, -0.2, 0.0));
@@ -4029,12 +4035,17 @@ impl VoodooEditorApp {
             clip.sample(self.scene.time_sec, &mut self.scene.transforms, node_entities);
         }
 
-        // 1. Physics & Visual Scripting VM tick
-        self.physics.step_and_sync_into(
-            dt,
-            &mut self.scene.transforms,
-            &mut self.collision_events_scratch,
-        );
+        // Physics simulation is a runtime operation: keep all bodies registered
+        // while editing, but only advance the world while the VM is in Play mode.
+        if self.node_canvas.script_running {
+            self.physics.step_and_sync_into(
+                dt,
+                &mut self.scene.transforms,
+                &mut self.collision_events_scratch,
+            );
+        } else {
+            self.collision_events_scratch.clear();
+        }
         let incoming_net = self.net.poll_packets();
         {
             let (scene, physics, renderer) =
@@ -4155,7 +4166,10 @@ impl VoodooEditorApp {
 
         // The FPS character is physics-owned: create it lazily on activation and
         // destroy it immediately when another camera controller becomes active.
-        if self.controllers.active != ControllerKind::FirstPerson && self.physics.has_character() {
+        if (self.controllers.active != ControllerKind::FirstPerson
+            || !self.node_canvas.script_running)
+            && self.physics.has_character()
+        {
             self.physics.destroy_character();
         }
 
@@ -4172,58 +4186,61 @@ impl VoodooEditorApp {
             }
             ControllerKind::FirstPerson => {
                 self.scene.camera.projection = ProjectionMode::Perspective;
-                if !self.physics.has_character() {
-                    let _ = self.physics.create_character(
-                        self.controllers.fps.feet_pos,
-                        self.controllers.fps.radius,
-                        0.55, // 1.8 m total height with a 0.35 m capsule radius.
-                    );
-                }
-                self.controllers.fps.step(dt, self.controllers.orbit.yaw, &self.keys);
-                if let Some(character) = self.physics.move_character(self.controllers.fps.vel, dt) {
-                    self.controllers.fps.feet_pos = character.position;
-                    self.controllers.fps.vel = character.velocity;
-                    self.controllers.fps.grounded = character.grounded;
-                }
-
-                // Keep the scene's player/controller entity attached to the physics-owned
-                // FPS character. The camera is only the eye; the entity root is the body.
-                // Resolve the same controller entity used by third-person mode, falling
-                // back to the current hierarchy selection for simple editor scenes.
-                if let Some(player_eid) = self
-                    .entity_sub_scripts
-                    .iter()
-                    .find(|(_, script)| script.is_controller)
-                    .map(|(eid, _)| *eid)
-                    .or(self.hierarchy.selected_entity)
-                {
-                    // Parent world matrices must be current before converting the
-                    // character's world-space feet position into the player's local space.
-                    self.scene.transforms.propagate();
-                    let feet_world = self.controllers.fps.feet_pos;
-                    let feet_local = self
-                        .scene
-                        .transforms
-                        .parent(player_eid)
-                        .and_then(|parent| self.scene.transforms.world(parent))
-                        .map(|parent_world| {
-                            parent_world.inverse().transform_point3(feet_world)
-                        })
-                        .unwrap_or(feet_world);
-                    if let Some(mut player_transform) =
-                        self.scene.transforms.local(player_eid)
-                    {
-                        player_transform.translation = feet_local;
-                        self.scene
-                            .transforms
-                            .set_local(player_eid, player_transform);
-                        // Propagate immediately so every child of the player root follows
-                        // this frame's collision-resolved character position.
-                        self.scene.transforms.propagate();
+                if self.node_canvas.script_running {
+                    if !self.physics.has_character() {
+                        let _ = self.physics.create_character(
+                            self.controllers.fps.feet_pos,
+                            self.controllers.fps.radius,
+                            0.55, // 1.8 m total height with a 0.35 m capsule radius.
+                        );
                     }
+                    self.controllers.fps.step(dt, self.controllers.orbit.yaw, &self.keys);
                 }
+                if self.node_canvas.script_running {
+                    if let Some(character) = self.physics.move_character(self.controllers.fps.vel, dt) {
+                        self.controllers.fps.feet_pos = character.position;
+                        self.controllers.fps.vel = character.velocity;
+                        self.controllers.fps.grounded = character.grounded;
+                    }
 
-                self.controllers.fps.update_bob(dt);
+                    // Keep the scene's player/controller entity attached to the physics-owned
+                    // FPS character. The camera is only the eye; the entity root is the body.
+                    // Resolve the same controller entity used by third-person mode, falling
+                    // back to the current hierarchy selection for simple editor scenes.
+                    if let Some(player_eid) = self
+                        .entity_sub_scripts
+                        .iter()
+                        .find(|(_, script)| script.is_controller)
+                        .map(|(eid, _)| *eid)
+                        .or(self.hierarchy.selected_entity)
+                    {
+                        // Parent world matrices must be current before converting the
+                        // character's world-space feet position into the player's local space.
+                        self.scene.transforms.propagate();
+                        let feet_world = self.controllers.fps.feet_pos;
+                        let feet_local = self
+                            .scene
+                            .transforms
+                            .parent(player_eid)
+                            .and_then(|parent| self.scene.transforms.world(parent))
+                            .map(|parent_world| {
+                                parent_world.inverse().transform_point3(feet_world)
+                            })
+                            .unwrap_or(feet_world);
+                        if let Some(mut player_transform) =
+                            self.scene.transforms.local(player_eid)
+                        {
+                            player_transform.translation = feet_local;
+                            self.scene
+                                .transforms
+                                .set_local(player_eid, player_transform);
+                            // Propagate immediately so every child of the player root follows
+                            // this frame's collision-resolved character position.
+                            self.scene.transforms.propagate();
+                        }
+                    }
+                    self.controllers.fps.update_bob(dt);
+                }
                 let dir = Vec3::new(self.controllers.orbit.pitch.cos() * self.controllers.orbit.yaw.sin(), self.controllers.orbit.pitch.sin(),
                     self.controllers.orbit.pitch.cos() * self.controllers.orbit.yaw.cos()).normalize();
                 self.scene.camera.position = self.controllers.fps.eye_position();
@@ -6675,6 +6692,22 @@ impl VoodooEditorApp {
                 let eid = self.scene.spawn_entity(format!("Cube_{idx}"), tr, None);
                 self.scene.attach_mesh(eid, mesh, mat, b.bounds);
                 self.entity_primitives.insert(eid, SavedPrimitiveKind::Box);
+                let body = BodyDesc {
+                    shape: BodyShape::Box {
+                        half_extents: Vec3::splat(0.75),
+                    },
+                    motion: MotionType::Dynamic,
+                    mass: 1.0,
+                    restitution: 0.3,
+                };
+                self.physics.add_body(eid, tr, body.clone());
+                self.entity_physics_desc.insert(eid, body);
+                let sub_script = SubScriptData::new(&format!("Cube_{idx}"), false);
+                if let Ok(program) = compile_visual_script(&sub_script.graph) {
+                    self.entity_compiled_sub_scripts.insert(eid, program);
+                    self.entity_sub_script_vms.insert(eid, ScriptVm::new());
+                }
+                self.entity_sub_scripts.insert(eid, sub_script);
                 self.hierarchy.selected_entity = Some(eid);
             }
             PendingSpawnKind::Sphere => {
