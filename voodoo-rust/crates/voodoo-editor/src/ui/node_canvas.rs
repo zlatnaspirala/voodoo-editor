@@ -284,7 +284,11 @@ impl NodeCanvasState {
             }
         });
 
-        let cur_name = script_node_spec(self.add_script_kind).0;
+        let cur_name = match self.add_script_kind {
+            ScriptNodeKind::GetVariable(id) => self.script_variables.iter().find(|variable| variable.id == id).map(|variable| format!("Get {}", variable.name)).unwrap_or_else(|| "Get Missing Variable".into()),
+            ScriptNodeKind::SetVariable(id) => self.script_variables.iter().find(|variable| variable.id == id).map(|variable| format!("Set {}", variable.name)).unwrap_or_else(|| "Set Missing Variable".into()),
+            kind => script_node_spec(kind).0.to_owned(),
+        };
         egui::ComboBox::from_id_salt(if allow_vm_controls {
             "add_script_node_cb"
         } else {
@@ -301,15 +305,25 @@ impl NodeCanvasState {
                 let (name, _, _) = script_node_spec(kind);
                 ui.selectable_value(&mut self.add_script_kind, kind, name);
             }
+            if allow_vm_controls && matches!(self.script_category, ScriptNodeCategory::All | ScriptNodeCategory::Variables) {
+                for variable in &self.script_variables {
+                    ui.selectable_value(&mut self.add_script_kind, ScriptNodeKind::GetVariable(variable.id), format!("Get {}", variable.name));
+                    ui.selectable_value(&mut self.add_script_kind, ScriptNodeKind::SetVariable(variable.id), format!("Set {}", variable.name));
+                }
+            }
         });
 
         if ui.button("+ Add Node").clicked() {
             let offset = self.script_graph.nodes.len() as f32 * 24.0;
-            add_script_node(
-                &mut self.script_graph,
-                self.add_script_kind,
-                [200.0 + (offset % 320.0), 60.0 + (offset % 180.0)],
-            );
+            let pos = [200.0 + (offset % 320.0), 60.0 + (offset % 180.0)];
+            match self.add_script_kind {
+                ScriptNodeKind::GetVariable(id) | ScriptNodeKind::SetVariable(id) => {
+                    if let Some(variable) = self.script_variables.iter().find(|variable| variable.id == id).cloned() {
+                        add_script_variable_nodes(&mut self.script_graph, &variable, pos);
+                    }
+                }
+                kind => { add_script_node(&mut self.script_graph, kind, pos); }
+            }
             self.recompile_script();
             self.modified = true;
         }
