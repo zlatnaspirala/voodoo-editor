@@ -610,7 +610,7 @@ impl NodeCanvasState {
                         ui.horizontal(|ui| {
                             if ui.add(
                                 egui::TextEdit::singleline(&mut variable.name)
-                                    .desired_width(105.0)
+                                    .desired_width(78.0)
                                     .hint_text("Variable name"),
                             ).changed() {
                                 changed = true;
@@ -623,7 +623,7 @@ impl NodeCanvasState {
                             };
                             egui::ComboBox::from_id_salt(("script_variable_type", variable.id))
                                 .selected_text(type_label)
-                                .width(88.0)
+                                .width(68.0)
                                 .show_ui(ui, |ui| {
                                     for (ty, label) in [
                                         (ScriptVariableType::Number, "Number"),
