@@ -682,7 +682,7 @@ impl SubScriptWindowState {
                     // Mass & Restitution
                     ui.horizontal(|ui| {
                         ui.label("Mass:");
-                        if ui.add(egui::DragValue::new(&mut desc.mass).speed(0.1).range(0.1..=100.0)).changed() {
+                        if ui.add(egui::DragValue::new(&mut desc.mass).speed(0.1).range(0.0..=100.0)).changed() {
                             self.is_saved = false;
                             self.save_status = "Unsaved Changes".into();
                         }
