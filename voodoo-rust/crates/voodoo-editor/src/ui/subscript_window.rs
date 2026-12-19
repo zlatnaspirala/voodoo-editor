@@ -572,10 +572,11 @@ impl SubScriptWindowState {
                         BodyShape::Box { .. } => 0,
                         BodyShape::ConvexHull { .. } => 1, // Cylinder
                         BodyShape::Sphere { .. } => 2,
-                        _ => 0,
+                        BodyShape::Plane { .. } => 3,
+                        BodyShape::TriangleMesh { .. } => 0,
                     };
 
-                    let shape_labels = ["Cube / Box", "Cylinder", "Sphere"];
+                    let shape_labels = ["Cube / Box", "Cylinder", "Sphere", "Plane"];
                     let mut shape_changed = false;
                     ui.horizontal(|ui| {
                         ui.label("Shape:");
@@ -616,6 +617,12 @@ impl SubScriptWindowState {
                             2 => BodyShape::Sphere {
                                 radius: (scale.x.max(scale.y).max(scale.z) * 0.85).max(0.2),
                             },
+                            3 => {
+                                desc.motion = MotionType::Static;
+                                BodyShape::Plane {
+                                    half_extents: Vec2::new((scale.x * 5.0).max(1.0), (scale.z * 5.0).max(1.0)),
+                                }
+                            }
                             _ => desc.shape.clone(),
                         };
 
@@ -636,6 +643,7 @@ impl SubScriptWindowState {
                     ui.horizontal(|ui| {
                         ui.label("Motion:");
                         egui::ComboBox::from_id_salt(format!("phys_motion_{:?}", target_eid))
+                            .enabled(!matches!(&desc.shape, BodyShape::Plane { .. } | BodyShape::TriangleMesh { .. }))
                             .selected_text(motion_labels[motion_choice])
                             .show_ui(ui, |ui| {
                                 for (idx, label) in motion_labels.iter().enumerate() {

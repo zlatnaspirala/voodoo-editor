@@ -1,4 +1,4 @@
-use glam::{Quat, Vec3};
+use glam::{Quat, Vec2, Vec3};
 use voodoo_core::{EntityId, Transform, TransformPool};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -49,6 +49,8 @@ pub enum BodyShape {
         vertices: Vec<[f32; 3]>,
         indices: Vec<u32>,
     },
+    /// Finite ground plane in local XZ space. Plane colliders are static.
+    Plane { half_extents: Vec2 },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -280,6 +282,10 @@ impl PhysicsWorld {
     }
 
     pub fn add_body(&mut self, entity: EntityId, transform: Transform, desc: BodyDesc) -> u32 {
+        // Plane and triangle-mesh colliders are static geometry in Jolt.
+        let body_motion = if matches!(&desc.shape, BodyShape::Plane { .. } | BodyShape::TriangleMesh { .. }) {
+            MotionType::Static
+        } else { desc.motion };
         #[cfg(feature = "jolt-cpp")]
         let bid = unsafe {
             match &desc.shape {
@@ -331,17 +337,34 @@ impl PhysicsWorld {
                     vertices.len() as u32,
                     indices.as_ptr(),
                     indices.len() as u32,
-                    transform.translation.x,
-                    transform.translation.y,
-                    transform.translation.z,
+                    transform.translation.x, transform.translation.y, transform.translation.z,
+                    transform.rotation.x, transform.rotation.y, transform.rotation.z, transform.rotation.w,
                 ),
+                BodyShape::Plane { half_extents } => {
+                    let hx = half_extents.x * transform.scale.x.abs();
+                    let hz = half_extents.y * transform.scale.z.abs();
+                    let vertices = [-hx, 0.0, -hz, hx, 0.0, -hz, hx, 0.0, hz, -hx, 0.0, hz];
+                    let indices = [0_u32, 2, 1, 0, 3, 2];
+                    crate::ffi::voodoo_jolt_add_mesh(
+                        self.jolt_ptr, vertices.as_ptr(), 4, indices.as_ptr(), 6,
+                        transform.translation.x, transform.translation.y, transform.translation.z,
+                        transform.rotation.x, transform.rotation.y, transform.rotation.z, transform.rotation.w,
+                    )
+                },
             }
         };
 
         #[cfg(not(feature = "jolt-cpp"))]
         let bid = {
-            if desc.motion == MotionType::Static {
-                if let BodyShape::TriangleMesh { vertices, indices } = &desc.shape {
+            if body_motion == MotionType::Static {
+                if let BodyShape::Plane { half_extents } = &desc.shape {
+                    let hx = half_extents.x * transform.scale.x.abs();
+                    let hz = half_extents.y * transform.scale.z.abs();
+                    let corners = [Vec3::new(-hx, 0.0, -hz), Vec3::new(hx, 0.0, -hz), Vec3::new(hx, 0.0, hz), Vec3::new(-hx, 0.0, hz)]
+                        .map(|p| transform.rotation * p + transform.translation);
+                    self.fallback_terrain_tris.push(FallbackTerrainTri { entity, a: corners[0], b: corners[2], c: corners[1] });
+                    self.fallback_terrain_tris.push(FallbackTerrainTri { entity, a: corners[0], b: corners[3], c: corners[2] });
+                } else if let BodyShape::TriangleMesh { vertices, indices } = &desc.shape {
                     for tri in indices.chunks_exact(3) {
                         if let (Some(&a), Some(&b), Some(&c)) = (
                             vertices.get(tri[0] as usize),
@@ -376,7 +399,7 @@ impl PhysicsWorld {
             self.fallback_bodies.push(FallbackBody {
                 entity,
                 shape: desc.shape,
-                motion: desc.motion,
+                motion: body_motion,
                 mass: desc.mass.max(0.01),
                 restitution: desc.restitution,
                 pos: transform.translation,
@@ -390,7 +413,7 @@ impl PhysicsWorld {
         rebuild_terrain_grid(&self.fallback_terrain_tris, &mut self.fallback_terrain_grid);
         self.body_to_entity.insert(bid, entity);
         self.entity_to_body.insert(entity, bid);
-        self.entity_motions.insert(entity, desc.motion);
+        self.entity_motions.insert(entity, body_motion);
         bid
     }
 
@@ -709,6 +732,7 @@ impl PhysicsWorld {
                             .map(|p| p[1].abs())
                             .fold(0.5_f32, f32::max),
                         BodyShape::TriangleMesh { .. } => 0.5,
+                        BodyShape::Plane { .. } => 0.0,
                     };
                     let min_y = support_y + half_h;
                     if body.pos.y < min_y {

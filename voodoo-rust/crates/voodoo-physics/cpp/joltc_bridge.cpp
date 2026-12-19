@@ -264,7 +264,11 @@ uint32_t voodoo_jolt_add_mesh(
     uint32_t index_count,
     float px,
     float py,
-    float pz
+    float pz,
+    float qx,
+    float qy,
+    float qz,
+    float qw
 ) {
     if (!world || !vertices_xyz || !indices || vertex_count < 3 || index_count < 3) return 0;
     auto& bi = world->physics.GetBodyInterface();
@@ -284,7 +288,7 @@ uint32_t voodoo_jolt_add_mesh(
     auto result = shape_settings.Create();
     if (!result.IsValid()) return 0;
 
-    JPH::BodyCreationSettings bcs(result.Get(), JPH::RVec3(px, py, pz), JPH::Quat::sIdentity(), JPH::EMotionType::Static, Layers::NON_MOVING);
+    JPH::BodyCreationSettings bcs(result.Get(), JPH::RVec3(px, py, pz), JPH::Quat(qx, qy, qz, qw), JPH::EMotionType::Static, Layers::NON_MOVING);
     JPH::BodyID bid = bi.CreateAndAddBody(bcs, JPH::EActivation::DontActivate);
     world->tracked_bodies.push_back(bid);
     return bid.GetIndexAndSequenceNumber();

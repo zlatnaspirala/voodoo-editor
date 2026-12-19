@@ -52,7 +52,11 @@ uint32_t voodoo_jolt_add_mesh(
     uint32_t index_count,
     float px,
     float py,
-    float pz
+    float pz,
+    float qx,
+    float qy,
+    float qz,
+    float qw
 );
 void voodoo_jolt_apply_impulse(VoodooJoltWorld* world, uint32_t body_id, float ix, float iy, float iz);
 void voodoo_jolt_set_motion_type(VoodooJoltWorld* world, uint32_t body_id, uint8_t motion_type);

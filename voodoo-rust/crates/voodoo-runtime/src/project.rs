@@ -178,7 +178,7 @@ pub struct SavedMeshSlot {
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct SavedPhysics {
-    /// 0 = Box, 1 = Sphere
+    /// 0 = Box, 1 = Sphere, 2 = finite Plane
     pub shape_kind: u8,
     pub half_extents: [f32; 3],
     pub radius: f32,

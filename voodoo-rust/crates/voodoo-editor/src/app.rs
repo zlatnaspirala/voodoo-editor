@@ -13,7 +13,7 @@ use crate::ui::hierarchy::{HierarchyUiState, PendingSpawnKind};
 use crate::ui::node_canvas::{GraphEditorTab, NodeCanvasState};
 use crate::ui::subscript_window::SubScriptWindowState;
 use crate::ui::viewport::draw_render_debugger;
-use glam::{EulerRot, Mat4, Quat, Vec3};
+use glam::{EulerRot, Mat4, Quat, Vec2, Vec3};
 use voodoo_runtime::{
     core as voodoo_core, gltf as voodoo_gltf, graph as voodoo_graph, net as voodoo_net,
     physics as voodoo_physics, render as voodoo_render, rhi as voodoo_rhi,
@@ -4443,7 +4443,8 @@ impl VoodooEditorApp {
                             let mut add_collider = |ui: &mut egui::Ui, name: &str, shape: BodyShape| {
                                 if ui.button(name).clicked() {
                                     let index = self.scene.entities.len();
-                                    let transform = Transform::from_position(Vec3::new(0.0, 1.5, 0.0));
+                                    let spawn_y = if name == "Plane" { 0.0 } else { 1.5 };
+                                    let transform = Transform::from_position(Vec3::new(0.0, spawn_y, 0.0));
                                     let eid = self.scene.spawn_entity(
                                         format!("Physics_{name}_{index}"), transform, None,
                                     );
@@ -4463,6 +4464,9 @@ impl VoodooEditorApp {
                             };
                             add_collider(ui, "Box", BodyShape::Box {
                                 half_extents: Vec3::splat(0.75),
+                            });
+                            add_collider(ui, "Plane", BodyShape::Plane {
+                                half_extents: Vec2::splat(10.0),
                             });
                             add_collider(ui, "Sphere", BodyShape::Sphere { radius: 0.75 });
                             add_collider(ui, "Pyramid (convex)", BodyShape::ConvexHull {
@@ -7073,6 +7077,7 @@ impl VoodooEditorApp {
                 let (shape_kind, half_extents, radius) = match desc.shape {
                     BodyShape::Sphere { radius } => (1, [radius; 3], radius),
                     BodyShape::Box { half_extents } => (0, half_extents.to_array(), 0.75),
+                    BodyShape::Plane { half_extents } => (2, [half_extents.x, 0.0, half_extents.y], 0.0),
                     _ => (0, [0.75; 3], 0.75),
                 };
                 let motion = match self.physics.motion_type(eid).unwrap_or(desc.motion) {
@@ -7436,12 +7441,10 @@ impl VoodooEditorApp {
             }
 
             if let Some(sp) = se.physics {
-                let shape = if sp.shape_kind == 1 {
-                    BodyShape::Sphere { radius: sp.radius }
-                } else {
-                    BodyShape::Box {
-                        half_extents: Vec3::from_array(sp.half_extents),
-                    }
+                let shape = match sp.shape_kind {
+                    1 => BodyShape::Sphere { radius: sp.radius },
+                    2 => BodyShape::Plane { half_extents: Vec2::new(sp.half_extents[0], sp.half_extents[2]) },
+                    _ => BodyShape::Box { half_extents: Vec3::from_array(sp.half_extents) },
                 };
                 let motion = match sp.motion {
                     0 => MotionType::Static,

@@ -77,6 +77,10 @@ unsafe extern "C" {
         px: f32,
         py: f32,
         pz: f32,
+        qx: f32,
+        qy: f32,
+        qz: f32,
+        qw: f32,
     ) -> u32;
     pub fn voodoo_jolt_apply_impulse(
         world: *mut VoodooJoltWorld,
