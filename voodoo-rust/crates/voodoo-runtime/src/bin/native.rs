@@ -5,7 +5,7 @@ use glam::{EulerRot,Mat4,Quat,Vec3};
 use voodoo_core::{EntityId,ProjectionMode,Scene,Transform};
 use voodoo_runtime::physics::{BodyDesc,BodyShape,CollisionEvent,MotionType,PhysicsWorld};
 use voodoo_gltf::{PbrMaterialAsset,PbrMaterialTextureSet,SceneImport,create_box,create_icosphere,create_named_geometry,create_plane,load_glb_bytes,load_obj_bytes,load_ply_bytes};
-use voodoo_graph::{CompiledProgram,EngineScriptHost,ScriptVm,compile_visual_script_with_variables};
+use voodoo_graph::{CompiledProgram,EngineScriptHost,ScriptVm,compile_visual_script,compile_visual_script_with_variables};
 use voodoo_render::VoodooRenderer;
 use voodoo_render::texture_atlas::{AtlasImage,build_texture_atlas};
 use voodoo_rhi::RhiDevice;
