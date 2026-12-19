@@ -164,18 +164,19 @@ pub fn add_script_variable_nodes(
     pos: [f32; 2],
 ) -> (NodeId, NodeId) {
     let (pin_type, default_value) = script_variable_pin(variable);
+    let value_pin_name = if variable.ty == ScriptVariableType::Object { "json" } else { "value" };
     let get_id = graph.add_node(
         format!("Get {}", variable.name),
         ScriptNodeKind::GetVariable(variable.id),
         pos,
         vec![],
-        vec![PinDef::output("value", pin_type)],
+        vec![PinDef::output(value_pin_name, pin_type)],
     );
     let set_id = graph.add_node(
         format!("Set {}", variable.name),
         ScriptNodeKind::SetVariable(variable.id),
         [pos[0] + 250.0, pos[1]],
-        vec![PinDef::input_exec("exec"), PinDef::input("value", pin_type, default_value)],
+        vec![PinDef::input_exec("exec"), PinDef::input(value_pin_name, pin_type, default_value)],
         vec![PinDef::output("exec", PinType::Exec)],
     );
     (get_id, set_id)
