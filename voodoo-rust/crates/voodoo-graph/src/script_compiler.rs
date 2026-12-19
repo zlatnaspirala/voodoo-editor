@@ -138,6 +138,48 @@ impl ScriptVariable {
     }
 }
 
+/// Returns the typed value pin used by Get/Set nodes for a project variable.
+/// Object variables are represented as JSON text on a String pin, avoiding unsafe casts.
+pub fn script_variable_pin(variable: &ScriptVariable) -> (PinType, PinDefault) {
+    match (&variable.ty, &variable.default_value) {
+        (ScriptVariableType::Number, ScriptValue::Number(value)) => {
+            let value = if value.is_finite() { *value as f32 } else { 0.0 };
+            (PinType::Float, PinDefault::Float(value))
+        }
+        (ScriptVariableType::Boolean, ScriptValue::Boolean(value)) => (PinType::Bool, PinDefault::Bool(*value)),
+        (ScriptVariableType::String, ScriptValue::String(value)) => (PinType::String, PinDefault::String(value.clone())),
+        (ScriptVariableType::Object, value) => {
+            let json = serde_json::to_string(value).unwrap_or_else(|_| "{}".into());
+            (PinType::String, PinDefault::String(json))
+        }
+        _ => (PinType::Float, PinDefault::Float(0.0)),
+    }
+}
+
+/// Adds a stable-ID Get/Set pair. Repeated propagation creates another pair without
+/// changing or disconnecting existing graph nodes.
+pub fn add_script_variable_nodes(
+    graph: &mut NodeGraph<ScriptNodeKind>,
+    variable: &ScriptVariable,
+    pos: [f32; 2],
+) -> (NodeId, NodeId) {
+    let (pin_type, default_value) = script_variable_pin(variable);
+    let get_id = graph.add_node(
+        format!("Get {}", variable.name),
+        ScriptNodeKind::GetVariable(variable.id),
+        pos,
+        vec![],
+        vec![PinDef::output("value", pin_type)],
+    );
+    let set_id = graph.add_node(
+        format!("Set {}", variable.name),
+        ScriptNodeKind::SetVariable(variable.id),
+        [pos[0] + 250.0, pos[1]],
+        vec![PinDef::input_exec("exec"), PinDef::input("value", pin_type, default_value)],
+        vec![PinDef::output("exec", PinType::Exec)],
+    );
+    (get_id, set_id)
+}
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ScriptNodeKind {
     /// Editor-only annotation; ignored by the VM compiler.
