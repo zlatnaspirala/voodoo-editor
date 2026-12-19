@@ -400,7 +400,7 @@ impl PhysicsWorld {
                 entity,
                 shape: desc.shape,
                 motion: body_motion,
-                mass: desc.mass.max(0.01),
+                mass: desc.mass,
                 restitution: desc.restitution,
                 pos: transform.translation,
                 rot: transform.rotation,
