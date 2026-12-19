@@ -30,6 +30,7 @@ impl ScriptNodeCategory {
             Self::Transform => "Transform (Pos/Rot/Scale)",
             Self::MathAndVector => "Math & Vector",
             Self::Conversions => "Conversions & Parsing",
+            Self::Variables => "Variables",
             Self::Flow => "Logic & Flow",
             Self::VertexAnimAndPhysics => "VertexAnim & Physics",
             Self::RenderAndNet => "Render & Net",
@@ -47,6 +48,7 @@ impl ScriptNodeCategory {
             Self::Transform,
             Self::MathAndVector,
             Self::Conversions,
+            Self::Variables,
             Self::Flow,
             Self::VertexAnimAndPhysics,
             Self::RenderAndNet,
@@ -155,6 +157,10 @@ pub enum ScriptNodeKind {
     ConstBvhAsset,
     Time,
     DeltaTime,
+
+    // Project-level VM Variables (stable project variable IDs)
+    GetVariable(u64),
+    SetVariable(u64),
 
     // Scene Object Getters
     GetSceneObject,
@@ -465,6 +471,8 @@ pub fn script_node_category(kind: ScriptNodeKind) -> ScriptNodeCategory {
         | ScriptNodeKind::FetchUrl
         | ScriptNodeKind::GetHttpResponse => ScriptNodeCategory::RenderAndNet,
 
+        ScriptNodeKind::GetVariable(_) | ScriptNodeKind::SetVariable(_) => ScriptNodeCategory::Variables,
+
         ScriptNodeKind::Comment => ScriptNodeCategory::Comments,
 
         ScriptNodeKind::Event(EventKind::OnUiClick)
@@ -655,6 +663,16 @@ pub fn script_node_catalog() -> &'static [ScriptNodeKind] {
 
 pub fn script_node_spec(kind: ScriptNodeKind) -> (&'static str, Vec<PinDef>, Vec<PinDef>) {
     match kind {
+        ScriptNodeKind::GetVariable(_) => (
+            "Get Variable",
+            vec![],
+            vec![PinDef::output("value", PinType::Float)],
+        ),
+        ScriptNodeKind::SetVariable(_) => (
+            "Set Variable",
+            vec![PinDef::input_exec("exec"), PinDef::input("value", PinType::Float, PinDefault::Float(0.0))],
+            vec![PinDef::output("exec", PinType::Exec)],
+        ),
         ScriptNodeKind::Comment => (
             "Comment",
             vec![PinDef::input(
