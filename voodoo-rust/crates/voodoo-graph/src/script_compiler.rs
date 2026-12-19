@@ -3977,3 +3977,52 @@ mod script_variable_model_tests {
         assert_eq!(variable.default_value, ScriptValue::Object(BTreeMap::new()));
     }
 }
+
+
+#[cfg(test)]
+mod script_variable_compiler_tests {
+    use super::*;
+
+    #[test]
+    fn propagated_nodes_compile_with_stable_variable_ids_and_defaults() {
+        let variable = ScriptVariable {
+            id: 101,
+            name: "score".into(),
+            ty: ScriptVariableType::Number,
+            default_value: ScriptValue::Number(12.5),
+        };
+        let mut graph = NodeGraph::new();
+        let start = add_script_node(&mut graph, ScriptNodeKind::Event(EventKind::OnStart), [0.0, 0.0]);
+        let (get_id, set_id) = add_script_variable_nodes(&mut graph, &variable, [200.0, 0.0]);
+        graph.connect(start, 0, set_id, 0).expect("connect Set Variable to OnStart");
+
+        let program = compile_visual_script_with_variables(&graph, &[variable])
+            .expect("compile project variables");
+        assert!(program.on_start.iter().any(|op| matches!(
+            op,
+            OpCode::LoadVariable { id: 101, default: Value::Float(value), .. }
+                if (*value - 12.5).abs() < 1e-5
+        )));
+        assert!(program.on_start.iter().any(|op| matches!(
+            op,
+            OpCode::StoreVariable { id: 101, refresh_registers, .. }
+                if refresh_registers.contains(&0) || !refresh_registers.is_empty()
+        )));
+        assert!(graph.node(get_id).is_some());
+    }
+
+    #[test]
+    fn object_variable_nodes_use_json_string_pins() {
+        let variable = ScriptVariable {
+            id: 202,
+            name: "settings".into(),
+            ty: ScriptVariableType::Object,
+            default_value: ScriptValue::Object(BTreeMap::from([
+                ("enabled".into(), ScriptValue::Boolean(true)),
+            ])),
+        };
+        let (pin_type, default) = script_variable_pin(&variable);
+        assert_eq!(pin_type, PinType::String);
+        assert!(matches!(default, PinDefault::String(ref json) if json.contains("\"enabled\":true")));
+    }
+}
