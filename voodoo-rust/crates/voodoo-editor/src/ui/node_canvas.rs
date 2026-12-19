@@ -2,10 +2,11 @@ use crate::assets::{AssetEntry, AssetKind, AssetRegistry};
 use egui::{Color32, Pos2, Rect, Stroke, Vec2};
 use std::collections::HashMap;
 use voodoo_graph::{
-    CompiledProgram, NodeGraph, NodeId, PinDefault, PinType, ScriptNodeCategory, ScriptNodeKind,
+    CompiledProgram, NodeGraph, NodeId, PinDef, PinDefault, PinType, ScriptNodeCategory, ScriptNodeKind,
     ScriptValue, ScriptVariable, ScriptVariableType,
     ShaderNodeKind, WgslValidationReport, add_script_node, add_shader_node,
-    compile_shader_graph_wgsl, compile_visual_script, default_material_shader_graph,
+    add_script_variable_nodes, compile_shader_graph_wgsl, compile_visual_script,
+    compile_visual_script_with_variables, default_material_shader_graph, script_variable_pin,
     demo_shader_graph, demo_visual_script,
     script_node_catalog, script_node_category, script_node_spec, shader_node_catalog,
     shader_node_spec, validate_wgsl,
@@ -190,6 +191,7 @@ impl NodeCanvasState {
             .saturating_add(1);
         self.next_script_variable_id = next_id.max(minimum_next_id).max(1);
         self.object_json_drafts.clear();
+        self.sync_script_variable_nodes();
     }
 
     pub fn set_shader_graph(&mut self, graph: NodeGraph<ShaderNodeKind>) {
@@ -213,8 +215,34 @@ impl NodeCanvasState {
         }
     }
 
+    fn sync_script_variable_nodes(&mut self) {
+        for node in &mut self.script_graph.nodes {
+            match node.kind {
+                ScriptNodeKind::GetVariable(id) => {
+                    if let Some(variable) = self.script_variables.iter().find(|variable| variable.id == id) {
+                        let (pin_type, _) = script_variable_pin(variable);
+                        node.title = format!("Get {}", variable.name);
+                        node.outputs = vec![PinDef::output("value", pin_type)];
+                    }
+                }
+                ScriptNodeKind::SetVariable(id) => {
+                    if let Some(variable) = self.script_variables.iter().find(|variable| variable.id == id) {
+                        let (pin_type, default_value) = script_variable_pin(variable);
+                        node.title = format!("Set {}", variable.name);
+                        node.inputs = vec![
+                            PinDef::input_exec("exec"),
+                            PinDef::input("value", pin_type, default_value),
+                        ];
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
     pub fn recompile_script(&mut self) -> bool {
-        match compile_visual_script(&self.script_graph) {
+        self.sync_script_variable_nodes();
+        match compile_visual_script_with_variables(&self.script_graph, &self.script_variables) {
             Ok(prog) => {
                 self.compiled_script = prog;
                 self.script_status = "Compiled successfully".into();
@@ -547,6 +575,7 @@ impl NodeCanvasState {
         let drafts = &mut self.object_json_drafts;
         let mut changed = false;
         let mut remove_id = None;
+        let mut propagate_variables = Vec::new();
         egui::ScrollArea::vertical()
             .id_salt("visual_script_variables_panel")
             .auto_shrink([false, false])
@@ -587,6 +616,9 @@ impl NodeCanvasState {
                                         }
                                     }
                                 });
+                            if ui.small_button("Propagate").on_hover_text("Add Get and Set nodes to the main graph").clicked() {
+                                propagate_variables.push(variable.clone());
+                            }
                             if ui.small_button("×").on_hover_text("Remove variable").clicked() {
                                 remove_id = Some(variable.id);
                             }
@@ -661,7 +693,17 @@ impl NodeCanvasState {
             self.object_json_drafts.remove(&id);
             changed = true;
         }
+        for variable in propagate_variables {
+            let offset = self.script_graph.nodes.len() as f32 * 22.0;
+            add_script_variable_nodes(
+                &mut self.script_graph,
+                &variable,
+                [220.0 + (offset % 320.0), 90.0 + (offset % 180.0)],
+            );
+            changed = true;
+        }
         if changed {
+            self.recompile_script();
             self.modified = true;
         }
     }
