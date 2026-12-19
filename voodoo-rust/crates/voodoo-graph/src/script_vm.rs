@@ -11,6 +11,25 @@ fn parse_components(text: &str, expected: usize) -> Option<Vec<f32>> {
     parts.into_iter().map(|part| part.parse::<f32>().ok().filter(|v| v.is_finite())).collect()
 }
 
+fn normalize_variable_value(raw: Value, default: &Value, validate_json: bool) -> Value {
+    if validate_json {
+        return match raw {
+            Value::Str(json) => serde_json::from_str::<serde_json::Value>(&json)
+                .map(|parsed| Value::Str(parsed.to_string()))
+                .unwrap_or_else(|_| default.clone()),
+            _ => default.clone(),
+        };
+    }
+    match default {
+        Value::Float(_) => Value::Float(raw.as_f32()),
+        Value::Bool(_) => Value::Bool(raw.as_bool()),
+        Value::Str(_) => Value::Str(raw.as_str()),
+        Value::Vec2(_) => Value::Vec2(raw.as_vec2()),
+        Value::Vec3(_) => Value::Vec3(raw.as_vec3()),
+        Value::Vec4(_) => Value::Vec4(raw.as_vec4()),
+    }
+}
+
 pub trait EngineScriptHost {
     fn time_sec(&self) -> f32;
     fn delta_time(&self) -> f32;
@@ -370,29 +389,15 @@ impl ScriptVm {
             guard += 1;
             match &ops[ip] {
                 OpCode::LoadConst { dst, val } => self.registers[*dst as usize] = val.clone(),
-                OpCode::LoadVariable { dst, id, default } => {
-                    let value = self.variables.entry(*id).or_insert_with(|| default.clone()).clone();
+                OpCode::LoadVariable { dst, id, default, validate_json } => {
+                    let raw = self.variables.entry(*id).or_insert_with(|| default.clone()).clone();
+                    let value = normalize_variable_value(raw, default, *validate_json);
+                    self.variables.insert(*id, value.clone());
                     self.registers[*dst as usize] = value;
                 }
                 OpCode::StoreVariable { id, src, default, validate_json, refresh_registers } => {
                     let raw = self.registers[*src as usize].clone();
-                    let value = if *validate_json {
-                        match raw {
-                            Value::Str(json) => serde_json::from_str::<serde_json::Value>(&json)
-                                .map(|parsed| Value::Str(parsed.to_string()))
-                                .unwrap_or_else(|_| default.clone()),
-                            _ => default.clone(),
-                        }
-                    } else {
-                        match default {
-                            Value::Float(_) => Value::Float(raw.as_f32()),
-                            Value::Bool(_) => Value::Bool(raw.as_bool()),
-                            Value::Str(_) => Value::Str(raw.as_str()),
-                            Value::Vec2(_) => Value::Vec2(raw.as_vec2()),
-                            Value::Vec3(_) => Value::Vec3(raw.as_vec3()),
-                            Value::Vec4(_) => Value::Vec4(raw.as_vec4()),
-                        }
-                    };
+                    let value = normalize_variable_value(raw, default, *validate_json);
                     self.variables.insert(*id, value.clone());
                     for &register in refresh_registers {
                         if let Some(slot) = self.registers.get_mut(register as usize) {
