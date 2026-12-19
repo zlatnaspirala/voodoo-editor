@@ -103,7 +103,7 @@ impl Value {
 pub enum OpCode {
     LoadConst { dst: u16, val: Value },
     /// Read a project-scoped VM variable into a register.
-    LoadVariable { dst: u16, id: u64, default: Value },
+    LoadVariable { dst: u16, id: u64, default: Value, validate_json: bool },
     /// Write a register to a project-scoped VM variable and refresh cached reads.
     StoreVariable { id: u64, src: u16, default: Value, validate_json: bool, refresh_registers: Vec<u16> },
     LoadTime { dst: u16 },
