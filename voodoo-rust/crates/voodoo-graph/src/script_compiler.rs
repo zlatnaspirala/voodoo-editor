@@ -2838,7 +2838,7 @@ pub fn compile_visual_script_with_variables(
         for root in roots {
             let mut visited = HashSet::new();
             for next_id in graph.exec_targets(root, 0) {
-                emit_exec_node(graph, next_id, resolve_in, reg_map, &mut chain_ops, &mut visited);
+                emit_exec_node(graph, next_id, variables, resolve_in, reg_map, &mut chain_ops, &mut visited);
             }
         }
         chain_ops
@@ -2886,6 +2886,7 @@ pub fn compile_visual_script_with_variables(
             emit_exec_node(
                 graph,
                 next_id,
+                variables,
                 &mut resolve_action_input,
                 &reg_map,
                 &mut ui_click_chain,
@@ -2935,6 +2936,7 @@ pub fn compile_visual_script_with_variables(
 fn emit_exec_node(
     graph: &NodeGraph<ScriptNodeKind>,
     node_id: NodeId,
+    variables: &[ScriptVariable],
     resolve_in: &mut dyn FnMut(NodeId, usize) -> u16,
     reg_map: &HashMap<(NodeId, usize), u16>,
     ops: &mut Vec<OpCode>,
@@ -2953,7 +2955,7 @@ fn emit_exec_node(
             let jmp_false_idx = ops.len();
             ops.push(OpCode::JumpIfFalse { cond, target_ip: 0 });
             for t_id in graph.exec_targets(node_id, 0) {
-                emit_exec_node(graph, t_id, resolve_in, reg_map, ops, visited);
+                emit_exec_node(graph, t_id, variables, resolve_in, reg_map, ops, visited);
             }
             let jmp_end_idx = ops.len();
             ops.push(OpCode::Jump { target_ip: 0 });
@@ -2962,7 +2964,7 @@ fn emit_exec_node(
                 *target_ip = false_start;
             }
             for f_id in graph.exec_targets(node_id, 1) {
-                emit_exec_node(graph, f_id, resolve_in, reg_map, ops, visited);
+                emit_exec_node(graph, f_id, variables, resolve_in, reg_map, ops, visited);
             }
             let end_ip = ops.len();
             if let OpCode::Jump { target_ip } = &mut ops[jmp_end_idx] {
@@ -2972,6 +2974,9 @@ fn emit_exec_node(
         }
         ScriptNodeKind::SetVariable(variable_id) => {
             let src = resolve_in(node_id, 1);
+            let variable = variables.iter().find(|variable| variable.id == variable_id);
+            let default = variable.map(|variable| script_value_to_vm_value(&variable.default_value)).unwrap_or_default();
+            let validate_json = variable.map(|variable| variable.ty == ScriptVariableType::Object).unwrap_or(false);
             let refresh_registers = graph.nodes.iter().filter_map(|candidate| {
                 if matches!(candidate.kind, ScriptNodeKind::GetVariable(id) if id == variable_id) {
                     reg_map.get(&(candidate.id, 0)).copied()
@@ -2979,7 +2984,7 @@ fn emit_exec_node(
                     None
                 }
             }).collect();
-            ops.push(OpCode::StoreVariable { id: variable_id, src, refresh_registers });
+            ops.push(OpCode::StoreVariable { id: variable_id, src, default, validate_json, refresh_registers });
         }
         ScriptNodeKind::SetPosition => {
             let slot_reg = resolve_in(node_id, 1);
@@ -3624,7 +3629,7 @@ fn emit_exec_node(
     }
 
     for next_id in graph.exec_targets(node_id, 0) {
-        emit_exec_node(graph, next_id, resolve_in, reg_map, ops, visited);
+        emit_exec_node(graph, next_id, variables, resolve_in, reg_map, ops, visited);
     }
 }
 
