@@ -1,7 +1,7 @@
 {
   "version": 1,
   "project_name": "voodoo_example_1",
-  "camera_mode": 1,
+  "camera_mode": 0,
   "cinematic_path": {
     "keyframes": [
       {
@@ -35,9 +35,9 @@
     "interpolation": "CatmullRom",
     "loop_mode": "Loop"
   },
-  "camera_yaw": -1.4300358,
-  "camera_pitch": 0.67499995,
-  "camera_dist": 9.5999775,
+  "camera_yaw": 1.7549776,
+  "camera_pitch": -0.49000055,
+  "camera_dist": 13.799999,
   "camera_target": [
     0.0,
     1.5,
@@ -65,20 +65,20 @@
       "active": true,
       "transform": {
         "translation": [
-          2.9084647,
-          -1.1175871e-8,
-          5.161379
+          10.017791,
+          -0.69728965,
+          8.702504
         ],
         "rotation": [
-          -0.021284327,
-          0.0009962805,
-          -0.021851525,
-          0.9995342
+          -0.00034306286,
+          0.0009236637,
+          -0.00034888252,
+          0.99999946
         ],
         "scale": [
-          1.0,
-          1.0,
-          1.0
+          1.1582147,
+          1.1582147,
+          1.1582147
         ]
       },
       "primitive": "Sphere",
@@ -253,7 +253,7 @@
         "name": "HeroSphere_Controller",
         "is_controller": true,
         "graph": {
-          "next_id": 2,
+          "next_id": 5,
           "nodes": [
             {
               "id": 1,
@@ -274,9 +274,100 @@
                   "default_value": "None"
                 }
               ]
+            },
+            {
+              "id": 3,
+              "title": "Set Position",
+              "kind": "SetPosition",
+              "pos": [
+                410.0,
+                66.0
+              ],
+              "inputs": [
+                {
+                  "name": "exec",
+                  "dir": "Input",
+                  "ty": "Exec",
+                  "default_value": "None"
+                },
+                {
+                  "name": "slot",
+                  "dir": "Input",
+                  "ty": "Float",
+                  "default_value": {
+                    "Float": 0.0
+                  }
+                },
+                {
+                  "name": "pos",
+                  "dir": "Input",
+                  "ty": "Vec3",
+                  "default_value": {
+                    "Vec3": [
+                      0.0,
+                      50.0,
+                      0.0
+                    ]
+                  }
+                }
+              ],
+              "outputs": [
+                {
+                  "name": "exec",
+                  "dir": "Output",
+                  "ty": "Exec",
+                  "default_value": "None"
+                }
+              ]
+            },
+            {
+              "id": 4,
+              "title": "Get Scene Object",
+              "kind": "GetSceneObject",
+              "pos": [
+                66.0,
+                170.0
+              ],
+              "inputs": [
+                {
+                  "name": "name",
+                  "dir": "Input",
+                  "ty": "String",
+                  "default_value": {
+                    "String": "HeroSphere"
+                  }
+                }
+              ],
+              "outputs": [
+                {
+                  "name": "slot",
+                  "dir": "Output",
+                  "ty": "Float",
+                  "default_value": "None"
+                },
+                {
+                  "name": "found",
+                  "dir": "Output",
+                  "ty": "Bool",
+                  "default_value": "None"
+                }
+              ]
             }
           ],
-          "edges": []
+          "edges": [
+            {
+              "from_node": 1,
+              "from_pin": 0,
+              "to_node": 3,
+              "to_pin": 0
+            },
+            {
+              "from_node": 4,
+              "from_pin": 0,
+              "to_node": 3,
+              "to_pin": 1
+            }
+          ]
         }
       }
     },
@@ -285,14 +376,14 @@
       "active": true,
       "transform": {
         "translation": [
-          4.5,
-          -38583.34,
-          0.0
+          4.4998612,
+          0.032710325,
+          0.00017456459
         ],
         "rotation": [
-          0.0,
-          0.0,
-          0.0,
+          -1.2648889e-8,
+          -0.0000958151,
+          -1.1577012e-8,
           1.0
         ],
         "scale": [
@@ -505,15 +596,15 @@
       "active": true,
       "transform": {
         "translation": [
-          -1.9670125e-7,
-          -40946.98,
-          4.5
+          -0.00015911234,
+          0.032710347,
+          4.5001984
         ],
         "rotation": [
-          0.0,
-          0.0,
-          0.0,
-          1.0
+          -1.0710371e-8,
+          -0.000447166,
+          -1.7134807e-8,
+          0.99999994
         ],
         "scale": [
           1.0,
@@ -695,15 +786,15 @@
       "active": true,
       "transform": {
         "translation": [
-          -4.5,
-          -40946.98,
-          -3.934025e-7
+          0.74743754,
+          0.051728997,
+          -7.0513344
         ],
         "rotation": [
-          0.0,
-          0.0,
-          0.0,
-          1.0
+          0.000039987175,
+          -0.06130448,
+          -0.0006525614,
+          0.99811894
         ],
         "scale": [
           1.0,
@@ -885,15 +976,15 @@
       "active": true,
       "transform": {
         "translation": [
-          5.3661964e-8,
-          -40946.98,
-          -4.5
+          3.2929323,
+          0.052412298,
+          -4.862209
         ],
         "rotation": [
-          0.0,
-          0.0,
-          0.0,
-          1.0
+          -0.000062062594,
+          0.5902348,
+          -0.00015178524,
+          0.8072316
         ],
         "scale": [
           1.0,
@@ -1076,8 +1167,8 @@
       "transform": {
         "translation": [
           0.0,
-          -0.2,
-          0.0
+          -0.89728963,
+          1.0462712
         ],
         "rotation": [
           0.0,
@@ -1114,9 +1205,9 @@
           ]
         },
         "base_color": [
-          1.0,
-          1.0,
-          1.0,
+          0.0,
+          0.0,
+          0.0,
           1.0
         ],
         "metallic": 1.0,
@@ -1151,9 +1242,9 @@
               ]
             },
             "base_color": [
-              1.0,
-              1.0,
-              1.0,
+              0.0,
+              0.0,
+              0.0,
               1.0
             ],
             "metallic": 1.0,
@@ -1191,9 +1282,9 @@
               ]
             },
             "base_color": [
-              1.0,
-              1.0,
-              1.0,
+              0.0,
+              0.0,
+              0.0,
               1.0
             ],
             "metallic": 1.0,
@@ -1612,9 +1703,9 @@
         ],
         "rotation": [
           0.0,
-          0.9995066,
+          0.90482694,
           0.0,
-          0.03141063
+          -0.42577967
         ],
         "scale": [
           1.0,
@@ -1625,99 +1716,13 @@
       "primitive": "Empty",
       "water": null,
       "light": null,
-      "material": {
-        "textures": {
-          "base_color": null,
-          "normal": null,
-          "roughness": null,
-          "metallic": null,
-          "ao": null,
-          "orm": null,
-          "displacement": null,
-          "normal_map_type": "OpenGL",
-          "uv_scale": [
-            0.0,
-            0.0
-          ],
-          "uv_offset": [
-            0.0,
-            0.0
-          ]
-        },
-        "base_color": [
-          0.95,
-          0.78,
-          0.28,
-          1.0
-        ],
-        "metallic": 0.85,
-        "roughness": 0.22,
-        "emissive": [
-          0.0,
-          0.0,
-          0.0
-        ]
-      },
+      "material": null,
       "material_asset": null,
-      "material_slots": [
-        {
-          "slot_index": 0,
-          "material": {
-            "textures": {
-              "base_color": null,
-              "normal": null,
-              "roughness": null,
-              "metallic": null,
-              "ao": null,
-              "orm": null,
-              "displacement": null,
-              "normal_map_type": "OpenGL",
-              "uv_scale": [
-                0.0,
-                0.0
-              ],
-              "uv_offset": [
-                0.0,
-                0.0
-              ]
-            },
-            "base_color": [
-              0.95,
-              0.78,
-              0.28,
-              1.0
-            ],
-            "metallic": 0.85,
-            "roughness": 0.22,
-            "emissive": [
-              0.0,
-              0.0,
-              0.0
-            ]
-          },
-          "material_asset": null
-        }
-      ],
+      "material_slots": [],
       "mesh_slots": [],
       "physics": null,
-      "vertex_anim": {
-        "mode": "None",
-        "speed": 2.0,
-        "amplitude": 0.25,
-        "frequency": 2.5,
-        "morph_weight": 0.0,
-        "morph_base_vertex": -1
-      },
-      "sprite": {
-        "enabled": false,
-        "cols": 8,
-        "rows": 4,
-        "start_frame": 0,
-        "frame_count": 1,
-        "fps": 10.0,
-        "flip_x": false,
-        "billboard_y": false
-      },
+      "vertex_anim": null,
+      "sprite": null,
       "parent_name": null,
       "sub_script": null
     }
@@ -104004,7 +104009,7 @@
     ]
   },
   "script_graph": {
-    "next_id": 19,
+    "next_id": 20,
     "nodes": [
       {
         "id": 1,
@@ -104013,8 +104018,8 @@
           "Event": "OnStart"
         },
         "pos": [
-          20.0,
-          20.0
+          -307.0,
+          26.0
         ],
         "inputs": [],
         "outputs": [
@@ -104730,15 +104735,42 @@
             "default_value": "None"
           }
         ]
+      },
+      {
+        "id": 19,
+        "title": "Switch Active Controller",
+        "kind": "SwitchController",
+        "pos": [
+          -101.0,
+          95.0
+        ],
+        "inputs": [
+          {
+            "name": "exec",
+            "dir": "Input",
+            "ty": "Exec",
+            "default_value": "None"
+          },
+          {
+            "name": "controller",
+            "dir": "Input",
+            "ty": "String",
+            "default_value": {
+              "String": "FirstPerson"
+            }
+          }
+        ],
+        "outputs": [
+          {
+            "name": "exec",
+            "dir": "Output",
+            "ty": "Exec",
+            "default_value": "None"
+          }
+        ]
       }
     ],
     "edges": [
-      {
-        "from_node": 1,
-        "from_pin": 0,
-        "to_node": 2,
-        "to_pin": 0
-      },
       {
         "from_node": 2,
         "from_pin": 0,
@@ -104839,6 +104871,18 @@
         "from_node": 13,
         "from_pin": 0,
         "to_node": 14,
+        "to_pin": 0
+      },
+      {
+        "from_node": 1,
+        "from_pin": 0,
+        "to_node": 19,
+        "to_pin": 0
+      },
+      {
+        "from_node": 19,
+        "from_pin": 0,
+        "to_node": 2,
         "to_pin": 0
       }
     ]

@@ -1,9 +1,20 @@
 # Voodoo Rust
-> version 0.2 beta wip
+> version 0.3 beta wip
 
 <p align="center">
   <img src="voodoo-rust/assets/Voodoo Rust Skull Emblem.png" alt="Voodoo Rust logo" width="612" />
 </p>
+
+
+> STATUS:
+> Physics works only after VM Play click.
+> Collision works, jolt basic test looks fine.
+> Optimised jolt build solution for oldies computers.
+>
+>
+>
+
+
 
 
 High-performance 3D scene graph, GPU-driven WebGPU renderer, Jolt Physics simulation, cross-platform WebSocket multiplayer, and pure-Rust canvas shader/visual scripting editor — written in idiomatic Rust (crate prefix `voodoo-*`, general project name **Voodoo Rust**) and compiled natively, to the browser via **Emscripten (`wasm32-unknown-emscripten` + `emdawnwebgpu`)**, and adaptable to **Android (Vulkan)**.
@@ -44,6 +55,11 @@ Voodoo Rust is an actively evolving project. Platform support, rendering feature
 ---
 
 ## Examples (`examples/`)
+
+Run editor with physics jolt:
+```bash
+cargo run -p voodoo-editor --release  --features voodoo-physics/jolt-cpp
+```
 
 Run any single-source demo natively or compile it to `wasm32-unknown-emscripten`:
 ```bash
@@ -207,13 +223,16 @@ native integration tests for direct-room packet relay and matchmaking assignment
    ```
 
 > Quick build (one line)
-
+```bash
 cmake -S JoltPhysics/Build -B JoltPhysics/Build/out -DCMAKE_BUILD_TYPE=Release -DCROSS_PLATFORM_DETERMINISTIC=ON -DENABLE_ALL_WARNINGS=OFF
 
 cmake --build JoltPhysics/Build/out -j
+```
 
 > Check
+```bash
 dir /s /b Build\out\*Jolt.lib
+```
 
 For old computers:
 
@@ -221,10 +240,12 @@ For old computers:
 cargo clean -p voodoo-physics --release
 ```
 
-> powershell
-Remove-Item -Recurse -Force Build\out -ErrorAction SilentlyContinue
 
 ```powershell
+Remove-Item -Recurse -Force Build\out -ErrorAction SilentlyContinue
+```
+
+```bash
 cmake -S Build -B Build/out -G "Visual Studio 17 2022" -A x64 `
   -DCROSS_PLATFORM_DETERMINISTIC=ON `
   -DUSE_STATIC_MSVC_RUNTIME_LIBRARY=OFF `

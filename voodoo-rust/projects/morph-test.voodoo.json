@@ -1,0 +1,1162 @@
+{
+  "version": 1,
+  "project_name": "morph-test",
+  "camera_mode": 0,
+  "cinematic_path": {
+    "keyframes": [],
+    "duration_sec": 18.0,
+    "interpolation": "CatmullRom",
+    "loop_mode": "Loop"
+  },
+  "camera_yaw": -0.020000806,
+  "camera_pitch": -0.41999996,
+  "camera_dist": 16.5,
+  "camera_target": [
+    0.0,
+    1.5,
+    0.0
+  ],
+  "ortho_height": 12.0,
+  "render": {
+    "enable_hiz_occlusion": false,
+    "enable_ssr": true,
+    "enable_contact_shadows": true,
+    "enable_planar_water": true,
+    "enable_postfx": true,
+    "enable_bloom": true,
+    "enable_fxaa": true,
+    "enable_motion_blur": true,
+    "pcss_softness": 1.5,
+    "bloom_strength": 0.7,
+    "motion_blur_strength": 0.4,
+    "exposure": 1.15,
+    "cull_meshlet64": false
+  },
+  "entities": [
+    {
+      "name": "WaveSphere",
+      "active": true,
+      "transform": {
+        "translation": [
+          -5.2,
+          2.2,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "primitive": "Empty",
+      "water": null,
+      "light": null,
+      "material": {
+        "textures": {
+          "base_color": null,
+          "normal": null,
+          "roughness": null,
+          "metallic": null,
+          "ao": null,
+          "orm": "Voodoo Rust Skull Emblem.png",
+          "displacement": null,
+          "normal_map_type": "OpenGL",
+          "uv_scale": [
+            0.0,
+            0.0
+          ],
+          "uv_offset": [
+            0.0,
+            0.0
+          ]
+        },
+        "base_color": [
+          0.0,
+          -0.0,
+          0.0,
+          1.0
+        ],
+        "metallic": 1.0,
+        "roughness": 1.0,
+        "emissive": [
+          0.0,
+          -0.0,
+          0.0
+        ]
+      },
+      "material_asset": "materials/NewPBR.material",
+      "material_slots": [
+        {
+          "slot_index": 0,
+          "material": {
+            "textures": {
+              "base_color": null,
+              "normal": null,
+              "roughness": null,
+              "metallic": null,
+              "ao": null,
+              "orm": "Voodoo Rust Skull Emblem.png",
+              "displacement": null,
+              "normal_map_type": "OpenGL",
+              "uv_scale": [
+                0.0,
+                0.0
+              ],
+              "uv_offset": [
+                0.0,
+                0.0
+              ]
+            },
+            "base_color": [
+              0.0,
+              -0.0,
+              0.0,
+              1.0
+            ],
+            "metallic": 1.0,
+            "roughness": 1.0,
+            "emissive": [
+              0.0,
+              -0.0,
+              0.0
+            ]
+          },
+          "material_asset": "materials/NewPBR.material"
+        }
+      ],
+      "mesh_slots": [],
+      "physics": null,
+      "vertex_anim": {
+        "mode": "Wave",
+        "speed": 3.2,
+        "amplitude": 0.28,
+        "frequency": 3.4,
+        "morph_weight": 0.0,
+        "morph_base_vertex": -1
+      },
+      "sprite": {
+        "enabled": false,
+        "cols": 8,
+        "rows": 4,
+        "start_frame": 0,
+        "frame_count": 1,
+        "fps": 10.0,
+        "flip_x": false,
+        "billboard_y": false
+      },
+      "parent_name": null,
+      "sub_script": null
+    },
+    {
+      "name": "TornadoPillar",
+      "active": true,
+      "transform": {
+        "translation": [
+          -1.8,
+          2.2,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "primitive": "Empty",
+      "water": null,
+      "light": null,
+      "material": {
+        "textures": {
+          "base_color": "Voodoo Rust Skull Emblem.png",
+          "normal": null,
+          "roughness": null,
+          "metallic": null,
+          "ao": null,
+          "orm": null,
+          "displacement": null,
+          "normal_map_type": "OpenGL",
+          "uv_scale": [
+            0.0,
+            0.0
+          ],
+          "uv_offset": [
+            0.0,
+            0.0
+          ]
+        },
+        "base_color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "metallic": 0.9,
+        "roughness": 0.18,
+        "emissive": [
+          0.0016887122,
+          0.0016825714,
+          0.0016764306
+        ]
+      },
+      "material_asset": null,
+      "material_slots": [
+        {
+          "slot_index": 0,
+          "material": {
+            "textures": {
+              "base_color": "Voodoo Rust Skull Emblem.png",
+              "normal": null,
+              "roughness": null,
+              "metallic": null,
+              "ao": null,
+              "orm": null,
+              "displacement": null,
+              "normal_map_type": "OpenGL",
+              "uv_scale": [
+                0.0,
+                0.0
+              ],
+              "uv_offset": [
+                0.0,
+                0.0
+              ]
+            },
+            "base_color": [
+              1.0,
+              1.0,
+              1.0,
+              1.0
+            ],
+            "metallic": 0.9,
+            "roughness": 0.18,
+            "emissive": [
+              0.0016887122,
+              0.0016825714,
+              0.0016764306
+            ]
+          },
+          "material_asset": null
+        }
+      ],
+      "mesh_slots": [],
+      "physics": null,
+      "vertex_anim": {
+        "mode": "Tornado",
+        "speed": 2.8,
+        "amplitude": 0.85,
+        "frequency": 1.6,
+        "morph_weight": 0.0,
+        "morph_base_vertex": -1
+      },
+      "sprite": {
+        "enabled": false,
+        "cols": 8,
+        "rows": 4,
+        "start_frame": 0,
+        "frame_count": 1,
+        "fps": 10.0,
+        "flip_x": false,
+        "billboard_y": false
+      },
+      "parent_name": null,
+      "sub_script": null
+    },
+    {
+      "name": "PulseCube",
+      "active": true,
+      "transform": {
+        "translation": [
+          1.8,
+          2.2,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "primitive": "Empty",
+      "water": null,
+      "light": null,
+      "material": {
+        "textures": {
+          "base_color": "icons/html5.png",
+          "normal": null,
+          "roughness": null,
+          "metallic": null,
+          "ao": null,
+          "orm": null,
+          "displacement": null,
+          "normal_map_type": "OpenGL",
+          "uv_scale": [
+            0.0,
+            0.0
+          ],
+          "uv_offset": [
+            0.0,
+            0.0
+          ]
+        },
+        "base_color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "metallic": 0.78,
+        "roughness": 0.16,
+        "emissive": [
+          0.0016702899,
+          0.0016841065,
+          0.0016887122
+        ]
+      },
+      "material_asset": null,
+      "material_slots": [
+        {
+          "slot_index": 0,
+          "material": {
+            "textures": {
+              "base_color": "icons/html5.png",
+              "normal": null,
+              "roughness": null,
+              "metallic": null,
+              "ao": null,
+              "orm": null,
+              "displacement": null,
+              "normal_map_type": "OpenGL",
+              "uv_scale": [
+                0.0,
+                0.0
+              ],
+              "uv_offset": [
+                0.0,
+                0.0
+              ]
+            },
+            "base_color": [
+              1.0,
+              1.0,
+              1.0,
+              1.0
+            ],
+            "metallic": 0.78,
+            "roughness": 0.16,
+            "emissive": [
+              0.0016702899,
+              0.0016841065,
+              0.0016887122
+            ]
+          },
+          "material_asset": null
+        }
+      ],
+      "mesh_slots": [],
+      "physics": null,
+      "vertex_anim": {
+        "mode": "Pulse",
+        "speed": 4.0,
+        "amplitude": 0.22,
+        "frequency": 2.5,
+        "morph_weight": 0.0,
+        "morph_base_vertex": -1
+      },
+      "sprite": {
+        "enabled": false,
+        "cols": 8,
+        "rows": 4,
+        "start_frame": 0,
+        "frame_count": 1,
+        "fps": 10.0,
+        "flip_x": false,
+        "billboard_y": false
+      },
+      "parent_name": null,
+      "sub_script": {
+        "id": "subscript_pulsecube_1797722024498",
+        "name": "PulseCube_Controller",
+        "is_controller": true,
+        "graph": {
+          "next_id": 2,
+          "nodes": [
+            {
+              "id": 1,
+              "title": "Event: Loaded In Scene",
+              "kind": {
+                "Event": "LoadedInScene"
+              },
+              "pos": [
+                60.0,
+                60.0
+              ],
+              "inputs": [],
+              "outputs": [
+                {
+                  "name": "exec",
+                  "dir": "Output",
+                  "ty": "Exec",
+                  "default_value": "None"
+                }
+              ]
+            }
+          ],
+          "edges": []
+        }
+      }
+    },
+    {
+      "name": "FlagBanner",
+      "active": true,
+      "transform": {
+        "translation": [
+          5.4,
+          2.2,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "primitive": "Empty",
+      "water": null,
+      "light": null,
+      "material": {
+        "textures": {
+          "base_color": "Voodoo Rust Skull Emblem.png",
+          "normal": null,
+          "roughness": null,
+          "metallic": null,
+          "ao": null,
+          "orm": null,
+          "displacement": null,
+          "normal_map_type": "OpenGL",
+          "uv_scale": [
+            0.0,
+            0.0
+          ],
+          "uv_offset": [
+            0.0,
+            0.0
+          ]
+        },
+        "base_color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "metallic": 0.9,
+        "roughness": 0.18,
+        "emissive": [
+          0.0016887122,
+          0.0016825714,
+          0.0016764306
+        ]
+      },
+      "material_asset": null,
+      "material_slots": [
+        {
+          "slot_index": 0,
+          "material": {
+            "textures": {
+              "base_color": "Voodoo Rust Skull Emblem.png",
+              "normal": null,
+              "roughness": null,
+              "metallic": null,
+              "ao": null,
+              "orm": null,
+              "displacement": null,
+              "normal_map_type": "OpenGL",
+              "uv_scale": [
+                0.0,
+                0.0
+              ],
+              "uv_offset": [
+                0.0,
+                0.0
+              ]
+            },
+            "base_color": [
+              1.0,
+              1.0,
+              1.0,
+              1.0
+            ],
+            "metallic": 0.9,
+            "roughness": 0.18,
+            "emissive": [
+              0.0016887122,
+              0.0016825714,
+              0.0016764306
+            ]
+          },
+          "material_asset": null
+        }
+      ],
+      "mesh_slots": [],
+      "physics": null,
+      "vertex_anim": {
+        "mode": "FlagFlutter",
+        "speed": 5.5,
+        "amplitude": 0.35,
+        "frequency": 3.0,
+        "morph_weight": 0.0,
+        "morph_base_vertex": -1
+      },
+      "sprite": {
+        "enabled": false,
+        "cols": 8,
+        "rows": 4,
+        "start_frame": 0,
+        "frame_count": 1,
+        "fps": 10.0,
+        "flip_x": false,
+        "billboard_y": false
+      },
+      "parent_name": null,
+      "sub_script": null
+    },
+    {
+      "name": "MirrorStage",
+      "active": true,
+      "transform": {
+        "translation": [
+          0.0,
+          -0.35,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "primitive": "Empty",
+      "water": null,
+      "light": null,
+      "material": {
+        "textures": {
+          "base_color": null,
+          "normal": null,
+          "roughness": null,
+          "metallic": null,
+          "ao": null,
+          "orm": null,
+          "displacement": null,
+          "normal_map_type": "OpenGL",
+          "uv_scale": [
+            0.0,
+            0.0
+          ],
+          "uv_offset": [
+            0.0,
+            0.0
+          ]
+        },
+        "base_color": [
+          0.1,
+          0.12,
+          0.16,
+          1.0
+        ],
+        "metallic": 0.65,
+        "roughness": 0.1,
+        "emissive": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "material_asset": null,
+      "material_slots": [
+        {
+          "slot_index": 0,
+          "material": {
+            "textures": {
+              "base_color": null,
+              "normal": null,
+              "roughness": null,
+              "metallic": null,
+              "ao": null,
+              "orm": null,
+              "displacement": null,
+              "normal_map_type": "OpenGL",
+              "uv_scale": [
+                0.0,
+                0.0
+              ],
+              "uv_offset": [
+                0.0,
+                0.0
+              ]
+            },
+            "base_color": [
+              0.1,
+              0.12,
+              0.16,
+              1.0
+            ],
+            "metallic": 0.65,
+            "roughness": 0.1,
+            "emissive": [
+              0.0,
+              0.0,
+              0.0
+            ]
+          },
+          "material_asset": null
+        }
+      ],
+      "mesh_slots": [],
+      "physics": null,
+      "vertex_anim": {
+        "mode": "None",
+        "speed": 2.0,
+        "amplitude": 0.25,
+        "frequency": 2.5,
+        "morph_weight": 0.0,
+        "morph_base_vertex": -1
+      },
+      "sprite": {
+        "enabled": false,
+        "cols": 8,
+        "rows": 4,
+        "start_frame": 0,
+        "frame_count": 1,
+        "fps": 10.0,
+        "flip_x": false,
+        "billboard_y": false
+      },
+      "parent_name": null,
+      "sub_script": null
+    }
+  ],
+  "mesh_geometries": [],
+  "lights": [
+    {
+      "kind": "Directional",
+      "position": [
+        0.0,
+        20.0,
+        0.0
+      ],
+      "direction": [
+        -0.45058617,
+        -0.8210681,
+        -0.3504559
+      ],
+      "color": [
+        1.0,
+        0.96,
+        0.9
+      ],
+      "intensity": 4.5,
+      "range": 50.0,
+      "inner_cone_cos": 0.92,
+      "outer_cone_cos": 0.8,
+      "casts_shadows": true,
+      "volumetric_scattering": 0.35
+    }
+  ],
+  "probes": [
+    {
+      "position": [
+        0.0,
+        2.5,
+        0.0
+      ],
+      "box_extents": [
+        25.0,
+        25.0,
+        25.0
+      ],
+      "intensity": 1.0,
+      "parallax_corrected": true
+    }
+  ],
+  "shader_graph": {
+    "edges": [
+      {
+        "from_node": 2,
+        "from_pin": 0,
+        "to_node": 3,
+        "to_pin": 0
+      },
+      {
+        "from_node": 1,
+        "from_pin": 0,
+        "to_node": 3,
+        "to_pin": 1
+      },
+      {
+        "from_node": 3,
+        "from_pin": 0,
+        "to_node": 4,
+        "to_pin": 2
+      },
+      {
+        "from_node": 4,
+        "from_pin": 0,
+        "to_node": 6,
+        "to_pin": 0
+      },
+      {
+        "from_node": 5,
+        "from_pin": 0,
+        "to_node": 6,
+        "to_pin": 2
+      }
+    ],
+    "next_id": 7,
+    "nodes": [
+      {
+        "id": 1,
+        "inputs": [],
+        "kind": "Time",
+        "outputs": [
+          {
+            "default_value": "None",
+            "dir": "Output",
+            "name": "t",
+            "ty": "Float"
+          }
+        ],
+        "pos": [
+          30.0,
+          30.0
+        ],
+        "title": "Time"
+      },
+      {
+        "id": 2,
+        "inputs": [],
+        "kind": "WorldPos",
+        "outputs": [
+          {
+            "default_value": "None",
+            "dir": "Output",
+            "name": "pos",
+            "ty": "Vec3"
+          }
+        ],
+        "pos": [
+          30.0,
+          120.0
+        ],
+        "title": "WorldPos"
+      },
+      {
+        "id": 3,
+        "inputs": [
+          {
+            "default_value": {
+              "Vec3": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            },
+            "dir": "Input",
+            "name": "pos",
+            "ty": "Vec3"
+          },
+          {
+            "default_value": {
+              "Float": 0.0
+            },
+            "dir": "Input",
+            "name": "time",
+            "ty": "Float"
+          },
+          {
+            "default_value": {
+              "Float": 2.200000047683716
+            },
+            "dir": "Input",
+            "name": "scale",
+            "ty": "Float"
+          }
+        ],
+        "kind": "TriplanarWave",
+        "outputs": [
+          {
+            "default_value": "None",
+            "dir": "Output",
+            "name": "factor",
+            "ty": "Float"
+          }
+        ],
+        "pos": [
+          240.0,
+          70.0
+        ],
+        "title": "Triplanar Wave"
+      },
+      {
+        "id": 4,
+        "inputs": [
+          {
+            "default_value": {
+              "Vec3": [
+                0.07999999821186066,
+                0.2199999988079071,
+                0.41999998688697815
+              ]
+            },
+            "dir": "Input",
+            "name": "a",
+            "ty": "Vec3"
+          },
+          {
+            "default_value": {
+              "Vec3": [
+                0.11999999731779099,
+                0.8500000238418579,
+                0.949999988079071
+              ]
+            },
+            "dir": "Input",
+            "name": "b",
+            "ty": "Vec3"
+          },
+          {
+            "default_value": {
+              "Float": 0.5
+            },
+            "dir": "Input",
+            "name": "t",
+            "ty": "Float"
+          }
+        ],
+        "kind": "Mix",
+        "outputs": [
+          {
+            "default_value": "None",
+            "dir": "Output",
+            "name": "out",
+            "ty": "Vec3"
+          }
+        ],
+        "pos": [
+          470.0,
+          120.0
+        ],
+        "title": "Mix Color"
+      },
+      {
+        "id": 5,
+        "inputs": [
+          {
+            "default_value": {
+              "Float": 4.0
+            },
+            "dir": "Input",
+            "name": "power",
+            "ty": "Float"
+          }
+        ],
+        "kind": "Fresnel",
+        "outputs": [
+          {
+            "default_value": "None",
+            "dir": "Output",
+            "name": "rim",
+            "ty": "Float"
+          }
+        ],
+        "pos": [
+          470.0,
+          20.0
+        ],
+        "title": "Fresnel Rim"
+      },
+      {
+        "id": 6,
+        "inputs": [
+          {
+            "default_value": {
+              "Vec3": [
+                0.800000011920929,
+                0.800000011920929,
+                0.800000011920929
+              ]
+            },
+            "dir": "Input",
+            "name": "albedo",
+            "ty": "Vec3"
+          },
+          {
+            "default_value": {
+              "Float": 0.2199999988079071
+            },
+            "dir": "Input",
+            "name": "roughness",
+            "ty": "Float"
+          },
+          {
+            "default_value": {
+              "Float": 0.15000000596046448
+            },
+            "dir": "Input",
+            "name": "emissive",
+            "ty": "Float"
+          },
+          {
+            "default_value": {
+              "Float": 0.0
+            },
+            "dir": "Input",
+            "name": "metallic",
+            "ty": "Float"
+          }
+        ],
+        "kind": "PbrOutput",
+        "outputs": [],
+        "pos": [
+          710.0,
+          90.0
+        ],
+        "title": "PBR Surface Output"
+      }
+    ]
+  },
+  "script_graph": {
+    "next_id": 13,
+    "nodes": [
+      {
+        "id": 1,
+        "title": "Event: OnStart",
+        "kind": {
+          "Event": "OnStart"
+        },
+        "pos": [
+          20.0,
+          20.0
+        ],
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "exec",
+            "dir": "Output",
+            "ty": "Exec",
+            "default_value": "None"
+          }
+        ]
+      },
+      {
+        "id": 4,
+        "title": "Event: OnTick",
+        "kind": {
+          "Event": "OnTick"
+        },
+        "pos": [
+          20.0,
+          127.0
+        ],
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "exec",
+            "dir": "Output",
+            "ty": "Exec",
+            "default_value": "None"
+          }
+        ]
+      }
+    ],
+    "edges": []
+  },
+  "script_variables": [],
+  "next_script_variable_id": 1,
+  "ui_canvas": {
+    "enabled": true,
+    "next_id": 5,
+    "elements": [
+      {
+        "id": 1,
+        "name": "HUD_Panel",
+        "kind": "Panel",
+        "parent_id": null,
+        "visible": true,
+        "x": 24.0,
+        "y": 24.0,
+        "w": 240.0,
+        "h": 180.0,
+        "text": "🎮 In-Game HUD",
+        "font_size": 16.0,
+        "text_color": [
+          0.95,
+          0.97,
+          1.0,
+          1.0
+        ],
+        "align": "Left",
+        "bg_color": [
+          0.07,
+          0.1,
+          0.16,
+          0.85
+        ],
+        "border_color": [
+          0.24,
+          0.35,
+          0.52,
+          0.95
+        ],
+        "border_width": 1.5,
+        "corner_radius": 8.0,
+        "is_on": true,
+        "value": 0.75,
+        "min_val": 0.0,
+        "max_val": 1.0
+      },
+      {
+        "id": 2,
+        "name": "ScoreLabel",
+        "kind": "Label",
+        "parent_id": 1,
+        "visible": true,
+        "x": 16.0,
+        "y": 40.0,
+        "w": 200.0,
+        "h": 26.0,
+        "text": "Score: 0000",
+        "font_size": 16.0,
+        "text_color": [
+          0.98,
+          0.85,
+          0.25,
+          1.0
+        ],
+        "align": "Left",
+        "bg_color": [
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "border_color": [
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "border_width": 0.0,
+        "corner_radius": 0.0,
+        "is_on": true,
+        "value": 0.75,
+        "min_val": 0.0,
+        "max_val": 1.0
+      },
+      {
+        "id": 3,
+        "name": "ActionButton",
+        "kind": "Button",
+        "parent_id": 1,
+        "visible": true,
+        "x": 16.0,
+        "y": 76.0,
+        "w": 208.0,
+        "h": 38.0,
+        "text": "⚡ Fire Pulse",
+        "font_size": 15.0,
+        "text_color": [
+          0.95,
+          0.97,
+          1.0,
+          1.0
+        ],
+        "align": "Center",
+        "bg_color": [
+          0.18,
+          0.38,
+          0.68,
+          0.95
+        ],
+        "border_color": [
+          0.35,
+          0.6,
+          0.95,
+          1.0
+        ],
+        "border_width": 1.5,
+        "corner_radius": 6.0,
+        "is_on": true,
+        "value": 0.75,
+        "min_val": 0.0,
+        "max_val": 1.0
+      },
+      {
+        "id": 4,
+        "name": "SoundSwitch",
+        "kind": "Switch",
+        "parent_id": 1,
+        "visible": true,
+        "x": 16.0,
+        "y": 126.0,
+        "w": 208.0,
+        "h": 30.0,
+        "text": "Audio FX",
+        "font_size": 14.0,
+        "text_color": [
+          0.95,
+          0.97,
+          1.0,
+          1.0
+        ],
+        "align": "Left",
+        "bg_color": [
+          0.14,
+          0.18,
+          0.25,
+          0.9
+        ],
+        "border_color": [
+          0.28,
+          0.38,
+          0.55,
+          0.9
+        ],
+        "border_width": 1.5,
+        "corner_radius": 16.0,
+        "is_on": true,
+        "value": 0.75,
+        "min_val": 0.0,
+        "max_val": 1.0
+      }
+    ]
+  }
+}

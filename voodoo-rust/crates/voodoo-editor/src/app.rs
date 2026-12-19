@@ -4620,7 +4620,7 @@ impl VoodooEditorApp {
                         }
                     });
 
-                    ui.menu_button("Build", |ui| {
+                    ui.menu_button("Server", |ui| {
                         if ui.add_enabled(
                             self.dedicated_server.is_none(),
                             egui::Button::new("▶ Build & Start Dedicated Server"),

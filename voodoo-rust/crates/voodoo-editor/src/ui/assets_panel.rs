@@ -605,7 +605,7 @@ impl AssetsPanelState {
                     // 1. Icon (18x18)
                     let icon_rect = Rect::from_min_size(
                         Pos2::new(row_rect.min.x + 4.0, row_rect.min.y + 4.0),
-                        Vec2::new(26.0, 26.0),
+                        Vec2::new(36.0, 36.0),
                     );
                     let ext = entry.extension();
                     paint_asset_icon(ui.painter(), icon_rect, entry.kind, &ext, self.icon_textures.get(&ext));
