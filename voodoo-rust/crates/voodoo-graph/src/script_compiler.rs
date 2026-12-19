@@ -12,6 +12,7 @@ pub enum ScriptNodeCategory {
     Transform,
     MathAndVector,
     Conversions,
+    Variables,
     Flow,
     VertexAnimAndPhysics,
     RenderAndNet,
