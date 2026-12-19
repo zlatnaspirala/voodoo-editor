@@ -221,17 +221,19 @@ impl NodeCanvasState {
                 ScriptNodeKind::GetVariable(id) => {
                     if let Some(variable) = self.script_variables.iter().find(|variable| variable.id == id) {
                         let (pin_type, _) = script_variable_pin(variable);
+                        let value_pin_name = if variable.ty == ScriptVariableType::Object { "json" } else { "value" };
                         node.title = format!("Get {}", variable.name);
-                        node.outputs = vec![PinDef::output("value", pin_type)];
+                        node.outputs = vec![PinDef::output(value_pin_name, pin_type)];
                     }
                 }
                 ScriptNodeKind::SetVariable(id) => {
                     if let Some(variable) = self.script_variables.iter().find(|variable| variable.id == id) {
                         let (pin_type, default_value) = script_variable_pin(variable);
+                        let value_pin_name = if variable.ty == ScriptVariableType::Object { "json" } else { "value" };
                         node.title = format!("Set {}", variable.name);
                         node.inputs = vec![
                             PinDef::input_exec("exec"),
-                            PinDef::input("value", pin_type, default_value),
+                            PinDef::input(value_pin_name, pin_type, default_value),
                         ];
                     }
                 }
