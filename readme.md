@@ -1,26 +1,8 @@
 # Voodoo Rust
-
-> version 0.3 beta wip/underconstruction
-
->
-> Before release in main focus is functionality of multiplatform build pass,
-> dedicated server scale and editor GUI. Render improvment of graphics inself 
-> comes after. We only need build passed - render not in focus.
-> Make fondation for good editor export politic.
->
-
-## DEV STATUS
-
-### Not tested features:
- - network not resolved
-
-### Build package status:
-  - HTML5 build success
-  - Windows build success
-
+> version 0.2 beta wip
 
 <p align="center">
-  <img src="voodoo-rust/assets/Voodoo Rust Skull Emblem.png" alt="Voodoo Rust logo" width="512" />
+  <img src="voodoo-rust/assets/Voodoo Rust Skull Emblem.png" alt="Voodoo Rust logo" width="612" />
 </p>
 
 
@@ -223,6 +205,49 @@ native integration tests for direct-room packet relay and matchmaking assignment
    export JOLT_PHYSICS_DIR=/absolute/path/to/JoltPhysics
    cargo run -p voodoo-editor --release --features voodoo-physics/jolt-cpp
    ```
+
+> Quick build (one line)
+
+cmake -S JoltPhysics/Build -B JoltPhysics/Build/out -DCMAKE_BUILD_TYPE=Release -DCROSS_PLATFORM_DETERMINISTIC=ON -DENABLE_ALL_WARNINGS=OFF
+
+cmake --build JoltPhysics/Build/out -j
+
+> Check
+dir /s /b Build\out\*Jolt.lib
+
+For old computers:
+
+```bash
+cargo clean -p voodoo-physics --release
+```
+
+> powershell
+Remove-Item -Recurse -Force Build\out -ErrorAction SilentlyContinue
+
+```powershell
+cmake -S Build -B Build/out -G "Visual Studio 17 2022" -A x64 `
+  -DCROSS_PLATFORM_DETERMINISTIC=ON `
+  -DUSE_STATIC_MSVC_RUNTIME_LIBRARY=OFF `
+  -DINTERPROCEDURAL_OPTIMIZATION=OFF `
+  -DENABLE_OBJECT_STREAM=OFF `
+  -DDEBUG_RENDERER_IN_DEBUG_AND_RELEASE=OFF `
+  -DPROFILER_IN_DEBUG_AND_RELEASE=OFF `
+  -DUSE_AVX2=OFF -DUSE_AVX=OFF -DUSE_SSE4_1=OFF -DUSE_SSE4_2=OFF `
+  -DUSE_LZCNT=OFF -DUSE_TZCNT=OFF -DUSE_F16C=OFF -DUSE_FMADD=OFF `
+  -DENABLE_ALL_WARNINGS=OFF `
+  -DTARGET_UNIT_TESTS=OFF -DTARGET_HELLO_WORLD=OFF `
+  -DTARGET_PERFORMANCE_TEST=OFF -DTARGET_SAMPLES=OFF -DTARGET_VIEWER=OFF
+
+cmake --build Build/out --config Release -j
+```
+
+
+The bridge checks that the Jolt headers and linked library have matching versions
+and build settings before registering types. If world creation reports a mismatch,
+rebuild Jolt from the same `JOLT_PHYSICS_DIR` source tree with
+`CROSS_PLATFORM_DETERMINISTIC=ON`, then rebuild the application. On Windows, the
+build script prefers `Jolt.lib` under `Build/out` and reports the selected library
+path during compilation.
 
 ---
 
