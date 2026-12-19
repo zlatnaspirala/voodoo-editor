@@ -1490,7 +1490,7 @@ mod variable_tests {
                 OpCode::StoreVariable { id: 7, src: 0, default: Value::Float(3.0), validate_json: false, refresh_registers: vec![1] },
             ],
             on_tick: vec![
-                OpCode::LoadVariable { dst: 1, id: 7, default: Value::Float(3.0) },
+                OpCode::LoadVariable { dst: 1, id: 7, default: Value::Float(3.0), validate_json: false },
             ],
             ..Default::default()
         };
