@@ -713,6 +713,9 @@ impl NodeCanvasState {
         if let Some(id) = remove_id {
             self.script_variables.retain(|variable| variable.id != id);
             self.object_json_drafts.remove(&id);
+            self.script_graph.nodes.retain(|node| !matches!(node.kind, ScriptNodeKind::GetVariable(variable_id) | ScriptNodeKind::SetVariable(variable_id) if variable_id == id));
+            let node_ids: std::collections::HashSet<_> = self.script_graph.nodes.iter().map(|node| node.id).collect();
+            self.script_graph.edges.retain(|edge| node_ids.contains(&edge.from_node) && node_ids.contains(&edge.to_node));
             changed = true;
         }
         for variable in propagate_variables {
