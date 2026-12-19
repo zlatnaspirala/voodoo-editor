@@ -1517,6 +1517,23 @@ mod variable_tests {
     }
 
     #[test]
+    fn set_variable_refreshes_dependent_data_in_the_same_event() {
+        let mut vm = ScriptVm::new();
+        let mut host = TestHost;
+        let program = CompiledProgram {
+            on_start: vec![
+                OpCode::LoadVariable { dst: 1, id: 5, default: Value::Float(0.0), validate_json: false },
+                OpCode::LoadConst { dst: 0, val: Value::Float(10.0) },
+                OpCode::StoreVariable { id: 5, src: 0, default: Value::Float(0.0), validate_json: false, refresh_registers: vec![1], refresh_prelude_len: 2 },
+                OpCode::Add { dst: 2, a: 1, b: 0 },
+            ],
+            ..Default::default()
+        };
+        vm.execute(&program, EventKind::OnStart, &mut host);
+        assert!(matches!(vm.registers.get(2), Some(Value::Float(value)) if (*value - 20.0).abs() < f32::EPSILON));
+    }
+
+    #[test]
     fn invalid_object_json_falls_back_to_the_declared_default() {
         let default = Value::Str(r#"{"safe":true}"#.into());
         let value = normalize_variable_value(Value::Str("not-json".into()), &default, true);
