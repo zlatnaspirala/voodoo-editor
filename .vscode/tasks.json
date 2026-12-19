@@ -1,0 +1,24 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "build-jolt-debug",
+            "type": "shell",
+            "command": "cargo",
+            "args": [
+                "build",
+                "-p",
+                "voodoo-editor",
+                "--features",
+                "voodoo-physics/jolt-cpp"
+            ],
+            "options": {
+                "cwd": "${workspaceFolder}/voodoo-rust",
+                "env": {
+                    "JOLT_PHYSICS_DIR": "F:\\htdocs\\PRIVATE_SERVER\\jolt\\JoltPhysics"
+                }
+            },
+            "problemMatcher": "$codelldb-rustc"
+        }
+    ]
+}

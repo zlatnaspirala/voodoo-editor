@@ -1,0 +1,16 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "Voodoo Editor - Jolt Debug",
+            "type": "lldb",
+            "request": "launch",
+            "program": "${workspaceFolder}/voodoo-rust/target/debug/voodoo-editor-app.exe",
+            "args": [],
+            "cwd": "${workspaceFolder}/voodoo-rust",
+            "stopOnEntry": false,
+            "terminal": "integrated",
+            "preLaunchTask": "build-jolt-debug"
+        }
+    ]
+}
