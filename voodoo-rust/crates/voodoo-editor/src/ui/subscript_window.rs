@@ -59,7 +59,7 @@ impl Default for SubScriptWindowState {
         node_canvas.active_tab = crate::ui::node_canvas::GraphEditorTab::VisualScript;
         Self {
             is_open: false,
-            is_maximized: false,
+            is_maximized: true,
             active_root_entity: None,
             selected_child: None,
             node_canvas,
@@ -86,6 +86,7 @@ impl Default for SubScriptWindowState {
 impl SubScriptWindowState {
     pub fn open_for_entity(&mut self, root_eid: EntityId, sub_script: &SubScriptData) {
         self.is_open = true;
+        self.is_maximized = true;
         self.active_root_entity = Some(root_eid);
         self.selected_child = Some(root_eid);
         self.node_canvas.set_script_graph(sub_script.graph.clone());
@@ -343,7 +344,6 @@ impl SubScriptWindowState {
 
             // View modes
             ui.label("Layout:");
-            ui.selectable_value(&mut self.view_mode, SubScriptViewMode::SplitBoth, "◫ Split Both");
             ui.selectable_value(&mut self.view_mode, SubScriptViewMode::PreviewOnly, "🌐 3D Sub-Scene");
             ui.selectable_value(&mut self.view_mode, SubScriptViewMode::VisualScriptOnly, "📜 Script Graph");
 
