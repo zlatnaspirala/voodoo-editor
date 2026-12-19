@@ -2910,6 +2910,9 @@ pub fn compile_visual_script_with_variables(
                 OpCode::JumpIfFalse { target_ip, .. } | OpCode::Jump { target_ip } => {
                     *target_ip += prelude_len;
                 }
+                OpCode::StoreVariable { refresh_prelude_len, .. } => {
+                    *refresh_prelude_len = prelude_len;
+                }
                 _ => {}
             }
         }
@@ -2985,7 +2988,7 @@ fn emit_exec_node(
                     None
                 }
             }).collect();
-            ops.push(OpCode::StoreVariable { id: variable_id, src, default, validate_json, refresh_registers });
+            ops.push(OpCode::StoreVariable { id: variable_id, src, default, validate_json, refresh_registers, refresh_prelude_len: 0 });
         }
         ScriptNodeKind::SetPosition => {
             let slot_reg = resolve_in(node_id, 1);
