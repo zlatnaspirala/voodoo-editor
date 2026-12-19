@@ -53,15 +53,20 @@ fn main() {
     let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     let target_env = std::env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
     if target_os == "windows" && target_env == "msvc" {
-        let library = find_jolt_library(&Path::new(&jolt_dir).join("Build")).unwrap_or_else(|| {
-            panic!(
-                "Jolt.lib was not found under {}/Build. Build Jolt for Windows (Release) first.",
-                jolt_dir
-            )
-        });
+        let build_dir = Path::new(&jolt_dir).join("Build");
+        let preferred_build_dir = build_dir.join("out");
+        let library = find_jolt_library(&preferred_build_dir)
+            .or_else(|| find_jolt_library(&build_dir))
+            .unwrap_or_else(|| {
+                panic!(
+                    "Jolt.lib was not found under {}. Build Jolt for Windows (Release) first.",
+                    build_dir.display()
+                )
+            });
         let library_dir = library
             .parent()
             .expect("Jolt library has no parent directory");
+        println!("cargo:warning=Using Jolt library: {}", library.display());
         println!("cargo:rerun-if-changed={}", library.display());
         println!("cargo:rustc-link-search=native={}", library_dir.display());
     }

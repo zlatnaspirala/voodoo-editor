@@ -216,7 +216,9 @@ dir /s /b Build\out\*Jolt.lib
 The bridge checks that the Jolt headers and linked library have matching versions
 and build settings before registering types. If world creation reports a mismatch,
 rebuild Jolt from the same `JOLT_PHYSICS_DIR` source tree with
-`CROSS_PLATFORM_DETERMINISTIC=ON`, then rebuild the application.
+`CROSS_PLATFORM_DETERMINISTIC=ON`, then rebuild the application. On Windows, the
+build script prefers `Jolt.lib` under `Build/out` and reports the selected library
+path during compilation.
 
 ---
 
