@@ -65,9 +65,9 @@
       "active": true,
       "transform": {
         "translation": [
-          -5.726789,
-          -57798.547,
-          26.578735
+          0,
+          3.2,
+          0
         ],
         "rotation": [
           -0.021284327,
@@ -286,7 +286,7 @@
       "transform": {
         "translation": [
           4.5,
-          -20766.783,
+          2.5,
           0
         ],
         "rotation": [
@@ -468,15 +468,45 @@
         "billboard_y": false
       },
       "parent_name": null,
-      "sub_script": null
+      "sub_script": {
+        "id": "subscript_monolith_0_default",
+        "name": "Monolith_0_SubScript",
+        "is_controller": false,
+        "graph": {
+          "next_id": 2,
+          "nodes": [
+            {
+              "id": 1,
+              "title": "Event: Loaded In Scene",
+              "kind": {
+                "Event": "LoadedInScene"
+              },
+              "pos": [
+                60,
+                60
+              ],
+              "inputs": [],
+              "outputs": [
+                {
+                  "name": "exec",
+                  "dir": "Output",
+                  "ty": "Exec",
+                  "default_value": "None"
+                }
+              ]
+            }
+          ],
+          "edges": []
+        }
+      }
     },
     {
       "name": "Monolith_1",
       "active": true,
       "transform": {
         "translation": [
-          -1.9670125e-7,
-          -20766.783,
+          0,
+          3.5,
           4.5
         ],
         "rotation": [
@@ -658,7 +688,37 @@
         "billboard_y": false
       },
       "parent_name": null,
-      "sub_script": null
+      "sub_script": {
+        "id": "subscript_monolith_1_default",
+        "name": "Monolith_1_SubScript",
+        "is_controller": false,
+        "graph": {
+          "next_id": 2,
+          "nodes": [
+            {
+              "id": 1,
+              "title": "Event: Loaded In Scene",
+              "kind": {
+                "Event": "LoadedInScene"
+              },
+              "pos": [
+                60,
+                60
+              ],
+              "inputs": [],
+              "outputs": [
+                {
+                  "name": "exec",
+                  "dir": "Output",
+                  "ty": "Exec",
+                  "default_value": "None"
+                }
+              ]
+            }
+          ],
+          "edges": []
+        }
+      }
     },
     {
       "name": "Monolith_2",
@@ -666,8 +726,8 @@
       "transform": {
         "translation": [
           -4.5,
-          -20766.783,
-          -3.934025e-7
+          4.5,
+          0
         ],
         "rotation": [
           0,
@@ -848,15 +908,45 @@
         "billboard_y": false
       },
       "parent_name": null,
-      "sub_script": null
+      "sub_script": {
+        "id": "subscript_monolith_2_default",
+        "name": "Monolith_2_SubScript",
+        "is_controller": false,
+        "graph": {
+          "next_id": 2,
+          "nodes": [
+            {
+              "id": 1,
+              "title": "Event: Loaded In Scene",
+              "kind": {
+                "Event": "LoadedInScene"
+              },
+              "pos": [
+                60,
+                60
+              ],
+              "inputs": [],
+              "outputs": [
+                {
+                  "name": "exec",
+                  "dir": "Output",
+                  "ty": "Exec",
+                  "default_value": "None"
+                }
+              ]
+            }
+          ],
+          "edges": []
+        }
+      }
     },
     {
       "name": "Monolith_3",
       "active": true,
       "transform": {
         "translation": [
-          5.3661964e-8,
-          -20766.783,
+          0,
+          5.5,
           -4.5
         ],
         "rotation": [
@@ -1038,7 +1128,37 @@
         "billboard_y": false
       },
       "parent_name": null,
-      "sub_script": null
+      "sub_script": {
+        "id": "subscript_monolith_3_default",
+        "name": "Monolith_3_SubScript",
+        "is_controller": false,
+        "graph": {
+          "next_id": 2,
+          "nodes": [
+            {
+              "id": 1,
+              "title": "Event: Loaded In Scene",
+              "kind": {
+                "Event": "LoadedInScene"
+              },
+              "pos": [
+                60,
+                60
+              ],
+              "inputs": [],
+              "outputs": [
+                {
+                  "name": "exec",
+                  "dir": "Output",
+                  "ty": "Exec",
+                  "default_value": "None"
+                }
+              ]
+            }
+          ],
+          "edges": []
+        }
+      }
     },
     {
       "name": "GroundStage",
