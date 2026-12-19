@@ -238,6 +238,14 @@ impl NodeCanvasState {
                 _ => {}
             }
         }
+        let nodes = &self.script_graph.nodes;
+        self.script_graph.edges.retain(|edge| {
+            let output_type = nodes.iter().find(|node| node.id == edge.from_node)
+                .and_then(|node| node.outputs.get(edge.from_pin)).map(|pin| pin.ty);
+            let input_type = nodes.iter().find(|node| node.id == edge.to_node)
+                .and_then(|node| node.inputs.get(edge.to_pin)).map(|pin| pin.ty);
+            output_type.is_some() && output_type == input_type
+        });
     }
 
     pub fn recompile_script(&mut self) -> bool {
