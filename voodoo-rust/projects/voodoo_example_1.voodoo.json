@@ -35,8 +35,8 @@
     "interpolation": "CatmullRom",
     "loop_mode": "Loop"
   },
-  "camera_yaw": -34.235027,
-  "camera_pitch": -0.22999987,
+  "camera_yaw": -19.965038,
+  "camera_pitch": 1.0150001,
   "camera_dist": 9.5999775,
   "camera_target": [
     0.0,
@@ -65,9 +65,9 @@
       "active": true,
       "transform": {
         "translation": [
-          0.100611106,
-          0.75,
-          -0.5820199
+          0.7659685,
+          -46899.883,
+          8.097506
         ],
         "rotation": [
           0.0,
@@ -286,7 +286,7 @@
       "transform": {
         "translation": [
           4.5,
-          0.75,
+          -9026.032,
           0.0
         ],
         "rotation": [
@@ -476,7 +476,7 @@
       "transform": {
         "translation": [
           -1.9670125e-7,
-          0.75,
+          -9026.032,
           4.5
         ],
         "rotation": [
@@ -666,7 +666,7 @@
       "transform": {
         "translation": [
           -4.5,
-          0.75,
+          -9026.032,
           -3.934025e-7
         ],
         "rotation": [
@@ -856,7 +856,7 @@
       "transform": {
         "translation": [
           5.3661964e-8,
-          0.75,
+          -9026.032,
           -4.5
         ],
         "rotation": [
@@ -1046,7 +1046,7 @@
       "transform": {
         "translation": [
           0.0,
-          -0.2,
+          -142.55344,
           0.0
         ],
         "rotation": [
@@ -1084,9 +1084,9 @@
           ]
         },
         "base_color": [
-          0.0,
-          0.0,
-          0.0,
+          1.0,
+          1.0,
+          1.0,
           1.0
         ],
         "metallic": 1.0,
@@ -1121,9 +1121,9 @@
               ]
             },
             "base_color": [
-              0.0,
-              0.0,
-              0.0,
+              1.0,
+              1.0,
+              1.0,
               1.0
             ],
             "metallic": 1.0,
@@ -1161,9 +1161,9 @@
               ]
             },
             "base_color": [
-              0.0,
-              0.0,
-              0.0,
+              1.0,
+              1.0,
+              1.0,
               1.0
             ],
             "metallic": 1.0,
@@ -1197,7 +1197,18 @@
           "visible": true
         }
       ],
-      "physics": null,
+      "physics": {
+        "shape_kind": 0,
+        "half_extents": [
+          0.75,
+          0.75,
+          0.75
+        ],
+        "radius": 0.75,
+        "motion": 0,
+        "mass": 0.1,
+        "restitution": 0.3
+      },
       "vertex_anim": {
         "mode": "None",
         "speed": 2.0,
@@ -1217,7 +1228,37 @@
         "billboard_y": false
       },
       "parent_name": null,
-      "sub_script": null
+      "sub_script": {
+        "id": "subscript_groundstage_1797703809629",
+        "name": "GroundStage_SubScript",
+        "is_controller": false,
+        "graph": {
+          "next_id": 2,
+          "nodes": [
+            {
+              "id": 1,
+              "title": "Event: Loaded In Scene",
+              "kind": {
+                "Event": "LoadedInScene"
+              },
+              "pos": [
+                60.0,
+                60.0
+              ],
+              "inputs": [],
+              "outputs": [
+                {
+                  "name": "exec",
+                  "dir": "Output",
+                  "ty": "Exec",
+                  "default_value": "None"
+                }
+              ]
+            }
+          ],
+          "edges": []
+        }
+      }
     },
     {
       "name": "SunLight",
@@ -67001,210 +67042,6 @@
     }
   ],
   "shader_graph": {
-    "next_id": 7,
-    "nodes": [
-      {
-        "id": 1,
-        "title": "Time",
-        "kind": "Time",
-        "pos": [
-          30.0,
-          30.0
-        ],
-        "inputs": [],
-        "outputs": [
-          {
-            "name": "t",
-            "dir": "Output",
-            "ty": "Float",
-            "default_value": "None"
-          }
-        ]
-      },
-      {
-        "id": 2,
-        "title": "WorldPos",
-        "kind": "WorldPos",
-        "pos": [
-          30.0,
-          120.0
-        ],
-        "inputs": [],
-        "outputs": [
-          {
-            "name": "pos",
-            "dir": "Output",
-            "ty": "Vec3",
-            "default_value": "None"
-          }
-        ]
-      },
-      {
-        "id": 3,
-        "title": "Triplanar Wave",
-        "kind": "TriplanarWave",
-        "pos": [
-          240.0,
-          70.0
-        ],
-        "inputs": [
-          {
-            "name": "pos",
-            "dir": "Input",
-            "ty": "Vec3",
-            "default_value": {
-              "Vec3": [
-                0.0,
-                0.0,
-                0.0
-              ]
-            }
-          },
-          {
-            "name": "time",
-            "dir": "Input",
-            "ty": "Float",
-            "default_value": {
-              "Float": 0.0
-            }
-          },
-          {
-            "name": "scale",
-            "dir": "Input",
-            "ty": "Float",
-            "default_value": {
-              "Float": 2.2
-            }
-          }
-        ],
-        "outputs": [
-          {
-            "name": "factor",
-            "dir": "Output",
-            "ty": "Float",
-            "default_value": "None"
-          }
-        ]
-      },
-      {
-        "id": 4,
-        "title": "Mix Color",
-        "kind": "Mix",
-        "pos": [
-          470.0,
-          120.0
-        ],
-        "inputs": [
-          {
-            "name": "a",
-            "dir": "Input",
-            "ty": "Vec3",
-            "default_value": {
-              "Vec3": [
-                0.08,
-                0.22,
-                0.42
-              ]
-            }
-          },
-          {
-            "name": "b",
-            "dir": "Input",
-            "ty": "Vec3",
-            "default_value": {
-              "Vec3": [
-                0.12,
-                0.85,
-                0.95
-              ]
-            }
-          },
-          {
-            "name": "t",
-            "dir": "Input",
-            "ty": "Float",
-            "default_value": {
-              "Float": 0.5
-            }
-          }
-        ],
-        "outputs": [
-          {
-            "name": "out",
-            "dir": "Output",
-            "ty": "Vec3",
-            "default_value": "None"
-          }
-        ]
-      },
-      {
-        "id": 5,
-        "title": "Fresnel Rim",
-        "kind": "Fresnel",
-        "pos": [
-          470.0,
-          20.0
-        ],
-        "inputs": [
-          {
-            "name": "power",
-            "dir": "Input",
-            "ty": "Float",
-            "default_value": {
-              "Float": 4.0
-            }
-          }
-        ],
-        "outputs": [
-          {
-            "name": "rim",
-            "dir": "Output",
-            "ty": "Float",
-            "default_value": "None"
-          }
-        ]
-      },
-      {
-        "id": 6,
-        "title": "PBR Surface Output",
-        "kind": "PbrOutput",
-        "pos": [
-          710.0,
-          90.0
-        ],
-        "inputs": [
-          {
-            "name": "albedo",
-            "dir": "Input",
-            "ty": "Vec3",
-            "default_value": {
-              "Vec3": [
-                0.8,
-                0.8,
-                0.8
-              ]
-            }
-          },
-          {
-            "name": "roughness",
-            "dir": "Input",
-            "ty": "Float",
-            "default_value": {
-              "Float": 0.22
-            }
-          },
-          {
-            "name": "emissive",
-            "dir": "Input",
-            "ty": "Float",
-            "default_value": {
-              "Float": 0.15
-            }
-          }
-        ],
-        "outputs": []
-      }
-    ],
     "edges": [
       {
         "from_node": 2,
@@ -67235,6 +67072,210 @@
         "from_pin": 0,
         "to_node": 6,
         "to_pin": 2
+      }
+    ],
+    "next_id": 7,
+    "nodes": [
+      {
+        "id": 1,
+        "inputs": [],
+        "kind": "Time",
+        "outputs": [
+          {
+            "default_value": "None",
+            "dir": "Output",
+            "name": "t",
+            "ty": "Float"
+          }
+        ],
+        "pos": [
+          30.0,
+          30.0
+        ],
+        "title": "Time"
+      },
+      {
+        "id": 2,
+        "inputs": [],
+        "kind": "WorldPos",
+        "outputs": [
+          {
+            "default_value": "None",
+            "dir": "Output",
+            "name": "pos",
+            "ty": "Vec3"
+          }
+        ],
+        "pos": [
+          30.0,
+          120.0
+        ],
+        "title": "WorldPos"
+      },
+      {
+        "id": 3,
+        "inputs": [
+          {
+            "default_value": {
+              "Vec3": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            },
+            "dir": "Input",
+            "name": "pos",
+            "ty": "Vec3"
+          },
+          {
+            "default_value": {
+              "Float": 0.0
+            },
+            "dir": "Input",
+            "name": "time",
+            "ty": "Float"
+          },
+          {
+            "default_value": {
+              "Float": 2.200000047683716
+            },
+            "dir": "Input",
+            "name": "scale",
+            "ty": "Float"
+          }
+        ],
+        "kind": "TriplanarWave",
+        "outputs": [
+          {
+            "default_value": "None",
+            "dir": "Output",
+            "name": "factor",
+            "ty": "Float"
+          }
+        ],
+        "pos": [
+          240.0,
+          70.0
+        ],
+        "title": "Triplanar Wave"
+      },
+      {
+        "id": 4,
+        "inputs": [
+          {
+            "default_value": {
+              "Vec3": [
+                0.07999999821186066,
+                0.2199999988079071,
+                0.41999998688697815
+              ]
+            },
+            "dir": "Input",
+            "name": "a",
+            "ty": "Vec3"
+          },
+          {
+            "default_value": {
+              "Vec3": [
+                0.11999999731779099,
+                0.8500000238418579,
+                0.949999988079071
+              ]
+            },
+            "dir": "Input",
+            "name": "b",
+            "ty": "Vec3"
+          },
+          {
+            "default_value": {
+              "Float": 0.5
+            },
+            "dir": "Input",
+            "name": "t",
+            "ty": "Float"
+          }
+        ],
+        "kind": "Mix",
+        "outputs": [
+          {
+            "default_value": "None",
+            "dir": "Output",
+            "name": "out",
+            "ty": "Vec3"
+          }
+        ],
+        "pos": [
+          470.0,
+          120.0
+        ],
+        "title": "Mix Color"
+      },
+      {
+        "id": 5,
+        "inputs": [
+          {
+            "default_value": {
+              "Float": 4.0
+            },
+            "dir": "Input",
+            "name": "power",
+            "ty": "Float"
+          }
+        ],
+        "kind": "Fresnel",
+        "outputs": [
+          {
+            "default_value": "None",
+            "dir": "Output",
+            "name": "rim",
+            "ty": "Float"
+          }
+        ],
+        "pos": [
+          470.0,
+          20.0
+        ],
+        "title": "Fresnel Rim"
+      },
+      {
+        "id": 6,
+        "inputs": [
+          {
+            "default_value": {
+              "Vec3": [
+                0.800000011920929,
+                0.800000011920929,
+                0.800000011920929
+              ]
+            },
+            "dir": "Input",
+            "name": "albedo",
+            "ty": "Vec3"
+          },
+          {
+            "default_value": {
+              "Float": 0.2199999988079071
+            },
+            "dir": "Input",
+            "name": "roughness",
+            "ty": "Float"
+          },
+          {
+            "default_value": {
+              "Float": 0.15000000596046448
+            },
+            "dir": "Input",
+            "name": "emissive",
+            "ty": "Float"
+          }
+        ],
+        "kind": "PbrOutput",
+        "outputs": [],
+        "pos": [
+          710.0,
+          90.0
+        ],
+        "title": "PBR Surface Output"
       }
     ]
   },
