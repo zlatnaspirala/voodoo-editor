@@ -2324,11 +2324,12 @@ pub fn compile_visual_script_with_variables(
             }
             ScriptNodeKind::GetVariable(variable_id) => {
                 let dst = alloc_reg(&mut next_reg);
-                let default = variables.iter()
-                    .find(|variable| variable.id == variable_id)
+                let variable = variables.iter().find(|variable| variable.id == variable_id);
+                let default = variable
                     .map(|variable| script_value_to_vm_value(&variable.default_value))
                     .unwrap_or_else(Value::default);
-                data_ops.push(OpCode::LoadVariable { dst, id: variable_id, default });
+                let validate_json = variable.map(|variable| variable.ty == ScriptVariableType::Object).unwrap_or(false);
+                data_ops.push(OpCode::LoadVariable { dst, id: variable_id, default, validate_json });
                 reg_map.insert((*id, 0), dst);
             }
             ScriptNodeKind::GetSceneObject => {
