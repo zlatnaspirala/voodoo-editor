@@ -569,7 +569,7 @@ impl AssetsPanelState {
                     let entry = &assets.entries[entry_index];
                     let is_selected =
                         self.selected_rel_path.as_deref() == Some(entry.rel_path.as_str());
-                    let row_height = 24.0;
+                    let row_height = 34.0;
                     let (row_rect, row_resp) = ui.allocate_exact_size(
                         Vec2::new(ui.available_width(), row_height),
                         egui::Sense::click(),
@@ -604,16 +604,16 @@ impl AssetsPanelState {
 
                     // 1. Icon (18x18)
                     let icon_rect = Rect::from_min_size(
-                        Pos2::new(row_rect.min.x + 4.0, row_rect.min.y + 3.0),
-                        Vec2::new(18.0, 18.0),
+                        Pos2::new(row_rect.min.x + 4.0, row_rect.min.y + 4.0),
+                        Vec2::new(26.0, 26.0),
                     );
                     let ext = entry.extension();
                     paint_asset_icon(ui.painter(), icon_rect, entry.kind, &ext, self.icon_textures.get(&ext));
 
                     // 2. Format Badge (e.g. GLB, PNG, BVH)
                     let badge_rect = Rect::from_min_size(
-                        Pos2::new(row_rect.min.x + 26.0, row_rect.min.y + 4.0),
-                        Vec2::new(32.0, 16.0),
+                        Pos2::new(row_rect.min.x + 34.0, row_rect.min.y + 9.0),
+                        Vec2::new(38.0, 16.0),
                     );
                     let kcol = kind_color(entry.kind);
                     let badge_bg = Color32::from_rgba_unmultiplied(
@@ -639,7 +639,7 @@ impl AssetsPanelState {
                     // 3. Filename & Folder tag
                     let name = entry.file_name();
                     let folder = entry.folder();
-                    let text_pos = Pos2::new(row_rect.min.x + 64.0, row_rect.center().y);
+                    let text_pos = Pos2::new(row_rect.min.x + 78.0, row_rect.center().y);
                     let text_color = if is_selected {
                         Color32::WHITE
                     } else {
@@ -669,7 +669,7 @@ impl AssetsPanelState {
                     );
 
                     // Truncated display text
-                    let max_chars = (((right_x - (row_rect.min.x + 68.0) - 50.0).max(10.0))
+                    let max_chars = (((right_x - (row_rect.min.x + 82.0) - 50.0).max(10.0))
                         / 7.0) as usize;
                     let display_label = if label_text.len() > max_chars && max_chars > 3 {
                         format!("{}...", &label_text[..max_chars - 3])
