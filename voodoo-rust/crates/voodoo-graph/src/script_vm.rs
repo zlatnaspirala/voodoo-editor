@@ -1502,6 +1502,13 @@ mod variable_tests {
     }
 
     #[test]
+    fn invalid_object_json_falls_back_to_the_declared_default() {
+        let default = Value::Str(r#"{"safe":true}"#.into());
+        let value = normalize_variable_value(Value::Str("not-json".into()), &default, true);
+        assert!(matches!(value, Value::Str(ref json) if json == r#"{"safe":true}"#));
+    }
+
+    #[test]
     fn object_payloads_can_be_stored_as_json_strings() {
         let mut vm = ScriptVm::new();
         let mut host = TestHost;
