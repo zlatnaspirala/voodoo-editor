@@ -201,7 +201,7 @@ use winit::{application::ApplicationHandler,dpi::{LogicalSize,PhysicalPosition},
     fn load_project(
         rhi: &mut dyn RhiDevice,
         renderer: &mut VoodooRenderer,
-    ) -> Result<(Scene, u8, CompiledProgram), String> {
+    ) -> Result<(Scene, u8, CompiledProgram, PhysicsWorld), String> {
         let json = std::fs::read_to_string(runtime_root().join("projects").join("voodoo-runtime-project.json"))
             .map_err(|error| format!("Could not read packaged project projects/voodoo-runtime-project.json: {error}"))?;
         let doc = SavedProjectFile::from_json(&json)?;
