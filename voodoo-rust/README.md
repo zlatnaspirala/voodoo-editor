@@ -213,6 +213,33 @@ cmake --build Build/out --config Release -j
 > Check
 dir /s /b Build\out\*Jolt.lib
 
+For old computers:
+
+```bash
+cargo clean -p voodoo-physics --release
+```
+
+> powershell
+Remove-Item -Recurse -Force Build\out -ErrorAction SilentlyContinue
+
+```powershell
+cmake -S Build -B Build/out -G "Visual Studio 17 2022" -A x64 `
+  -DCROSS_PLATFORM_DETERMINISTIC=ON `
+  -DUSE_STATIC_MSVC_RUNTIME_LIBRARY=OFF `
+  -DINTERPROCEDURAL_OPTIMIZATION=OFF `
+  -DENABLE_OBJECT_STREAM=OFF `
+  -DDEBUG_RENDERER_IN_DEBUG_AND_RELEASE=OFF `
+  -DPROFILER_IN_DEBUG_AND_RELEASE=OFF `
+  -DUSE_AVX2=OFF -DUSE_AVX=OFF -DUSE_SSE4_1=OFF -DUSE_SSE4_2=OFF `
+  -DUSE_LZCNT=OFF -DUSE_TZCNT=OFF -DUSE_F16C=OFF -DUSE_FMADD=OFF `
+  -DENABLE_ALL_WARNINGS=OFF `
+  -DTARGET_UNIT_TESTS=OFF -DTARGET_HELLO_WORLD=OFF `
+  -DTARGET_PERFORMANCE_TEST=OFF -DTARGET_SAMPLES=OFF -DTARGET_VIEWER=OFF
+
+cmake --build Build/out --config Release -j
+```
+
+
 The bridge checks that the Jolt headers and linked library have matching versions
 and build settings before registering types. If world creation reports a mismatch,
 rebuild Jolt from the same `JOLT_PHYSICS_DIR` source tree with
