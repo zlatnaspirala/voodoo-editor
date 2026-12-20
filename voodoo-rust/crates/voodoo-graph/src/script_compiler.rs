@@ -310,6 +310,7 @@ pub enum ScriptNodeKind {
     SetSpriteAnim,
     SetTexture,
     LoadBvhAnim,
+    AnimationControl,
 
     // Render Passes, Lighting, Shadows, Water & PostFX
     AddHZB,
@@ -402,6 +403,7 @@ pub fn script_node_category(kind: ScriptNodeKind) -> ScriptNodeCategory {
         | ScriptNodeKind::AddJsonTerrain
         | ScriptNodeKind::SetTexture
         | ScriptNodeKind::LoadBvhAnim
+        | ScriptNodeKind::AnimationControl
         | ScriptNodeKind::DespawnEntity
         | ScriptNodeKind::AddVolumetricLight
         | ScriptNodeKind::AddReflectionProbe => ScriptNodeCategory::SceneAndAssets,
@@ -573,6 +575,7 @@ pub fn script_node_catalog() -> &'static [ScriptNodeKind] {
         ScriptNodeKind::AddJsonTerrain,
         ScriptNodeKind::SetTexture,
         ScriptNodeKind::LoadBvhAnim,
+        ScriptNodeKind::AnimationControl,
         ScriptNodeKind::DespawnEntity,
         ScriptNodeKind::AddVolumetricLight,
         ScriptNodeKind::AddReflectionProbe,
@@ -1796,6 +1799,18 @@ pub fn script_node_spec(kind: ScriptNodeKind) -> (&'static str, Vec<PinDef>, Vec
                 PinDef::output("exec", PinType::Exec),
                 PinDef::output("duration", PinType::Float),
             ],
+        ),
+        ScriptNodeKind::AnimationControl => (
+            "Animation Control",
+            vec![
+                PinDef::input_exec("exec"),
+                PinDef::input("clip_name", PinType::String, PinDefault::String("*".into())),
+                PinDef::input("action", PinType::String, PinDefault::String("Play".into())),
+                PinDef::input("speed", PinType::Float, PinDefault::Float(1.0)),
+                PinDef::input("looping", PinType::Bool, PinDefault::Bool(true)),
+                PinDef::input("start_position", PinType::Float, PinDefault::Float(0.0)),
+            ],
+            vec![PinDef::output("exec", PinType::Exec)],
         ),
         ScriptNodeKind::SendImpulseRpc => (
             "Net Send Impulse",
@@ -3443,6 +3458,20 @@ fn emit_exec_node(
                 path_reg,
                 speed_reg,
                 looping_reg,
+            });
+        }
+        ScriptNodeKind::AnimationControl => {
+            let clip_reg = resolve_in(node_id, 1);
+            let action_reg = resolve_in(node_id, 2);
+            let speed_reg = resolve_in(node_id, 3);
+            let looping_reg = resolve_in(node_id, 4);
+            let start_position_reg = resolve_in(node_id, 5);
+            ops.push(OpCode::AnimationControl {
+                clip_reg,
+                action_reg,
+                speed_reg,
+                looping_reg,
+                start_position_reg,
             });
         }
         ScriptNodeKind::NetConnect => {
