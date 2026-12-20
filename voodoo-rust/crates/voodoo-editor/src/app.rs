@@ -7273,7 +7273,7 @@ impl VoodooEditorApp {
             }
             for clip in &cached.imported.animations {
                 self.imported_animations
-                    .push((clip.clone(), resolved_entities.clone(), true, 0.0));
+                    .push((clip.clone(), resolved_entities.clone(), true, 0.0, 1.0, 0.0, true));
             }
         }
         if let Some((last_id, _)) = self
