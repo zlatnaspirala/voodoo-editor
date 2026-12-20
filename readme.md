@@ -10,9 +10,9 @@
 > Physics works only after VM Play click.
 > Collision works, jolt basic test looks fine.
 > Optimised jolt build solution for oldies computers.
->
->
->
+> FPS , orbit camera passed on web and windows target.
+> 
+> 
 
 
 

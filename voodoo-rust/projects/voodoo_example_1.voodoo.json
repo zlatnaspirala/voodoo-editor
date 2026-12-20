@@ -35,8 +35,8 @@
     "interpolation": "CatmullRom",
     "loop_mode": "Loop"
   },
-  "camera_yaw": -9.210016,
-  "camera_pitch": -0.46000037,
+  "camera_yaw": -9.465021,
+  "camera_pitch": -0.4950006,
   "camera_dist": 23.999979,
   "camera_target": [
     0.0,
