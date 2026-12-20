@@ -3380,6 +3380,16 @@ impl VoodooEditorApp {
         };
         self.script_vm
             .execute(&self.node_canvas.compiled_script, event, &mut host);
+
+        // Pointer events belong to the hit entity, not every object-attached VM.
+        let target_entities = [hit.0];
+        execute_sub_script_event(
+            &self.entity_compiled_sub_scripts,
+            &mut self.entity_sub_script_vms,
+            &target_entities,
+            event,
+            &mut host,
+        );
     }
 
     fn dispatch_ui_script_event(
@@ -3431,19 +3441,9 @@ impl VoodooEditorApp {
         self.script_vm
             .execute(&self.node_canvas.compiled_script, EventKind::OnUiClick, &mut host);
 
-        self.sub_script_id_scratch.clear();
-        for &eid in self.entity_compiled_sub_scripts.keys() {
-            if host.scene.entities.contains_key(eid) {
-                self.sub_script_id_scratch.push(eid);
-            }
-        }
-        execute_sub_script_event(
-            &self.entity_compiled_sub_scripts,
-            &mut self.entity_sub_script_vms,
-            &self.sub_script_id_scratch,
-            EventKind::OnUiClick,
-            &mut host,
-        );
+        // UI elements currently have no scene-entity owner. Until ownership is
+        // explicit in the UI model, UI events are intentionally main-VM events;
+        // broadcasting them to unrelated entity scripts is incorrect.
     }
 
     fn package_icon_id(
@@ -4170,13 +4170,43 @@ impl VoodooEditorApp {
                     self.sub_script_id_scratch.push(eid);
                 }
             }
+            self.sub_script_id_scratch.sort_unstable();
+            self.sub_script_id_scratch.dedup();
+
+            let mut collision_entities = Vec::with_capacity(self.collision_events_scratch.len() * 2);
+            for collision in &self.collision_events_scratch {
+                collision_entities.push(collision.entity_a);
+                collision_entities.push(collision.entity_b);
+            }
+            collision_entities.sort_unstable();
+            collision_entities.dedup();
+
+            let mut net_entities = Vec::new();
+            for packet in &incoming_net {
+                let slot = match packet {
+                    ReplicationPacket::TransformSnapshot { entity_slot, .. }
+                    | ReplicationPacket::PositionSync { entity_slot, .. }
+                    | ReplicationPacket::RotationSync { entity_slot, .. }
+                    | ReplicationPacket::ScaleSync { entity_slot, .. }
+                    | ReplicationPacket::VertexAnimSync { entity_slot, .. }
+                    | ReplicationPacket::SpriteAnimSync { entity_slot, .. }
+                    | ReplicationPacket::MaterialSync { entity_slot, .. }
+                    | ReplicationPacket::ApplyImpulseRpc { entity_slot, .. } => *entity_slot as usize,
+                };
+                if slot < host.scene.transforms.len() {
+                    net_entities.push(host.scene.transforms.entity_at_slot(slot));
+                }
+            }
+            net_entities.sort_unstable();
+            net_entities.dedup();
+
             execute_sub_script_frame(
                 &self.entity_compiled_sub_scripts,
                 &mut self.entity_sub_script_vms,
                 &mut self.sub_scripts_dispatched_loaded,
                 &self.sub_script_id_scratch,
-                !self.collision_events_scratch.is_empty(),
-                !incoming_net.is_empty(),
+                &collision_entities,
+                &net_entities,
                 &mut host,
             );
         }
@@ -6137,6 +6167,10 @@ impl VoodooEditorApp {
             self.script_runtime_probe_baseline = Some(self.scene.probes.keys().collect());
             self.script_vm = ScriptVm::new();
             self.on_start_dispatched = false;
+            voodoo_runtime::reset_sub_script_runtime(
+                &mut self.entity_sub_script_vms,
+                &mut self.sub_scripts_dispatched_loaded,
+            );
             self.node_canvas.script_running = true;
             self.node_canvas.script_status = "VM running".into();
         }
@@ -6145,6 +6179,10 @@ impl VoodooEditorApp {
             self.node_canvas.script_running = false;
             self.script_vm = ScriptVm::new();
             self.on_start_dispatched = false;
+            voodoo_runtime::reset_sub_script_runtime(
+                &mut self.entity_sub_script_vms,
+                &mut self.sub_scripts_dispatched_loaded,
+            );
             if let Some(baseline) = self.script_runtime_baseline.take() {
                 let baseline: std::collections::HashSet<EntityId> = baseline.into_iter().collect();
                 let spawned: Vec<EntityId> = self.scene.entities.keys()
@@ -6559,14 +6597,42 @@ impl VoodooEditorApp {
             self.has_uncommitted_edit = true;
         }
 
+        if self.subscript_window.pending_compile {
+            self.subscript_window.pending_compile = false;
+            if let Some(root_eid) = self.subscript_window.active_root_entity {
+                if let Some(ss) = self.entity_sub_scripts.get(&root_eid) {
+                    match compile_visual_script(&ss.graph) {
+                        Ok(program) => {
+                            self.entity_compiled_sub_scripts.insert(root_eid, program);
+                            self.project.status_message = "Sub-script compiled and installed.".into();
+                        }
+                        Err(error) => {
+                            self.entity_compiled_sub_scripts.remove(&root_eid);
+                            self.entity_sub_script_vms.remove(&root_eid);
+                            self.sub_scripts_dispatched_loaded.remove(&root_eid);
+                            self.project.status_message = format!("Sub-script compile failed; execution disabled: {error}");
+                        }
+                    }
+                }
+            }
+        }
+
         if self.subscript_window.pending_close {
             self.subscript_window.pending_close = false;
             self.subscript_window.is_open = false;
             if let Some(root_eid) = self.subscript_window.active_root_entity.take() {
                 if let Some(ss) = self.entity_sub_scripts.get_mut(&root_eid) {
                     ss.graph = self.subscript_window.node_canvas.script_graph.clone();
-                    if let Ok(prog) = compile_visual_script(&ss.graph) {
-                        self.entity_compiled_sub_scripts.insert(root_eid, prog);
+                    match compile_visual_script(&ss.graph) {
+                        Ok(program) => {
+                            self.entity_compiled_sub_scripts.insert(root_eid, program);
+                        }
+                        Err(error) => {
+                            self.entity_compiled_sub_scripts.remove(&root_eid);
+                            self.entity_sub_script_vms.remove(&root_eid);
+                            self.sub_scripts_dispatched_loaded.remove(&root_eid);
+                            self.project.status_message = format!("Sub-script compile failed; execution disabled: {error}");
+                        }
                     }
                 }
             }

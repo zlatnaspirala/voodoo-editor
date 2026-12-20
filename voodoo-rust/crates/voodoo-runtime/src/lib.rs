@@ -19,4 +19,4 @@ pub use voodoo_rhi as rhi;
 pub use voodoo_ui as ui;
 
 pub use networking::apply_replication_packets;
-pub use scripts::{execute_main_script_frame, execute_sub_script_event, execute_sub_script_frame};
+pub use scripts::{execute_main_script_frame, execute_sub_script_event, execute_sub_script_frame, reset_sub_script_runtime};

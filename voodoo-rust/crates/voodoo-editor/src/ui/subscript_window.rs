@@ -49,6 +49,7 @@ pub struct SubScriptWindowState {
     pub pending_add_child: Option<PendingSpawnKind>,
     pub pending_add_child_light: bool,
     pub pending_close: bool,
+    pub pending_compile: bool,
     pub pending_delete_child: Option<EntityId>,
     pub controller_notice: Option<String>,
 }
@@ -77,6 +78,7 @@ impl Default for SubScriptWindowState {
             pending_add_child: None,
             pending_add_child_light: false,
             pending_close: false,
+            pending_compile: false,
             pending_delete_child: None,
             controller_notice: None,
         }
@@ -334,6 +336,7 @@ impl SubScriptWindowState {
                 if let Some(ss) = sub_scripts.get_mut(&root_eid) {
                     ss.graph = self.node_canvas.script_graph.clone();
                     self.node_canvas.recompile_script();
+                    self.pending_compile = true;
                     self.node_canvas.modified = false;
                     self.is_saved = true;
                     self.save_status = "Saved".into();
