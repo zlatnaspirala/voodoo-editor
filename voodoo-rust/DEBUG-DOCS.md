@@ -1,4 +1,11 @@
 >
+> <img src="./voodoo_crate_dependency_blocks.png">
+>
+>
+>
+
+
+>
 > ## TODO:
 >
 
