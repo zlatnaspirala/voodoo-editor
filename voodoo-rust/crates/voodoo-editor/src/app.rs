@@ -2278,9 +2278,13 @@ impl<'a> EngineScriptHost for AppScriptHost<'a> {
             }
             match action.as_str() {
                 "play" => {
+                    if *playing {
+                        *paused_elapsed += (now - *started_at).max(0.0) * *clip_speed;
+                    } else {
+                        *paused_elapsed = start_position.clamp(0.0, 1.0) * clip.duration_sec;
+                    }
                     *clip_looping = looping;
                     *clip_speed = playback_speed;
-                    *paused_elapsed = start_position.clamp(0.0, 1.0) * clip.duration_sec;
                     *started_at = now;
                     *playing = true;
                 }
