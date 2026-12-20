@@ -99,13 +99,13 @@ impl RuntimeAnimation {
                 self.sample(self.paused_elapsed, transforms);
             }
         } else if action.eq_ignore_ascii_case("Resume") {
-            if self.paused {
+            if !self.playing {
                 self.started_at = now;
-                self.speed = next_speed;
-                self.looping = looping;
                 self.playing = true;
-                self.paused = false;
             }
+            self.speed = next_speed;
+            self.looping = looping;
+            self.paused = false;
         } else if action.eq_ignore_ascii_case("Stop") {
             self.playing = false;
             self.paused = false;
