@@ -390,6 +390,9 @@ impl SubScriptWindowState {
         ui.small("Objects created here belong to this parent root.");
 
         ui.horizontal_wrapped(|ui| {
+            if ui.small_button("+ Child Entity").clicked() {
+                self.pending_add_child = Some(PendingSpawnKind::SceneEntity);
+            }
             if ui.small_button("+ Child Cube").clicked() {
                 self.pending_add_child = Some(PendingSpawnKind::Cube);
             }

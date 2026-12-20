@@ -55,6 +55,8 @@ impl Default for CinematicCameraPath {
 pub enum SavedPrimitiveKind {
     #[default]
     Empty,
+    /// Transform-only scene marker with no render geometry.
+    SceneEntity,
     Sphere,
     Box,
     Plane,
