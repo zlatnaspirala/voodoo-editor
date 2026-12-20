@@ -93,6 +93,11 @@ pub fn kind_color(kind: AssetKind) -> Color32 {
 // const BVH_ICON: &[u8] = include_bytes!("../../../../assets/icons/assets-icons/file-icon-bvh.webp");
 // const MP3_ICON: &[u8] = include_bytes!("../../../../assets/icons/assets-icons/file-icon-mp3.webp");
 // const MP4_ICON: &[u8] = include_bytes!("../../../../assets/icons/assets-icons/file-icon-mp4.webp");
+const TEXTURE_ICON: &[u8] = include_bytes!("../../../../assets/icons/assets-icons/file-icon-texture.png");
+
+fn asset_icon_texture_key(kind: AssetKind, ext: &str) -> &str {
+    if kind == AssetKind::Texture { "texture" } else { ext }
+}
 
 const OBJ_ICON: &[u8] = include_bytes!("../../../../assets/icons/assets-icons/file-icon-obj.png");
 const GLB_ICON: &[u8] = include_bytes!("../../../../assets/icons/assets-icons/file-icon-glb.png");
@@ -348,6 +353,7 @@ impl AssetsPanelState {
             ("bvh", BVH_ICON),
             ("mp3", MP3_ICON),
             ("mp4", MP4_ICON),
+            ("texture", TEXTURE_ICON),
         ] {
             if self.icon_textures.contains_key(ext) {
                 continue;
@@ -614,7 +620,7 @@ impl AssetsPanelState {
                         Vec2::new(36.0, 36.0),
                     );
                     let ext = entry.extension();
-                    paint_asset_icon(ui.painter(), icon_rect, entry.kind, &ext, self.icon_textures.get(&ext));
+                    paint_asset_icon(ui.painter(), icon_rect, entry.kind, &ext, self.icon_textures.get(asset_icon_texture_key(entry.kind, &ext)));
 
                     // 2. Format Badge (e.g. GLB, PNG, BVH)
                     let badge_rect = Rect::from_min_size(
@@ -697,7 +703,7 @@ impl AssetsPanelState {
                                 Vec2::new(22.0, 22.0),
                                 egui::Sense::hover(),
                             );
-                            paint_asset_icon(ui.painter(), tip_icon_rect, entry.kind, &ext, self.icon_textures.get(&ext));
+                            paint_asset_icon(ui.painter(), tip_icon_rect, entry.kind, &ext, self.icon_textures.get(asset_icon_texture_key(entry.kind, &ext)));
                             ui.vertical(|ui| {
                                 ui.strong(&entry.rel_path);
                                 ui.small(format!(
@@ -743,7 +749,7 @@ impl AssetsPanelState {
                                 .and_then(|e| e.to_str())
                                 .map(|s| s.to_ascii_lowercase())
                                 .unwrap_or_default();
-                            paint_asset_icon(ui.painter(), preview_icon_rect, preview.kind, &ext, self.icon_textures.get(&ext));
+                            paint_asset_icon(ui.painter(), preview_icon_rect, preview.kind, &ext, self.icon_textures.get(asset_icon_texture_key(preview.kind, &ext)));
 
                             let kind_col = kind_color(preview.kind);
                             ui.colored_label(
