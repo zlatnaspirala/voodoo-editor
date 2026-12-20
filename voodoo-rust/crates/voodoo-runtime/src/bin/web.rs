@@ -333,7 +333,7 @@ use voodoo_runtime::orbit_camera::OrbitCameraController;
     fn load_project(
         rhi: &mut dyn RhiDevice,
         renderer: &mut VoodooRenderer,
-    ) -> Result<(Scene, u8, CompiledProgram, OrbitCameraController), String> {
+    ) -> Result<(Scene, u8, CompiledProgram, OrbitCameraController, Vec<RuntimeAnimation>), String> {
         let json = std::fs::read_to_string(PROJECT_PATH)
             .map_err(|error| format!("Could not read packaged project {PROJECT_PATH}: {error}"))?;
         let doc = SavedProjectFile::from_json(&json)?;
@@ -365,6 +365,7 @@ use voodoo_runtime::orbit_camera::OrbitCameraController;
         let mut uploaded_meshes = HashMap::new();
         let mut material_textures = HashMap::new();
         let mut entities_by_name = HashMap::new();
+        let mut saved_entity_ids = Vec::with_capacity(doc.entities.len());
 
         for saved in &doc.entities {
             let entity = if saved.primitive == SavedPrimitiveKind::PlanarWater {
@@ -388,6 +389,7 @@ use voodoo_runtime::orbit_camera::OrbitCameraController;
                 meta.active = saved.active;
             }
             entities_by_name.insert(saved.name.clone(), entity);
+            saved_entity_ids.push(entity);
 
             for slot in &saved.mesh_slots {
                 let Some(bucket) = buckets.get(slot.geometry_index) else {
@@ -471,6 +473,28 @@ use voodoo_runtime::orbit_camera::OrbitCameraController;
         }
         scene.transforms.propagate();
 
+        let mut runtime_animations = Vec::with_capacity(doc.animations.len());
+        for saved_animation in &doc.animations {
+            let node_entities: Vec<EntityId> = saved_animation.node_entity_indices
+                .iter()
+                .map(|&index| saved_entity_ids.get(index).copied().unwrap_or_default())
+                .collect();
+            let mut animation = RuntimeAnimation::new(saved_animation.clip.clone(), node_entities);
+            if saved_animation.playing {
+                animation.control(
+                    "*",
+                    "Play",
+                    saved_animation.speed,
+                    saved_animation.looping,
+                    0.0,
+                    scene.time_sec,
+                    None,
+                    &mut scene.transforms,
+                );
+            }
+            runtime_animations.push(animation);
+        }
+
         let target = Vec3::from_array(doc.camera_target);
         let yaw = doc.camera_yaw;
         let pitch = doc.camera_pitch;
@@ -495,7 +519,7 @@ use voodoo_runtime::orbit_camera::OrbitCameraController;
         renderer.settings.bloom_strength = doc.render.bloom_strength;
         renderer.settings.motion_blur_strength = doc.render.motion_blur_strength;
         renderer.settings.exposure = doc.render.exposure;
-        Ok((scene, doc.camera_mode, script, orbit))
+        Ok((scene, doc.camera_mode, script, orbit, runtime_animations))
     }
 
     struct RuntimeScriptHost<'a> {
@@ -652,7 +676,12 @@ use voodoo_runtime::orbit_camera::OrbitCameraController;
             }
             let node_entities: Vec<EntityId> = entities.into_iter().flatten().collect();
             for clip in imported.animations {
-                self.animations.push(RuntimeAnimation::new(clip, node_entities.clone()));
+                let mut animation = RuntimeAnimation::new(clip, node_entities.clone());
+                animation.control(
+                    "*", "Play", 1.0, true, 0.0, self.scene.time_sec, None,
+                    &mut self.scene.transforms,
+                );
+                self.animations.push(animation);
             }
 
             root_entity
@@ -1346,7 +1375,7 @@ use voodoo_runtime::orbit_camera::OrbitCameraController;
             EmdawnRhiDevice::new("#canvas", 1280, 720).expect("initialize Voodoo Emscripten RHI");
         let (width, height) = rhi.surface_size();
         let mut renderer = VoodooRenderer::new(&mut rhi);
-        let (scene, camera_mode, script, orbit) = match load_project(&mut rhi, &mut renderer) {
+        let (scene, camera_mode, script, orbit, animations) = match load_project(&mut rhi, &mut renderer) {
             Ok(project) => project,
             Err(error) => {
                 panic!("Voodoo Runtime project startup failed: {error}");
@@ -1358,7 +1387,7 @@ use voodoo_runtime::orbit_camera::OrbitCameraController;
             rhi,
             renderer,
             scene,
-            animations: Vec::new(),
+            animations,
             orbit,
             script,
             script_vm: ScriptVm::new(),
