@@ -2,7 +2,7 @@ use crate::assets::{AssetKind, AssetRegistry, PbrMaterialDocument};
 use crate::egui_rhi::EguiRhiRenderer;
 use crate::input::{ControllerKind, ControllerRuntime, KeyboardState};
 use crate::project::{
-    ProjectState, SavedEntity, SavedMaterial, SavedPhysics, SavedPrimitiveKind, SavedProjectFile,
+    ProjectState, SavedAnimationClip, SavedEntity, SavedMaterial, SavedPhysics, SavedPrimitiveKind, SavedProjectFile,
     SavedRenderSettings, SavedMeshGeometry, SavedMeshMaterial, SavedMeshSlot, SubScriptData,
 };
 use crate::ui::assets_panel::{AssetsPanelAction, AssetsPanelState};
@@ -7401,10 +7401,12 @@ impl VoodooEditorApp {
 
     pub fn capture_snapshot(&self) -> SavedProjectFile {
         let mut saved_entities = Vec::new();
+        let mut saved_entity_indices: HashMap<EntityId, usize> = HashMap::new();
         let mut saved_mesh_geometries = Vec::new();
         let mut mesh_geometry_indices: HashMap<MeshId, usize> = HashMap::new();
         let mut linked_lights = Vec::new();
         for (eid, meta) in &self.scene.entities {
+            saved_entity_indices.insert(eid, saved_entities.len());
             let transform = self.scene.transforms.local(eid).unwrap_or_default();
             let inst_opt = self.scene.instances.iter().find(|i| i.entity == eid);
             let light_data = self.scene.light_of_entity(eid).and_then(|lid| {
@@ -7534,6 +7536,21 @@ impl VoodooEditorApp {
             .map(|(_, l)| *l)
             .collect();
 
+        let saved_animations: Vec<SavedAnimationClip> = self.imported_animations
+            .iter()
+            .map(|(clip, entities, looping, _started_at, speed, _paused_elapsed, playing)| {
+                SavedAnimationClip {
+                    clip: clip.clone(),
+                    node_entity_indices: entities.iter()
+                        .map(|entity| saved_entity_indices.get(entity).copied().unwrap_or(usize::MAX))
+                        .collect(),
+                    looping: *looping,
+                    speed: *speed,
+                    playing: *playing,
+                }
+            })
+            .collect();
+
         SavedProjectFile {
             version: 1,
             project_name: self.project.name.clone(),
@@ -7568,6 +7585,7 @@ impl VoodooEditorApp {
                 cull_meshlet64: self.renderer.settings.cull_mode == CullModeKind::Meshlet64,
             },
             entities: saved_entities,
+            animations: saved_animations,
             mesh_geometries: saved_mesh_geometries,
             lights: unlinked_lights,
             probes: self.scene.probes.values().copied().collect(),
