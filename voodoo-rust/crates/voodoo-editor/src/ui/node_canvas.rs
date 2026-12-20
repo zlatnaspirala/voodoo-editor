@@ -1080,6 +1080,7 @@ fn script_node_color(kind: ScriptNodeKind) -> Color32 {
         ScriptNodeCategory::GameUI => Color32::from_rgb(255, 110, 150),
         ScriptNodeCategory::Comments => Color32::from_rgb(135, 145, 160),
         ScriptNodeCategory::All => Color32::from_rgb(150, 160, 180),
+        ScriptNodeCategory::Variables => Color32::from_rgb(190, 150, 255),
     }
 }
 
