@@ -259,7 +259,8 @@ use winit::{application::ApplicationHandler,dpi::{LogicalSize,PhysicalPosition},
             }
             entities_by_name.insert(saved.name.clone(), entity);
             if let Some(sub_script) = &saved.sub_script {
-                match compile_visual_script(&sub_script.graph) {
+                // match compile_visual_script(&sub_script.graph) {
+                match compile_visual_script_with_variables(&sub_script.graph, &doc.script_variables).or_else(|_| compile_visual_script(&sub_script.graph)) {
                     Ok(program) => { entity_sub_scripts.insert(entity, program); }
                     Err(error) => log::warn!("[RuntimeScript] Could not compile sub-script '{}' for '{}': {error}", sub_script.name, saved.name),
                 }

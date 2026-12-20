@@ -51,6 +51,7 @@ pub fn execute_sub_script_frame<H: EngineScriptHost>(
             vm.execute(program, EventKind::LoadedInScene, host);
             vm.execute(program, EventKind::OnStart, host);
             loaded.insert(entity);
+            log::info!("[SubScript] LoadedInScene/OnStart dispatched");
         }
 
         vm.execute(program, EventKind::OnTick, host);
