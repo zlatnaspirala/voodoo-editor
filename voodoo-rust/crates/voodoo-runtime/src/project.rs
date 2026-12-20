@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use voodoo_core::{LightData, ReflectionProbeData, SpriteSheetAnim, Transform, VertexAnimParams, WaterPlaneData};
 use voodoo_graph::{NodeGraph, ScriptNodeKind, ScriptVariable};
 use voodoo_gltf::geometry::compute_bounds;
-use voodoo_gltf::{GeometryBucket, Meshlet64, PackedVertex};
+use voodoo_gltf::{AnimationClip, GeometryBucket, Meshlet64, PackedVertex};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub enum CameraPathInterpolation {
@@ -291,6 +291,24 @@ pub struct SavedRenderSettings {
     pub cull_meshlet64: bool,
 }
 
+/// Animation clip data and its node mapping in the saved entity array.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SavedAnimationClip {
+    pub clip: AnimationClip,
+    #[serde(default)]
+    pub node_entity_indices: Vec<usize>,
+    #[serde(default = "default_true")]
+    pub looping: bool,
+    #[serde(default = "default_animation_speed")]
+    pub speed: f32,
+    #[serde(default = "default_true")]
+    pub playing: bool,
+}
+
+fn default_animation_speed() -> f32 {
+    1.0
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SavedProjectFile {
     pub version: u32,
@@ -305,6 +323,9 @@ pub struct SavedProjectFile {
     pub ortho_height: f32,
     pub render: SavedRenderSettings,
     pub entities: Vec<SavedEntity>,
+    /// Skeletal animation clips mapped to stable indices in the saved entity array.
+    #[serde(default)]
+    pub animations: Vec<SavedAnimationClip>,
     /// Deduplicated geometry table; mesh slots reference entries by index.
     #[serde(default)]
     pub mesh_geometries: Vec<SavedMeshGeometry>,
