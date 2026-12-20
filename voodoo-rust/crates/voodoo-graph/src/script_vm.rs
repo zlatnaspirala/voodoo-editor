@@ -1,6 +1,7 @@
 use crate::script_bytecode::{CompiledProgram, EventKind, OpCode, Value};
 use std::collections::HashMap;
 use glam::{Vec2, Vec3, Vec4};
+use voodoo_core::EntityId;
 
 fn parse_components(text: &str, expected: usize) -> Option<Vec<f32>> {
     let trimmed = text.trim().trim_start_matches('(').trim_end_matches(')')
@@ -35,6 +36,10 @@ fn normalize_variable_value(raw: Value, default: &Value, validate_json: bool) ->
 pub trait EngineScriptHost {
     fn time_sec(&self) -> f32;
     fn delta_time(&self) -> f32;
+
+    /// Identifies the entity whose attached sub-script is currently executing.
+    /// Main scripts run with no entity context.
+    fn set_script_entity_context(&mut self, _entity: Option<EntityId>) {}
 
     // Scene Object & Transform Getters
     fn get_scene_object(&self, _name: &str) -> (usize, bool) {

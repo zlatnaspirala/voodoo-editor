@@ -46,6 +46,7 @@ pub fn execute_sub_script_frame<H: EngineScriptHost>(
             continue;
         };
         let vm = vms.entry(entity).or_insert_with(ScriptVm::new);
+        host.set_script_entity_context(Some(entity));
 
         if !loaded.contains(&entity) {
             vm.execute(program, EventKind::LoadedInScene, host);
@@ -62,6 +63,7 @@ pub fn execute_sub_script_frame<H: EngineScriptHost>(
             vm.execute(program, EventKind::OnNetEvent, host);
         }
     }
+    host.set_script_entity_context(None);
 }
 
 /// Dispatches one event to active entity-attached scripts.
@@ -77,8 +79,10 @@ pub fn execute_sub_script_event<H: EngineScriptHost>(
             continue;
         };
         let vm = vms.entry(entity).or_insert_with(ScriptVm::new);
+        host.set_script_entity_context(Some(entity));
         vm.execute(program, event, host);
     }
+    host.set_script_entity_context(None);
 }
 
 #[cfg(test)]

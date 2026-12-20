@@ -1110,6 +1110,7 @@ struct AppScriptHost<'a> {
     net: &'a mut NetworkSession,
     http_response: Arc<Mutex<HttpResponseState>>,
     controller_entity: Option<EntityId>,
+    active_script_entity: Option<EntityId>,
     controllers: &'a mut ControllerRuntime,
     ui_canvas: &'a mut UiCanvas,
     last_ui_event_name: &'a str,
@@ -1328,6 +1329,10 @@ impl AppScriptHost<'_> {
 }
 
 impl<'a> EngineScriptHost for AppScriptHost<'a> {
+    fn set_script_entity_context(&mut self, entity: Option<EntityId>) {
+        self.active_script_entity = entity;
+    }
+
     fn time_sec(&self) -> f32 {
         self.scene.time_sec
     }
@@ -1338,6 +1343,11 @@ impl<'a> EngineScriptHost for AppScriptHost<'a> {
     fn get_scene_object(&self, name: &str) -> (usize, bool) {
         let trimmed = name.trim();
         if trimmed.is_empty() || trimmed == "*" {
+            if let Some(entity) = self.active_script_entity {
+                if let Some(slot) = self.scene.transforms.slot_of(entity) {
+                    return (slot, true);
+                }
+            }
             return (0, !self.scene.transforms.is_empty());
         }
         if let Some(eid) = self.scene.find_entity_by_name(trimmed) {
@@ -3355,6 +3365,7 @@ impl VoodooEditorApp {
                 .find(|(_, sub_script)| sub_script.is_controller)
                 .map(|(entity, _)| *entity)
                 .or(self.hierarchy.selected_entity),
+            active_script_entity: None,
             controllers: &mut self.controllers,
             ui_canvas: &mut self.ui_canvas,
             last_ui_event_name: &self.last_ui_event_name,
@@ -3404,6 +3415,7 @@ impl VoodooEditorApp {
                 .find(|(_, sub_script)| sub_script.is_controller)
                 .map(|(entity, _)| *entity)
                 .or(self.hierarchy.selected_entity),
+            active_script_entity: None,
             controllers: &mut self.controllers,
             ui_canvas: &mut self.ui_canvas,
             last_ui_event_name: &self.last_ui_event_name,
@@ -4128,6 +4140,7 @@ impl VoodooEditorApp {
                     .find(|(_, sub_script)| sub_script.is_controller)
                     .map(|(entity, _)| *entity)
                     .or(self.hierarchy.selected_entity),
+                active_script_entity: None,
                 controllers: &mut self.controllers,
                 ui_canvas: &mut self.ui_canvas,
                 last_ui_event_name: &self.last_ui_event_name,
