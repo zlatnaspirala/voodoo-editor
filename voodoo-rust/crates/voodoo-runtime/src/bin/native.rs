@@ -849,6 +849,7 @@ use winit::{application::ApplicationHandler,dpi::{LogicalSize,PhysicalPosition},
 
         fn despawn_entity(&mut self, slot: usize) {
             if let Some(entity) = self.slot_entity(slot) {
+                self.animations.retain(|animation| !animation.references_entity(entity));
                 self.physics.remove_entity(entity);
                 self.scene.despawn_entity(entity);
             }
