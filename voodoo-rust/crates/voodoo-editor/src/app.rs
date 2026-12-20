@@ -1101,7 +1101,7 @@ struct AppScriptHost<'a> {
     physics: &'a mut PhysicsWorld,
     renderer: &'a mut VoodooRenderer,
     rhi: &'a mut dyn RhiDevice,
-    imported_animations: &'a mut Vec<(AnimationClip, Vec<EntityId>, bool, f32)>,
+    imported_animations: &'a mut Vec<(AnimationClip, Vec<EntityId>, bool, f32, f32, f32, bool)>,
     hierarchy_hidden_entities: &'a mut HashSet<EntityId>,
     imported_asset_cache: &'a mut HashMap<String, CachedModelAsset>,
     mesh_hull_points: &'a mut HashMap<MeshId, Vec<[f32; 3]>>,
@@ -1291,7 +1291,7 @@ impl<'a> AppScriptHost<'a> {
         }
         for clip in &cached.imported.animations {
             self.imported_animations
-                .push((clip.clone(), resolved_entities.clone(), true, 0.0));
+                .push((clip.clone(), resolved_entities.clone(), true, 0.0, 1.0, 0.0, true));
         }
 
         root_eid
@@ -2248,8 +2248,70 @@ impl<'a> EngineScriptHost for AppScriptHost<'a> {
                     .unwrap_or_else(|| if idx == 0 { root_eid } else { EntityId::default() })
             })
             .collect();
-        self.imported_animations.push((clip, resolved_entities, looping, self.scene.time_sec));
+        self.imported_animations.push((clip, resolved_entities, looping, self.scene.time_sec, 1.0, 0.0, true));
         duration
+    }
+
+    fn control_animation(
+        &mut self,
+        clip_name: &str,
+        action: &str,
+        speed: f32,
+        looping: bool,
+        start_position: f32,
+    ) {
+        let name_filter = clip_name.trim();
+        let action = action.trim().to_ascii_lowercase();
+        let now = self.scene.time_sec;
+        let target = self.active_script_entity;
+        let playback_speed = if speed.is_finite() { speed.abs().max(0.01) } else { 1.0 };
+        for (clip, entities, clip_looping, started_at, clip_speed, paused_elapsed, playing) in
+            &mut self.imported_animations
+        {
+            if name_filter != "*" && !name_filter.is_empty()
+                && !clip.name.eq_ignore_ascii_case(name_filter)
+            {
+                continue;
+            }
+            if target.is_some_and(|entity| !entities.contains(&entity)) {
+                continue;
+            }
+            match action.as_str() {
+                "play" => {
+                    *clip_looping = looping;
+                    *clip_speed = playback_speed;
+                    *paused_elapsed = start_position.clamp(0.0, 1.0) * clip.duration_sec;
+                    *started_at = now;
+                    *playing = true;
+                }
+                "stop" => {
+                    *playing = false;
+                    *paused_elapsed = 0.0;
+                    *started_at = now;
+                    clip.sample_with_looping(
+                        0.0,
+                        &mut self.scene.transforms,
+                        entities,
+                        *clip_looping,
+                    );
+                }
+                "pause" => {
+                    if *playing {
+                        *paused_elapsed += (now - *started_at).max(0.0) * *clip_speed;
+                        *playing = false;
+                    }
+                }
+                "resume" => {
+                    if !*playing {
+                        *started_at = now;
+                        *playing = true;
+                    }
+                    *clip_looping = looping;
+                    *clip_speed = playback_speed;
+                }
+                _ => log::warn!("[VisualScript] Unknown animation action '{action}'"),
+            }
+        }
     }
 
     fn set_hiz_enabled(&mut self, enabled: bool) {
@@ -3006,7 +3068,7 @@ pub struct VoodooEditorApp {
     pub entity_primitives: HashMap<EntityId, SavedPrimitiveKind>,
     pub entity_physics_desc: HashMap<EntityId, BodyDesc>,
     pub net: NetworkSession,
-    pub imported_animations: Vec<(AnimationClip, Vec<EntityId>, bool, f32)>,
+    pub imported_animations: Vec<(AnimationClip, Vec<EntityId>, bool, f32, f32, f32, bool)>,
     pub hierarchy_hidden_entities: HashSet<EntityId>,
     pub keys: KeyboardState,
     pub controllers: ControllerRuntime,
@@ -4050,7 +4112,7 @@ impl VoodooEditorApp {
         }
         for clip in imported.animations {
             self.imported_animations
-                .push((clip, resolved_entities.clone(), true, 0.0));
+                .push((clip, resolved_entities.clone(), true, 0.0, 1.0, 0.0, true));
         }
     }
 
@@ -4090,13 +4152,17 @@ impl VoodooEditorApp {
         }
 
         // Advance any imported .glb animation clips
-        for (clip, node_entities, looping, started_at) in &self.imported_animations {
-            clip.sample_with_looping(
-                self.scene.time_sec - *started_at,
-                &mut self.scene.transforms,
-                node_entities,
-                *looping,
-            );
+        for (clip, node_entities, looping, started_at, speed, paused_elapsed, playing) in &self.imported_animations {
+            if *playing {
+                let elapsed = *paused_elapsed
+                    + (self.scene.time_sec - *started_at).max(0.0) * *speed;
+                clip.sample_with_looping(
+                    elapsed,
+                    &mut self.scene.transforms,
+                    node_entities,
+                    *looping,
+                );
+            }
         }
 
         // Physics simulation is a runtime operation: keep all bodies registered
@@ -6332,7 +6398,7 @@ impl VoodooEditorApp {
                 for entity in spawned {
                     self.despawn_entity_full(entity);
                 }
-                self.imported_animations.retain(|(_, entities, _, _)| {
+                self.imported_animations.retain(|(_, entities, _, _, _, _, _)| {
                     entities.iter().any(|entity| self.scene.entities.contains_key(*entity))
                 });
             }
