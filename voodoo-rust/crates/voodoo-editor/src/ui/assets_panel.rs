@@ -88,10 +88,16 @@ pub fn kind_color(kind: AssetKind) -> Color32 {
     }
 }
 
-const OBJ_ICON: &[u8] = include_bytes!("../../../../assets/icons/assets-icons/file-icon-obj.webp");
-const GLB_ICON: &[u8] = include_bytes!("../../../../assets/icons/assets-icons/file-icon-glb.webp");
+// const OBJ_ICON: &[u8] = include_bytes!("../../../../assets/icons/assets-icons/file-icon-obj.webp");
+// const GLB_ICON: &[u8] = include_bytes!("../../../../assets/icons/assets-icons/file-icon-glb.webp");
+// const BVH_ICON: &[u8] = include_bytes!("../../../../assets/icons/assets-icons/file-icon-bvh.webp");
+// const MP3_ICON: &[u8] = include_bytes!("../../../../assets/icons/assets-icons/file-icon-mp3.webp");
+// const MP4_ICON: &[u8] = include_bytes!("../../../../assets/icons/assets-icons/file-icon-mp4.webp");
+
+const OBJ_ICON: &[u8] = include_bytes!("../../../../assets/icons/assets-icons/file-icon-obj.png");
+const GLB_ICON: &[u8] = include_bytes!("../../../../assets/icons/assets-icons/file-icon-glb.png");
 const BVH_ICON: &[u8] = include_bytes!("../../../../assets/icons/assets-icons/file-icon-bvh.webp");
-const MP3_ICON: &[u8] = include_bytes!("../../../../assets/icons/assets-icons/file-icon-mp3.webp");
+const MP3_ICON: &[u8] = include_bytes!("../../../../assets/icons/assets-icons/file-icon-mp3.png");
 const MP4_ICON: &[u8] = include_bytes!("../../../../assets/icons/assets-icons/file-icon-mp4.webp");
 
 /// Paints a bundled format icon when one exists, retaining vector fallbacks for other assets.
