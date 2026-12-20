@@ -31,10 +31,26 @@ impl AnimationClip {
         transforms: &mut TransformPool,
         node_entities: &[EntityId],
     ) {
+        self.sample_with_looping(time_sec, transforms, node_entities, true);
+    }
+
+    /// Samples a clip with explicit playback wrapping. Non-looping clips hold their
+    /// final pose once playback reaches the end.
+    pub fn sample_with_looping(
+        &self,
+        time_sec: f32,
+        transforms: &mut TransformPool,
+        node_entities: &[EntityId],
+        looping: bool,
+    ) {
         if self.duration_sec <= 1e-5 {
             return;
         }
-        let t = time_sec.rem_euclid(self.duration_sec);
+        let t = if looping {
+            time_sec.rem_euclid(self.duration_sec)
+        } else {
+            time_sec.clamp(0.0, self.duration_sec)
+        };
 
         for ch in &self.channels {
             let Some(&eid) = node_entities.get(ch.node_index) else {
