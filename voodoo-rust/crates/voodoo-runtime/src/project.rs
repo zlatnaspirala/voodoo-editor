@@ -296,7 +296,7 @@ pub struct SavedRenderSettings {
 pub struct SavedAnimationClip {
     pub clip: AnimationClip,
     #[serde(default)]
-    pub node_entity_indices: Vec<usize>,
+    pub node_entity_indices: Vec<Option<usize>>,
     #[serde(default = "default_true")]
     pub looping: bool,
     #[serde(default = "default_animation_speed")]
