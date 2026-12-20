@@ -4050,7 +4050,7 @@ impl VoodooEditorApp {
         }
         for clip in imported.animations {
             self.imported_animations
-                .push((clip, resolved_entities.clone()));
+                .push((clip, resolved_entities.clone(), true, 0.0));
         }
     }
 
