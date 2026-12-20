@@ -147,30 +147,24 @@ mod tests {
 
     #[test]
     fn play_pause_resume_and_stop_preserve_expected_time() {
-        let mut transforms = TransformPool::new();
-        let entity = voodoo_core::Scene::new().entities.keys().next().unwrap_or_else(|| {
-            // Use a real entity ID without depending on scene construction details.
-            let mut scene = voodoo_core::Scene::new();
-            scene.spawn_entity("Animated", Default::default(), None)
-        });
-        // The pool is populated independently so the test exercises clip sampling.
-        transforms.insert(entity, Default::default());
+        let mut scene = voodoo_core::Scene::new();
+        let entity = scene.spawn_entity("Animated", Default::default(), None);
         let mut animation = RuntimeAnimation::new(test_clip(), vec![entity]);
 
-        animation.control("Walk", "Play", 1.0, false, 0.0, 0.0, None, &mut transforms);
-        animation.update(0.5, &mut transforms);
-        assert!((transforms.local(entity).unwrap().translation.x - 0.5).abs() < 1e-4);
+        animation.control("Walk", "Play", 1.0, false, 0.0, 0.0, None, &mut scene.transforms);
+        animation.update(0.5, &mut scene.transforms);
+        assert!((scene.transforms.local(entity).unwrap().translation.x - 0.5).abs() < 1e-4);
 
-        animation.control("Walk", "Pause", 1.0, false, 0.0, 0.5, None, &mut transforms);
-        animation.update(1.0, &mut transforms);
-        assert!((transforms.local(entity).unwrap().translation.x - 0.5).abs() < 1e-4);
+        animation.control("Walk", "Pause", 1.0, false, 0.0, 0.5, None, &mut scene.transforms);
+        animation.update(1.0, &mut scene.transforms);
+        assert!((scene.transforms.local(entity).unwrap().translation.x - 0.5).abs() < 1e-4);
 
-        animation.control("Walk", "Resume", 1.0, false, 0.0, 1.0, None, &mut transforms);
-        animation.update(1.5, &mut transforms);
-        assert!((transforms.local(entity).unwrap().translation.x - 1.0).abs() < 1e-4);
+        animation.control("Walk", "Resume", 1.0, false, 0.0, 1.0, None, &mut scene.transforms);
+        animation.update(1.5, &mut scene.transforms);
+        assert!((scene.transforms.local(entity).unwrap().translation.x - 1.0).abs() < 1e-4);
 
-        animation.control("Walk", "Stop", 1.0, false, 0.0, 1.5, None, &mut transforms);
-        assert!(transforms.local(entity).unwrap().translation.abs_diff_eq(Vec3::ZERO, 1e-4));
+        animation.control("Walk", "Stop", 1.0, false, 0.0, 1.5, None, &mut scene.transforms);
+        assert!(scene.transforms.local(entity).unwrap().translation.abs_diff_eq(Vec3::ZERO, 1e-4));
     }
 
     #[test]
