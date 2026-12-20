@@ -4421,6 +4421,14 @@ impl VoodooEditorApp {
 
 
                     ui.menu_button("Add", |ui| {
+                        ui.menu_button("Scene Objects", |ui| {
+                            if ui.button("Empty Entity (Transform Only)").on_hover_text(
+                                "Create a named scene point with position and rotation, but no mesh, material, collider, or physics body"
+                            ).clicked() {
+                                self.hierarchy.pending_spawn_object = Some(PendingSpawnKind::SceneEntity);
+                                ui.close_menu();
+                            }
+                        });
                         ui.menu_button("Materials", |ui| {
                             if ui.button("PBR Material Asset").clicked() {
                                 match self.assets.create_pbr_material("NewPBR") {
