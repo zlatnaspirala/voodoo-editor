@@ -1334,88 +1334,91 @@ impl SubScriptWindowState {
             );
         }
 
-        // 7. 3D Real-Time Physics Collider Wireframes (Cube, Cylinder, Sphere)
+        // 7. Physics collider wireframes use the complete composed transform.
+        // Keep the preview in root-local space, but retain the root's scale so
+        // child collider offsets and dimensions inherit the parent scale.
         if self.preview_show_colliders {
             let coll_stroke = Stroke::new(2.0_f32, Color32::from_rgb(34, 197, 94));
-            let all_entities = std::iter::once(&root_eid).chain(children.iter());
+            let root_scale = Mat4::from_scale(parent_scale);
+            let root_transform = scene.transforms.local(root_eid).unwrap_or_default();
 
-            for &eid in all_entities {
-                if let Some(desc) = entity_physics_desc.get(&eid) {
-                    let is_root_ent = eid == root_eid;
-                    let tr = scene.transforms.local(eid).unwrap_or_default();
-                    let pos = if is_root_ent { parent_center } else { tr.translation };
-                    let rot = tr.rotation;
+            for &eid in &subtree_entities {
+                let Some(desc) = entity_physics_desc.get(&eid) else {
+                    continue;
+                };
 
-                    match &desc.shape {
-                        BodyShape::Box { half_extents } => {
-                            // 3D Box / Cube Collision Cage
-                            let h = *half_extents;
-                            let corners = [
-                                pos + rot * Vec3::new(-h.x, -h.y, -h.z),
-                                pos + rot * Vec3::new(h.x, -h.y, -h.z),
-                                pos + rot * Vec3::new(h.x, h.y, -h.z),
-                                pos + rot * Vec3::new(-h.x, h.y, -h.z),
-                                pos + rot * Vec3::new(-h.x, -h.y, h.z),
-                                pos + rot * Vec3::new(h.x, -h.y, h.z),
-                                pos + rot * Vec3::new(h.x, h.y, h.z),
-                                pos + rot * Vec3::new(-h.x, h.y, h.z),
-                            ];
-                            let edges = [
-                                (0, 1), (1, 2), (2, 3), (3, 0),
-                                (4, 5), (5, 6), (6, 7), (7, 4),
-                                (0, 4), (1, 5), (2, 6), (3, 7),
-                            ];
-                            for (a, b) in edges {
-                                let (p0, _) = project(corners[a]);
-                                let (p1, _) = project(corners[b]);
-                                painter.line_segment([p0, p1], coll_stroke);
-                            }
+                let collider_transform = if eid == root_eid {
+                    Mat4::from_scale_rotation_translation(
+                        root_transform.scale,
+                        root_transform.rotation,
+                        parent_center,
+                    )
+                } else {
+                    let world = scene.transforms.world(eid).unwrap_or(Mat4::IDENTITY);
+                    root_scale * root_inverse * world
+                };
+                let transform_point = |point: Vec3| collider_transform.transform_point3(point);
+
+                match &desc.shape {
+                    BodyShape::Box { half_extents } => {
+                        let h = *half_extents;
+                        let corners = [
+                            Vec3::new(-h.x, -h.y, -h.z),
+                            Vec3::new(h.x, -h.y, -h.z),
+                            Vec3::new(h.x, h.y, -h.z),
+                            Vec3::new(-h.x, h.y, -h.z),
+                            Vec3::new(-h.x, -h.y, h.z),
+                            Vec3::new(h.x, -h.y, h.z),
+                            Vec3::new(h.x, h.y, h.z),
+                            Vec3::new(-h.x, h.y, h.z),
+                        ].map(transform_point);
+                        let edges = [
+                            (0, 1), (1, 2), (2, 3), (3, 0),
+                            (4, 5), (5, 6), (6, 7), (7, 4),
+                            (0, 4), (1, 5), (2, 6), (3, 7),
+                        ];
+                        for (a, b) in edges {
+                            painter.line_segment([project(corners[a]).0, project(corners[b]).0], coll_stroke);
                         }
-                        BodyShape::ConvexHull { points, .. } => {
-                            // 3D Cylinder Collision Cage
-                            let max_y = points.iter().map(|p| p[1]).fold(f32::NEG_INFINITY, f32::max).max(0.2);
-                            let max_r = points.iter().map(|p| (p[0] * p[0] + p[2] * p[2]).sqrt()).fold(0.0_f32, f32::max).max(0.2);
-                            let segs = 16;
-                            for i in 0..segs {
-                                let a1 = (i as f32 / segs as f32) * std::f32::consts::TAU;
-                                let a2 = ((i + 1) as f32 / segs as f32) * std::f32::consts::TAU;
-                                let t1 = pos + rot * Vec3::new(max_r * a1.cos(), max_y, max_r * a1.sin());
-                                let t2 = pos + rot * Vec3::new(max_r * a2.cos(), max_y, max_r * a2.sin());
-                                let b1 = pos + rot * Vec3::new(max_r * a1.cos(), -max_y, max_r * a1.sin());
-                                let b2 = pos + rot * Vec3::new(max_r * a2.cos(), -max_y, max_r * a2.sin());
-                                painter.line_segment([project(t1).0, project(t2).0], coll_stroke);
-                                painter.line_segment([project(b1).0, project(b2).0], coll_stroke);
-                                if i % 4 == 0 {
-                                    painter.line_segment([project(t1).0, project(b1).0], coll_stroke);
-                                }
-                            }
-                        }
-                        BodyShape::Sphere { radius } => {
-                            // 3D Sphere Collision Cage (3 orthogonal equatorial circles)
-                            let r = *radius;
-                            let segs = 16;
-                            for i in 0..segs {
-                                let a1 = (i as f32 / segs as f32) * std::f32::consts::TAU;
-                                let a2 = ((i + 1) as f32 / segs as f32) * std::f32::consts::TAU;
-
-                                // XZ Ring
-                                let p1 = pos + rot * Vec3::new(r * a1.cos(), 0.0, r * a1.sin());
-                                let p2 = pos + rot * Vec3::new(r * a2.cos(), 0.0, r * a2.sin());
-                                painter.line_segment([project(p1).0, project(p2).0], coll_stroke);
-
-                                // XY Ring
-                                let p3 = pos + rot * Vec3::new(r * a1.cos(), r * a1.sin(), 0.0);
-                                let p4 = pos + rot * Vec3::new(r * a2.cos(), r * a2.sin(), 0.0);
-                                painter.line_segment([project(p3).0, project(p4).0], coll_stroke);
-
-                                // YZ Ring
-                                let p5 = pos + rot * Vec3::new(0.0, r * a1.cos(), r * a1.sin());
-                                let p6 = pos + rot * Vec3::new(0.0, r * a2.cos(), r * a2.sin());
-                                painter.line_segment([project(p5).0, project(p6).0], coll_stroke);
-                            }
-                        }
-                        _ => {}
                     }
+                    BodyShape::ConvexHull { points, .. } => {
+                        let max_y = points.iter().map(|p| p[1]).fold(f32::NEG_INFINITY, f32::max).max(0.2);
+                        let max_r = points.iter().map(|p| (p[0] * p[0] + p[2] * p[2]).sqrt()).fold(0.0_f32, f32::max).max(0.2);
+                        let segs = 16;
+                        for i in 0..segs {
+                            let a1 = (i as f32 / segs as f32) * std::f32::consts::TAU;
+                            let a2 = ((i + 1) as f32 / segs as f32) * std::f32::consts::TAU;
+                            let t1 = transform_point(Vec3::new(max_r * a1.cos(), max_y, max_r * a1.sin()));
+                            let t2 = transform_point(Vec3::new(max_r * a2.cos(), max_y, max_r * a2.sin()));
+                            let b1 = transform_point(Vec3::new(max_r * a1.cos(), -max_y, max_r * a1.sin()));
+                            let b2 = transform_point(Vec3::new(max_r * a2.cos(), -max_y, max_r * a2.sin()));
+                            painter.line_segment([project(t1).0, project(t2).0], coll_stroke);
+                            painter.line_segment([project(b1).0, project(b2).0], coll_stroke);
+                            if i % 4 == 0 {
+                                painter.line_segment([project(t1).0, project(b1).0], coll_stroke);
+                            }
+                        }
+                    }
+                    BodyShape::Sphere { radius } => {
+                        let r = *radius;
+                        let segs = 16;
+                        for i in 0..segs {
+                            let a1 = (i as f32 / segs as f32) * std::f32::consts::TAU;
+                            let a2 = ((i + 1) as f32 / segs as f32) * std::f32::consts::TAU;
+                            let rings = [
+                                (Vec3::new(r * a1.cos(), 0.0, r * a1.sin()), Vec3::new(r * a2.cos(), 0.0, r * a2.sin())),
+                                (Vec3::new(r * a1.cos(), r * a1.sin(), 0.0), Vec3::new(r * a2.cos(), r * a2.sin(), 0.0)),
+                                (Vec3::new(0.0, r * a1.cos(), r * a1.sin()), Vec3::new(0.0, r * a2.cos(), r * a2.sin())),
+                            ];
+                            for (start, end) in rings {
+                                painter.line_segment(
+                                    [project(transform_point(start)).0, project(transform_point(end)).0],
+                                    coll_stroke,
+                                );
+                            }
+                        }
+                    }
+                    _ => {}
                 }
             }
         }
