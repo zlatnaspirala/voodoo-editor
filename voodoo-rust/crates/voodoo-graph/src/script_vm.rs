@@ -222,6 +222,14 @@ pub trait EngineScriptHost {
     ) -> f32 {
         0.0
     }
+    fn control_animation(
+        &mut self,
+        _clip_name: &str,
+        _action: &str,
+        _speed: f32,
+        _looping: bool,
+        _start_position: f32,
+    ) {}
 
     // Render Features, Lighting, Water & Camera
     fn set_hiz_enabled(&mut self, _enabled: bool) {}
@@ -1039,6 +1047,20 @@ impl ScriptVm {
                     let looping = self.registers[*looping_reg as usize].as_bool();
                     let dur = host.load_bvh_anim(slot, &asset_path, speed, looping);
                     self.registers[*dst_duration as usize] = Value::Float(dur);
+                }
+                OpCode::AnimationControl {
+                    clip_reg,
+                    action_reg,
+                    speed_reg,
+                    looping_reg,
+                    start_position_reg,
+                } => {
+                    let clip_name = self.registers[*clip_reg as usize].as_str();
+                    let action = self.registers[*action_reg as usize].as_str();
+                    let speed = self.registers[*speed_reg as usize].as_f32();
+                    let looping = self.registers[*looping_reg as usize].as_bool();
+                    let start_position = self.registers[*start_position_reg as usize].as_f32();
+                    host.control_animation(&clip_name, &action, speed, looping, start_position);
                 }
                 OpCode::AddHZB { enabled_reg } => {
                     host.set_hiz_enabled(self.registers[*enabled_reg as usize].as_bool());
