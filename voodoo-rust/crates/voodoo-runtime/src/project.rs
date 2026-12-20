@@ -361,6 +361,7 @@ impl SavedProjectFile {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use voodoo_gltf::{AnimationChannel, AnimationValues};
 
     #[test]
     fn legacy_entity_json_remains_compatible() {
@@ -373,6 +374,39 @@ mod tests {
         let entity: SavedEntity = serde_json::from_str(json).expect("legacy entity should decode");
         assert!(entity.mesh_slots.is_empty());
         assert!(entity.material_asset.is_none());
+    }
+
+    #[test]
+    fn saved_animation_clip_round_trips_node_mapping_and_playback() {
+        let saved = SavedAnimationClip {
+            clip: AnimationClip {
+                name: "Walk".into(),
+                duration_sec: 1.25,
+                channels: vec![AnimationChannel {
+                    node_index: 0,
+                    timestamps: vec![0.0, 1.25],
+                    values: AnimationValues::Translations(vec![
+                        glam::Vec3::ZERO,
+                        glam::Vec3::X,
+                    ]),
+                }],
+            },
+            node_entity_indices: vec![Some(3), None],
+            looping: false,
+            speed: 1.5,
+            playing: false,
+        };
+
+        let json = serde_json::to_string(&saved).expect("serialize saved animation");
+        let decoded: SavedAnimationClip =
+            serde_json::from_str(&json).expect("deserialize saved animation");
+        assert_eq!(decoded.clip.name, "Walk");
+        assert!((decoded.clip.duration_sec - 1.25).abs() < f32::EPSILON);
+        assert_eq!(decoded.node_entity_indices, vec![Some(3), None]);
+        assert!(!decoded.looping);
+        assert!((decoded.speed - 1.5).abs() < f32::EPSILON);
+        assert!(!decoded.playing);
+        assert_eq!(decoded.clip.channels.len(), 1);
     }
 
     #[test]
