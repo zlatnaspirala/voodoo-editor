@@ -203,7 +203,7 @@ use winit::{application::ApplicationHandler,dpi::{LogicalSize,PhysicalPosition},
     fn load_project(
         rhi: &mut dyn RhiDevice,
         renderer: &mut VoodooRenderer,
-    ) -> Result<(Scene, u8, CompiledProgram, HashMap<EntityId, CompiledProgram>, PhysicsWorld, OrbitCameraController), String> {
+    ) -> Result<(Scene, u8, CompiledProgram, HashMap<EntityId, CompiledProgram>, PhysicsWorld, OrbitCameraController, Vec<RuntimeAnimation>), String> {
         let json = std::fs::read_to_string(runtime_root().join("projects").join("voodoo-runtime-project.json"))
             .map_err(|error| format!("Could not read packaged project projects/voodoo-runtime-project.json: {error}"))?;
         let doc = SavedProjectFile::from_json(&json)?;
@@ -235,6 +235,7 @@ use winit::{application::ApplicationHandler,dpi::{LogicalSize,PhysicalPosition},
         let mut uploaded_meshes = HashMap::new();
         let mut material_textures = HashMap::new();
         let mut entities_by_name = HashMap::new();
+        let mut saved_entity_ids = Vec::with_capacity(doc.entities.len());
         let mut entity_sub_scripts = HashMap::new();
 
         for saved in &doc.entities {
@@ -259,6 +260,7 @@ use winit::{application::ApplicationHandler,dpi::{LogicalSize,PhysicalPosition},
                 meta.active = saved.active;
             }
             entities_by_name.insert(saved.name.clone(), entity);
+            saved_entity_ids.push(entity);
             if let Some(sub_script) = &saved.sub_script {
                 // match compile_visual_script(&sub_script.graph) {
                 match compile_visual_script_with_variables(&sub_script.graph, &doc.script_variables).or_else(|_| compile_visual_script(&sub_script.graph)) {
@@ -349,6 +351,28 @@ use winit::{application::ApplicationHandler,dpi::{LogicalSize,PhysicalPosition},
         }
         scene.transforms.propagate();
 
+        let mut runtime_animations = Vec::with_capacity(doc.animations.len());
+        for saved_animation in &doc.animations {
+            let node_entities: Vec<EntityId> = saved_animation.node_entity_indices
+                .iter()
+                .map(|&index| saved_entity_ids.get(index).copied().unwrap_or_default())
+                .collect();
+            let mut animation = RuntimeAnimation::new(saved_animation.clip.clone(), node_entities);
+            if saved_animation.playing {
+                animation.control(
+                    "*",
+                    "Play",
+                    saved_animation.speed,
+                    saved_animation.looping,
+                    0.0,
+                    scene.time_sec,
+                    None,
+                    &mut scene.transforms,
+                );
+            }
+            runtime_animations.push(animation);
+        }
+
         // Recreate editor-authored rigid bodies in the standalone native runtime.
         let mut physics = PhysicsWorld::new(Vec3::new(0.0, -9.81, 0.0));
         let mut registered_bodies = 0usize;
@@ -414,7 +438,7 @@ use winit::{application::ApplicationHandler,dpi::{LogicalSize,PhysicalPosition},
         renderer.settings.motion_blur_strength = doc.render.motion_blur_strength;
         renderer.settings.exposure = doc.render.exposure;
         log::info!("[RuntimeScript] Compiled {} entity sub-scripts", entity_sub_scripts.len());
-        Ok((scene, doc.camera_mode, script, entity_sub_scripts, physics, orbit))
+        Ok((scene, doc.camera_mode, script, entity_sub_scripts, physics, orbit, runtime_animations))
     }
 
     struct RuntimeScriptHost<'a> {
@@ -583,7 +607,12 @@ use winit::{application::ApplicationHandler,dpi::{LogicalSize,PhysicalPosition},
             }
             let node_entities: Vec<EntityId> = entities.into_iter().flatten().collect();
             for clip in imported.animations {
-                self.animations.push(RuntimeAnimation::new(clip, node_entities.clone()));
+                let mut animation = RuntimeAnimation::new(clip, node_entities.clone());
+                animation.control(
+                    "*", "Play", 1.0, true, 0.0, self.scene.time_sec, None,
+                    &mut self.scene.transforms,
+                );
+                self.animations.push(animation);
             }
 
             root_entity
@@ -974,7 +1003,7 @@ fn frame(s:&mut RuntimeState,dt:f32){
 struct RuntimeApp{window:Option<Arc<Window>>,state:Option<RuntimeState>,last:Instant}
 impl Default for RuntimeApp{fn default()->Self{Self{window:None,state:None,last:Instant::now()}}}
 impl ApplicationHandler for RuntimeApp{
- fn resumed(&mut self,el:&ActiveEventLoop){if self.window.is_some(){return}let root=runtime_root();let app_name=std::fs::read_to_string(root.join("voodoo.runtime.json")).ok().and_then(|j|serde_json::from_str::<serde_json::Value>(&j).ok()).and_then(|v|v.get("app_name").and_then(serde_json::Value::as_str).map(str::to_owned)).filter(|name|!name.trim().is_empty()).unwrap_or_else(||"Voodoo Rust Runtime".to_owned());let full=std::fs::read_to_string(root.join("voodoo.desktop.config.json")).ok().and_then(|j|serde_json::from_str::<serde_json::Value>(&j).ok()).and_then(|v|v.get("desktop_start_fullscreen").and_then(serde_json::Value::as_bool)).unwrap_or(false);let attrs=Window::default_attributes().with_title(&app_name).with_inner_size(LogicalSize::new(1280.0,720.0)).with_fullscreen(if full{Some(Fullscreen::Borderless(None))}else{None});let win=Arc::new(el.create_window(attrs).expect("create runtime window"));let z=win.inner_size();let mut rhi=WgpuRhiDevice::new(win.clone(),z.width.max(1),z.height.max(1)).expect("initialize native RHI");let mut renderer=VoodooRenderer::new(&mut rhi);let(mut scene,mode,script,entity_sub_scripts,mut physics,orbit)=load_project(&mut rhi,&mut renderer).unwrap_or_else(|e|panic!("Runtime project startup failed: {e}"));let f=scene.camera.forward.normalize_or_zero();let yaw=f.x.atan2(f.z);let feet=if mode==1{Vec3::new(scene.camera.position.x,100.0,scene.camera.position.z)}else{scene.camera.position-Vec3::Y*1.72};if mode==1{scene.camera.position=feet+Vec3::Y*1.72;scene.camera.forward=Vec3::new(yaw.sin(),0.0,yaw.cos()).normalize_or_zero();}let character_controller=if mode==1{let created=physics.create_character(feet,0.35,0.55);if created{log::info!("[RuntimePhysics] FPS character controller created at {:?} (backend: {})",feet,physics.backend_name());}else{log::error!("[RuntimePhysics] FPS character controller creation failed; using legacy movement");}created}else{false};let sub_script_count=entity_sub_scripts.len();self.state=Some(RuntimeState{rhi,renderer,scene,animations:Vec::new(),orbit,physics,physics_collisions:Vec::with_capacity(64),script,vm:ScriptVm::new(),started:false,vm_running:true,entity_sub_script_vms:entity_sub_scripts.keys().copied().map(|entity|(entity,ScriptVm::new())).collect(),entity_sub_scripts,sub_scripts_dispatched_loaded:HashSet::with_capacity(sub_script_count),active_sub_script_ids:Vec::with_capacity(sub_script_count),width:z.width.max(1),height:z.height.max(1),yaw,pitch:if mode==1{0.0}else{f.y.clamp(-1.0,1.0).asin()},cursor:None,drag:false,keys:[false;8],mode,character_controller,feet,velocity:Vec3::ZERO,grounded:true,bob:0.0});self.window=Some(win);self.last=Instant::now()}
+ fn resumed(&mut self,el:&ActiveEventLoop){if self.window.is_some(){return}let root=runtime_root();let app_name=std::fs::read_to_string(root.join("voodoo.runtime.json")).ok().and_then(|j|serde_json::from_str::<serde_json::Value>(&j).ok()).and_then(|v|v.get("app_name").and_then(serde_json::Value::as_str).map(str::to_owned)).filter(|name|!name.trim().is_empty()).unwrap_or_else(||"Voodoo Rust Runtime".to_owned());let full=std::fs::read_to_string(root.join("voodoo.desktop.config.json")).ok().and_then(|j|serde_json::from_str::<serde_json::Value>(&j).ok()).and_then(|v|v.get("desktop_start_fullscreen").and_then(serde_json::Value::as_bool)).unwrap_or(false);let attrs=Window::default_attributes().with_title(&app_name).with_inner_size(LogicalSize::new(1280.0,720.0)).with_fullscreen(if full{Some(Fullscreen::Borderless(None))}else{None});let win=Arc::new(el.create_window(attrs).expect("create runtime window"));let z=win.inner_size();let mut rhi=WgpuRhiDevice::new(win.clone(),z.width.max(1),z.height.max(1)).expect("initialize native RHI");let mut renderer=VoodooRenderer::new(&mut rhi);let(mut scene,mode,script,entity_sub_scripts,mut physics,orbit,animations)=load_project(&mut rhi,&mut renderer).unwrap_or_else(|e|panic!("Runtime project startup failed: {e}"));let f=scene.camera.forward.normalize_or_zero();let yaw=f.x.atan2(f.z);let feet=if mode==1{Vec3::new(scene.camera.position.x,100.0,scene.camera.position.z)}else{scene.camera.position-Vec3::Y*1.72};if mode==1{scene.camera.position=feet+Vec3::Y*1.72;scene.camera.forward=Vec3::new(yaw.sin(),0.0,yaw.cos()).normalize_or_zero();}let character_controller=if mode==1{let created=physics.create_character(feet,0.35,0.55);if created{log::info!("[RuntimePhysics] FPS character controller created at {:?} (backend: {})",feet,physics.backend_name());}else{log::error!("[RuntimePhysics] FPS character controller creation failed; using legacy movement");}created}else{false};let sub_script_count=entity_sub_scripts.len();self.state=Some(RuntimeState{rhi,renderer,scene,animations,orbit,physics,physics_collisions:Vec::with_capacity(64),script,vm:ScriptVm::new(),started:false,vm_running:true,entity_sub_script_vms:entity_sub_scripts.keys().copied().map(|entity|(entity,ScriptVm::new())).collect(),entity_sub_scripts,sub_scripts_dispatched_loaded:HashSet::with_capacity(sub_script_count),active_sub_script_ids:Vec::with_capacity(sub_script_count),width:z.width.max(1),height:z.height.max(1),yaw,pitch:if mode==1{0.0}else{f.y.clamp(-1.0,1.0).asin()},cursor:None,drag:false,keys:[false;8],mode,character_controller,feet,velocity:Vec3::ZERO,grounded:true,bob:0.0});self.window=Some(win);self.last=Instant::now()}
  fn window_event(&mut self,el:&ActiveEventLoop,_:WindowId,e:WindowEvent){match e{
  WindowEvent::CloseRequested=>el.exit(),
  WindowEvent::Resized(z)=>if let Some(s)=self.state.as_mut(){if z.width>0&&z.height>0{s.rhi.resize_surface(z.width,z.height);s.renderer.resize(&mut s.rhi,z.width,z.height);s.width=z.width;s.height=z.height}},
