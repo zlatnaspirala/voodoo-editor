@@ -29,6 +29,10 @@ impl RuntimeAnimation {
         }
     }
 
+    pub fn references_entity(&self, entity: EntityId) -> bool {
+        self.node_entities.contains(&entity)
+    }
+
     fn elapsed_at(&self, now: f32) -> f32 {
         self.paused_elapsed + (now - self.started_at).max(0.0) * self.speed
     }
