@@ -1101,7 +1101,7 @@ struct AppScriptHost<'a> {
     physics: &'a mut PhysicsWorld,
     renderer: &'a mut VoodooRenderer,
     rhi: &'a mut dyn RhiDevice,
-    imported_animations: &'a mut Vec<(AnimationClip, Vec<EntityId>)>,
+    imported_animations: &'a mut Vec<(AnimationClip, Vec<EntityId>, bool, f32)>,
     hierarchy_hidden_entities: &'a mut HashSet<EntityId>,
     imported_asset_cache: &'a mut HashMap<String, CachedModelAsset>,
     mesh_hull_points: &'a mut HashMap<MeshId, Vec<[f32; 3]>>,
@@ -1291,7 +1291,7 @@ impl<'a> AppScriptHost<'a> {
         }
         for clip in &cached.imported.animations {
             self.imported_animations
-                .push((clip.clone(), resolved_entities.clone()));
+                .push((clip.clone(), resolved_entities.clone(), true, 0.0));
         }
 
         root_eid
@@ -2208,7 +2208,7 @@ impl<'a> EngineScriptHost for AppScriptHost<'a> {
         slot: usize,
         asset_path: &str,
         speed: f32,
-        _looping: bool,
+        looping: bool,
     ) -> f32 {
         let Some(bvh_text) = self.assets.read_text(asset_path) else {
             log::warn!("[VisualScript] BVH asset not found in assets/: {asset_path}");
@@ -2248,7 +2248,7 @@ impl<'a> EngineScriptHost for AppScriptHost<'a> {
                     .unwrap_or_else(|| if idx == 0 { root_eid } else { EntityId::default() })
             })
             .collect();
-        self.imported_animations.push((clip, resolved_entities));
+        self.imported_animations.push((clip, resolved_entities, looping, self.scene.time_sec));
         duration
     }
 
@@ -3006,7 +3006,7 @@ pub struct VoodooEditorApp {
     pub entity_primitives: HashMap<EntityId, SavedPrimitiveKind>,
     pub entity_physics_desc: HashMap<EntityId, BodyDesc>,
     pub net: NetworkSession,
-    pub imported_animations: Vec<(AnimationClip, Vec<EntityId>)>,
+    pub imported_animations: Vec<(AnimationClip, Vec<EntityId>, bool, f32)>,
     pub hierarchy_hidden_entities: HashSet<EntityId>,
     pub keys: KeyboardState,
     pub controllers: ControllerRuntime,
@@ -4090,8 +4090,13 @@ impl VoodooEditorApp {
         }
 
         // Advance any imported .glb animation clips
-        for (clip, node_entities) in &self.imported_animations {
-            clip.sample(self.scene.time_sec, &mut self.scene.transforms, node_entities);
+        for (clip, node_entities, looping, started_at) in &self.imported_animations {
+            clip.sample_with_looping(
+                self.scene.time_sec - *started_at,
+                &mut self.scene.transforms,
+                node_entities,
+                *looping,
+            );
         }
 
         // Physics simulation is a runtime operation: keep all bodies registered
@@ -6327,7 +6332,7 @@ impl VoodooEditorApp {
                 for entity in spawned {
                     self.despawn_entity_full(entity);
                 }
-                self.imported_animations.retain(|(_, entities)| {
+                self.imported_animations.retain(|(_, entities, _, _)| {
                     entities.iter().any(|entity| self.scene.entities.contains_key(*entity))
                 });
             }
@@ -7202,7 +7207,7 @@ impl VoodooEditorApp {
             }
             for clip in &cached.imported.animations {
                 self.imported_animations
-                    .push((clip.clone(), resolved_entities.clone()));
+                    .push((clip.clone(), resolved_entities.clone(), true, 0.0));
             }
         }
         if let Some((last_id, _)) = self
