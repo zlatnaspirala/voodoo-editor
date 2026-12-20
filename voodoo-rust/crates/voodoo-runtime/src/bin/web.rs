@@ -5,7 +5,7 @@
 
 #[cfg(target_os = "emscripten")]
 mod web {
-    use std::collections::{BTreeSet, HashMap};
+    use std::collections::{BTreeSet, HashMap, HashSet};
     use std::ffi::{CStr, CString, c_char, c_int, c_void};
     use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -15,14 +15,14 @@ mod web {
         PbrMaterialAsset, PbrMaterialTextureSet, SceneImport, create_box, create_icosphere,
         create_named_geometry, create_plane, load_glb_bytes, load_obj_bytes, load_ply_bytes,
     };
-    use voodoo_graph::{CompiledProgram, EngineScriptHost, ScriptVm, compile_visual_script_with_variables};
+    use voodoo_graph::{CompiledProgram, EngineScriptHost, ScriptVm, compile_visual_script, compile_visual_script_with_variables};
     use voodoo_render::VoodooRenderer;
     use voodoo_render::texture_atlas::{AtlasImage, build_texture_atlas};
     use voodoo_rhi::RhiDevice;
     use voodoo_rhi_emdawn::EmdawnRhiDevice;
-    use voodoo_runtime::execute_main_script_frame;
+    use voodoo_runtime::{execute_main_script_frame, execute_sub_script_frame};
     use voodoo_runtime::animation::RuntimeAnimation;
-use voodoo_runtime::orbit_camera::OrbitCameraController;
+    use voodoo_runtime::orbit_camera::OrbitCameraController;
     use voodoo_runtime::project::{SavedMaterial, SavedPrimitiveKind, SavedProjectFile};
 
     unsafe extern "C" {
@@ -333,7 +333,7 @@ use voodoo_runtime::orbit_camera::OrbitCameraController;
     fn load_project(
         rhi: &mut dyn RhiDevice,
         renderer: &mut VoodooRenderer,
-    ) -> Result<(Scene, u8, CompiledProgram, OrbitCameraController, Vec<RuntimeAnimation>), String> {
+    ) -> Result<(Scene, u8, CompiledProgram, HashMap<EntityId, CompiledProgram>, OrbitCameraController, Vec<RuntimeAnimation>), String> {
         let json = std::fs::read_to_string(PROJECT_PATH)
             .map_err(|error| format!("Could not read packaged project {PROJECT_PATH}: {error}"))?;
         let doc = SavedProjectFile::from_json(&json)?;
@@ -366,6 +366,7 @@ use voodoo_runtime::orbit_camera::OrbitCameraController;
         let mut material_textures = HashMap::new();
         let mut entities_by_name = HashMap::new();
         let mut saved_entity_ids = Vec::with_capacity(doc.entities.len());
+        let mut entity_sub_scripts = HashMap::new();
 
         for saved in &doc.entities {
             let entity = if saved.primitive == SavedPrimitiveKind::PlanarWater {
@@ -390,6 +391,18 @@ use voodoo_runtime::orbit_camera::OrbitCameraController;
             }
             entities_by_name.insert(saved.name.clone(), entity);
             saved_entity_ids.push(entity);
+            if let Some(sub_script) = &saved.sub_script {
+                match compile_visual_script_with_variables(&sub_script.graph, &doc.script_variables)
+                    .or_else(|_| compile_visual_script(&sub_script.graph))
+                {
+                    Ok(program) => { entity_sub_scripts.insert(entity, program); }
+                    Err(error) => log::warn!(
+                        "[RuntimeScript] Could not compile sub-script '{}' for '{}': {error}",
+                        sub_script.name,
+                        saved.name
+                    ),
+                }
+            }
 
             for slot in &saved.mesh_slots {
                 let Some(bucket) = buckets.get(slot.geometry_index) else {
@@ -519,7 +532,7 @@ use voodoo_runtime::orbit_camera::OrbitCameraController;
         renderer.settings.bloom_strength = doc.render.bloom_strength;
         renderer.settings.motion_blur_strength = doc.render.motion_blur_strength;
         renderer.settings.exposure = doc.render.exposure;
-        Ok((scene, doc.camera_mode, script, orbit, runtime_animations))
+        Ok((scene, doc.camera_mode, script, entity_sub_scripts, orbit, runtime_animations))
     }
 
     struct RuntimeScriptHost<'a> {
@@ -1223,6 +1236,10 @@ use voodoo_runtime::orbit_camera::OrbitCameraController;
         script: CompiledProgram,
         script_vm: ScriptVm,
         script_started: bool,
+        entity_sub_scripts: HashMap<EntityId, CompiledProgram>,
+        entity_sub_script_vms: HashMap<EntityId, ScriptVm>,
+        sub_scripts_dispatched_loaded: HashSet<EntityId>,
+        active_sub_script_ids: Vec<EntityId>,
         fps_feet: Vec3,
         fps_velocity: Vec3,
         fps_grounded: bool,
@@ -1272,6 +1289,33 @@ use voodoo_runtime::orbit_camera::OrbitCameraController;
                 &mut host,
             );
         }
+
+        state.active_sub_script_ids.clear();
+        for &entity in state.entity_sub_scripts.keys() {
+            if state.scene.entities.contains_key(entity) {
+                state.active_sub_script_ids.push(entity);
+            }
+        }
+        {
+            let mut host = RuntimeScriptHost {
+                scene: &mut state.scene,
+                renderer: &mut state.renderer,
+                rhi: &mut state.rhi,
+                animations: &mut state.animations,
+                active_script_entity: None,
+                dt,
+            };
+            execute_sub_script_frame(
+                &state.entity_sub_scripts,
+                &mut state.entity_sub_script_vms,
+                &mut state.sub_scripts_dispatched_loaded,
+                &state.active_sub_script_ids,
+                &[],
+                &[],
+                &mut host,
+            );
+        }
+
         let animation_time = state.scene.time_sec;
         for animation in &mut state.animations {
             animation.update(animation_time, &mut state.scene.transforms);
@@ -1375,7 +1419,7 @@ use voodoo_runtime::orbit_camera::OrbitCameraController;
             EmdawnRhiDevice::new("#canvas", 1280, 720).expect("initialize Voodoo Emscripten RHI");
         let (width, height) = rhi.surface_size();
         let mut renderer = VoodooRenderer::new(&mut rhi);
-        let (scene, camera_mode, script, orbit, animations) = match load_project(&mut rhi, &mut renderer) {
+        let (scene, camera_mode, script, entity_sub_scripts, orbit, animations) = match load_project(&mut rhi, &mut renderer) {
             Ok(project) => project,
             Err(error) => {
                 panic!("Voodoo Runtime project startup failed: {error}");
@@ -1392,6 +1436,10 @@ use voodoo_runtime::orbit_camera::OrbitCameraController;
             script,
             script_vm: ScriptVm::new(),
             script_started: false,
+            entity_sub_script_vms: entity_sub_scripts.keys().copied().map(|entity| (entity, ScriptVm::new())).collect(),
+            sub_scripts_dispatched_loaded: HashSet::with_capacity(entity_sub_scripts.len()),
+            active_sub_script_ids: Vec::with_capacity(entity_sub_scripts.len()),
+            entity_sub_scripts,
             last_ms: unsafe { emscripten_get_now() },
             width,
             height,
