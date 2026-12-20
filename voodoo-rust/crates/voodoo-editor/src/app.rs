@@ -4395,6 +4395,13 @@ impl VoodooEditorApp {
             }
         }
 
+        // Restore the editor's previous camera controller when a one-shot cinematic preview ends.
+        if !self.controllers.cinematic.playing {
+            if let Some(previous) = self.cinematic_preview_previous_controller.take() {
+                self.controllers.active = previous;
+            }
+        }
+
         if self.undo_baseline.is_none() {
             self.undo_baseline = Some(self.capture_snapshot());
         }
