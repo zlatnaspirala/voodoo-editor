@@ -7542,7 +7542,7 @@ impl VoodooEditorApp {
                 SavedAnimationClip {
                     clip: clip.clone(),
                     node_entity_indices: entities.iter()
-                        .map(|entity| saved_entity_indices.get(entity).copied().unwrap_or(usize::MAX))
+                        .map(|entity| saved_entity_indices.get(entity).copied())
                         .collect(),
                     looping: *looping,
                     speed: *speed,
@@ -7907,7 +7907,7 @@ impl VoodooEditorApp {
         for saved_animation in &doc.animations {
             let node_entities: Vec<EntityId> = saved_animation.node_entity_indices
                 .iter()
-                .map(|&index| restored_entity_ids.get(index).copied().unwrap_or_default())
+                .map(|index| index.and_then(|index| restored_entity_ids.get(index).copied()).unwrap_or_default())
                 .collect();
             self.imported_animations.push((
                 saved_animation.clip.clone(),
