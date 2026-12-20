@@ -7493,6 +7493,7 @@ impl VoodooEditorApp {
                     SavedPrimitiveKind::Box => Some(create_box(Vec3::splat(0.75))),
                     SavedPrimitiveKind::Plane => Some(create_plane(28.0, 16)),
                     SavedPrimitiveKind::Empty
+                    | SavedPrimitiveKind::SceneEntity
                     | SavedPrimitiveKind::PlanarWater
                     | SavedPrimitiveKind::Light => None,
                 };
