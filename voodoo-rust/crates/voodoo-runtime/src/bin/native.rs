@@ -355,7 +355,7 @@ use winit::{application::ApplicationHandler,dpi::{LogicalSize,PhysicalPosition},
         for saved_animation in &doc.animations {
             let node_entities: Vec<EntityId> = saved_animation.node_entity_indices
                 .iter()
-                .map(|&index| saved_entity_ids.get(index).copied().unwrap_or_default())
+                .map(|index| index.and_then(|index| saved_entity_ids.get(index).copied()).unwrap_or_default())
                 .collect();
             let mut animation = RuntimeAnimation::new(saved_animation.clip.clone(), node_entities);
             if saved_animation.playing {
