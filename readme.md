@@ -222,6 +222,15 @@ native integration tests for direct-room packet relay and matchmaking assignment
    cargo run -p voodoo-editor --release --features voodoo-physics/jolt-cpp
    ```
 
+This is example for windows host.
+```bash
+set JOLT_PHYSICS_DIR=F:\htdocs\PRIVATE_SERVER\jolt\JoltPhysics
+```
+
+```powershell
+$env:JOLT_PHYSICS_DIR = "F:\htdocs\PRIVATE_SERVER\jolt\JoltPhysics"
+```
+
 > Quick build (one line)
 ```bash
 cmake -S JoltPhysics/Build -B JoltPhysics/Build/out -DCMAKE_BUILD_TYPE=Release -DCROSS_PLATFORM_DETERMINISTIC=ON -DENABLE_ALL_WARNINGS=OFF
