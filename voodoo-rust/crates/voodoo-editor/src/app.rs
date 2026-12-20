@@ -7715,6 +7715,7 @@ impl VoodooEditorApp {
         let mut restored_material_ids: HashMap<String, MaterialId> = HashMap::new();
         let mut restored_mesh_ids: HashMap<usize, MeshId> = HashMap::new();
         let mut name_to_eid = HashMap::new();
+        let mut restored_entity_ids = Vec::with_capacity(doc.entities.len());
         let mut first_entity = None;
         for se in &doc.entities {
             if se.primitive == SavedPrimitiveKind::PlanarWater {
@@ -7730,6 +7731,7 @@ impl VoodooEditorApp {
                 self.entity_primitives
                     .insert(eid, SavedPrimitiveKind::PlanarWater);
                 name_to_eid.insert(se.name.clone(), eid);
+                restored_entity_ids.push(eid);
                 if let Some(ss) = &se.sub_script {
                     self.entity_sub_scripts.insert(eid, ss.clone());
                     if let Ok(prog) = compile_visual_script(&ss.graph) {
@@ -7752,6 +7754,7 @@ impl VoodooEditorApp {
                 self.entity_primitives
                     .insert(eid, SavedPrimitiveKind::Light);
                 name_to_eid.insert(se.name.clone(), eid);
+                restored_entity_ids.push(eid);
                 if let Some(ss) = &se.sub_script {
                     self.entity_sub_scripts.insert(eid, ss.clone());
                     if let Ok(prog) = compile_visual_script(&ss.graph) {
@@ -7774,6 +7777,7 @@ impl VoodooEditorApp {
             }
             self.entity_primitives.insert(eid, se.primitive);
             name_to_eid.insert(se.name.clone(), eid);
+            restored_entity_ids.push(eid);
             if let Some(ss) = &se.sub_script {
                 self.entity_sub_scripts.insert(eid, ss.clone());
                 if let Ok(prog) = compile_visual_script(&ss.graph) {
@@ -7900,6 +7904,21 @@ impl VoodooEditorApp {
             }
         }
         self.scene.transforms.propagate();
+        for saved_animation in &doc.animations {
+            let node_entities: Vec<EntityId> = saved_animation.node_entity_indices
+                .iter()
+                .map(|&index| restored_entity_ids.get(index).copied().unwrap_or_default())
+                .collect();
+            self.imported_animations.push((
+                saved_animation.clip.clone(),
+                node_entities,
+                saved_animation.looping,
+                self.scene.time_sec,
+                saved_animation.speed,
+                0.0,
+                saved_animation.playing,
+            ));
+        }
         crate::ui::hierarchy::sync_material_texture_atlas(
             &mut self.renderer,
             rhi,
