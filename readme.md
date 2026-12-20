@@ -47,9 +47,11 @@ Voodoo Rust is an actively evolving project. Platform support, rendering feature
 | `voodoo-render` | RenderGraph DAG, SDSM/CSM+PCSS+Contact Shadows, Hi-Z SSR, Clustered Forward+, Planar Water, GPU Vertex Anim Sets (`Wave`/`Tornado`/`Pulse`/`Flag`/`Morph`), **3D Gaussian Splat renderer** (`SplatPool` zero-alloc radix sort + `SplatPass` / Tier-3 WebGL2 `CompatSplatPass`) |
 | `voodoo-physics` | Jolt Physics C++ `extern "C"` bridge (`build.rs` + deterministic Rust fallback) |
 | `voodoo-graph` | Shader Node Graph (`naga` WGSL) + Visual Script VM (editable per-pin defaults, asset dropdown pickers, branching, 3DGS splat nodes, per-entity Sub-Scripts) |
-| `voodoo-net` | Shared replication protocol, native WebSocket transport, and Emscripten browser bridge |
-| `voodoo-signaling` | Standalone `axum` WebSocket room server, packet relay, matchmaking, and WebRTC signaling |
-| `voodoo-editor` | Pure-Rust `egui` canvas viewport, folder-filtered Assets Panel with extension icons, Standalone Sub-Scene & Script Studio, Visual Script/Shader Graph canvas, and Render Debugger |
+| `voodoo-net` | Shared multiplayer replication protocol, transport abstractions, native WebSocket client, and Emscripten browser bridge |
+| `voodoo-signaling` | Standalone `axum` WebSocket room server for room membership, packet relay, matchmaking, and WebRTC signaling |
+| `voodoo-editor` | Editor application and authoring tools: `egui` viewport, hierarchy/inspector, Assets Panel, scene and script editors, Visual Script/Shader Graph canvases, and Render Debugger |
+| `voodoo-ui` | Backend-independent, serializable in-game UI model: canvases, parented elements, widgets, activation state, slider state, and interaction helpers |
+| `voodoo-runtime` | Shared, editor-independent game runtime boundary. Re-exports engine systems and provides project loading, scene/runtime setup, and script execution for standalone native and web players. Binaries: `voodoo-runtime` (native) and `voodoo-runtime-web` (Emscripten). |
 
 ---
 
