@@ -3012,6 +3012,8 @@ pub struct VoodooEditorApp {
     pub controllers: ControllerRuntime,
     show_controller_editor: bool,
     controller_editor_kind: ControllerKind,
+    show_cinematic_path_popup: bool,
+    cinematic_preview_previous_controller: Option<ControllerKind>,
     pub show_panels: bool,
     pub show_hierarchy: bool,
     pub show_render_panel: bool,
@@ -3729,6 +3731,8 @@ impl VoodooEditorApp {
             controllers: ControllerRuntime::default(),
             show_controller_editor: false,
             controller_editor_kind: ControllerKind::Orbit,
+            show_cinematic_path_popup: false,
+            cinematic_preview_previous_controller: None,
             show_panels: true,
             show_hierarchy: true,
             show_render_panel: true,
@@ -4748,6 +4752,13 @@ impl VoodooEditorApp {
                         ui.label(&self.dedicated_server_status);
                     });
 
+                    ui.menu_button("Tools", |ui| {
+                        if ui.button("Cinematic Camera Path…").clicked() {
+                            self.show_cinematic_path_popup = true;
+                            ui.close_menu();
+                        }
+                    });
+
                     ui.menu_button("Gameplay", |ui| {
                         ui.menu_button("Select Player Controller", |ui| {
                             for (mode, label, key) in [
@@ -4780,7 +4791,11 @@ impl VoodooEditorApp {
                                 (ControllerKind::Cinematic, "Cinematic Camera Path…"),
                             ] {
                                 if ui.button(label).clicked() {
-                                    self.open_controller_editor(mode);
+                                    if mode == ControllerKind::Cinematic {
+                                        self.show_cinematic_path_popup = true;
+                                    } else {
+                                        self.open_controller_editor(mode);
+                                    }
                                     ui.close_menu();
                                 }
                             }
@@ -5007,39 +5022,6 @@ impl VoodooEditorApp {
                     }
 
                     ui.separator();
-
-                    ui.label("Project:");
-                    if ui
-                        .add(
-                            egui::TextEdit::singleline(&mut self.project.name)
-                                .desired_width(115.0),
-                        )
-                        .changed()
-                    {
-                        self.project.dirty = true;
-                    }
-                    let status_col = if self.project.file_path.is_none() || self.project.dirty {
-                        egui::Color32::from_rgb(245, 195, 85)
-                    } else {
-                        egui::Color32::from_rgb(95, 220, 145)
-                    };
-                    let status_text = if self.project.file_path.is_none() {
-                        if self.project.dirty {
-                            "Unsaved*"
-                        } else {
-                            "Unsaved"
-                        }
-                    } else if self.project.dirty {
-                        "Modified*"
-                    } else {
-                        "Saved"
-                    };
-                    ui.colored_label(status_col, status_text);
-                    if !self.project.status_message.is_empty() {
-                        ui.small(&self.project.status_message);
-                    }
-
-                    ui.separator();
                     ui.label("Gizmo:");
                     ui.selectable_value(&mut self.gizmo.mode, GizmoMode::Translate, "Move");
                     ui.selectable_value(&mut self.gizmo.mode, GizmoMode::Rotate, "Rotate");
@@ -5071,6 +5053,153 @@ impl VoodooEditorApp {
                     ui.label(format!("FPS: {:.0}", 1.0 / dt.max(0.001)));
                 });
             });
+
+            if self.show_cinematic_path_popup {
+                let mut open = self.show_cinematic_path_popup;
+                egui::Window::new("Cinematic Camera Path")
+                    .open(&mut open)
+                    .collapsible(false)
+                    .resizable(true)
+                    .default_width(340.0)
+                    .min_width(300.0)
+                    .show(ctx, |ui| {
+                        ui.label("Capture camera poses directly from the editor viewport.");
+                        ui.horizontal(|ui| {
+                            if ui.button("＋ Add Current Camera").clicked() {
+                                self.controllers.cinematic.add_current_pose(
+                                    self.scene.camera.position,
+                                    self.scene.camera.forward,
+                                    self.scene.camera.fov_y_rad,
+                                );
+                                self.project.dirty = true;
+                                self.has_uncommitted_edit = true;
+                            }
+                            if ui.button("Clear").clicked() {
+                                self.controllers.cinematic.stop();
+                                self.controllers.cinematic.path.keyframes.clear();
+                                self.project.dirty = true;
+                                self.has_uncommitted_edit = true;
+                            }
+                        });
+                        ui.separator();
+                        ui.horizontal(|ui| {
+                            ui.label("Duration");
+                            ui.add(egui::DragValue::new(
+                                &mut self.controllers.cinematic.path.duration_sec
+                            ).speed(0.25).range(0.1..=600.0).suffix(" s"));
+                        });
+                        ui.horizontal(|ui| {
+                            ui.label("Interpolation");
+                            egui::ComboBox::from_id_salt("cinematic_path_interpolation")
+                                .selected_text(match self.controllers.cinematic.path.interpolation {
+                                    crate::input::CameraPathInterpolation::Linear => "Linear",
+                                    crate::input::CameraPathInterpolation::CatmullRom => "Catmull-Rom",
+                                })
+                                .show_ui(ui, |ui| {
+                                    ui.selectable_value(
+                                        &mut self.controllers.cinematic.path.interpolation,
+                                        crate::input::CameraPathInterpolation::CatmullRom,
+                                        "Catmull-Rom",
+                                    );
+                                    ui.selectable_value(
+                                        &mut self.controllers.cinematic.path.interpolation,
+                                        crate::input::CameraPathInterpolation::Linear,
+                                        "Linear",
+                                    );
+                                });
+                        });
+                        ui.horizontal(|ui| {
+                            ui.label("Loop");
+                            egui::ComboBox::from_id_salt("cinematic_path_loop")
+                                .selected_text(match self.controllers.cinematic.path.loop_mode {
+                                    crate::input::CameraPathLoopMode::Once => "Once",
+                                    crate::input::CameraPathLoopMode::Loop => "Loop",
+                                    crate::input::CameraPathLoopMode::PingPong => "Ping-Pong",
+                                })
+                                .show_ui(ui, |ui| {
+                                    ui.selectable_value(
+                                        &mut self.controllers.cinematic.path.loop_mode,
+                                        crate::input::CameraPathLoopMode::Once,
+                                        "Once",
+                                    );
+                                    ui.selectable_value(
+                                        &mut self.controllers.cinematic.path.loop_mode,
+                                        crate::input::CameraPathLoopMode::Loop,
+                                        "Loop",
+                                    );
+                                    ui.selectable_value(
+                                        &mut self.controllers.cinematic.path.loop_mode,
+                                        crate::input::CameraPathLoopMode::PingPong,
+                                        "Ping-Pong",
+                                    );
+                                });
+                        });
+                        ui.separator();
+                        ui.label(format!(
+                            "{} camera points",
+                            self.controllers.cinematic.path.keyframes.len()
+                        ));
+                        egui::ScrollArea::vertical().max_height(190.0).show(ui, |ui| {
+                            let mut remove_index = None;
+                            for (index, keyframe) in self.controllers.cinematic.path.keyframes.iter().enumerate() {
+                                ui.horizontal(|ui| {
+                                    ui.label(format!("Point {}", index + 1));
+                                    ui.small(format!(
+                                        "({:.2}, {:.2}, {:.2})",
+                                        keyframe.position[0],
+                                        keyframe.position[1],
+                                        keyframe.position[2]
+                                    ));
+                                    if ui.small_button("×").clicked() {
+                                        remove_index = Some(index);
+                                    }
+                                });
+                            }
+                            if let Some(index) = remove_index {
+                                self.controllers.cinematic.path.keyframes.remove(index);
+                                self.project.dirty = true;
+                                self.has_uncommitted_edit = true;
+                            }
+                        });
+                        ui.separator();
+                        ui.horizontal(|ui| {
+                            if self.controllers.cinematic.playing {
+                                if ui.button("■ Stop Test").clicked() {
+                                    self.controllers.cinematic.stop();
+                                    if let Some(previous) = self.cinematic_preview_previous_controller.take() {
+                                        self.controllers.active = previous;
+                                    }
+                                }
+                            } else {
+                                let can_play = self.controllers.cinematic.path.keyframes.len() >= 2;
+                                if ui.add_enabled(can_play, egui::Button::new("▶ Test Path")).clicked() {
+                                    self.cinematic_preview_previous_controller = Some(self.controllers.active);
+                                    self.controllers.active = ControllerKind::Cinematic;
+                                    self.controllers.cinematic.play();
+                                }
+                            }
+                            if ui.button("Close").clicked() {
+                                self.show_cinematic_path_popup = false;
+                                if self.controllers.cinematic.playing {
+                                    self.controllers.cinematic.stop();
+                                    if let Some(previous) = self.cinematic_preview_previous_controller.take() {
+                                        self.controllers.active = previous;
+                                    }
+                                }
+                            }
+                        });
+                        if self.controllers.cinematic.path.keyframes.len() < 2 {
+                            ui.small("Add at least two points to test the camera path.");
+                        }
+                    });
+                self.show_cinematic_path_popup = open;
+                if !open && self.controllers.cinematic.playing {
+                    self.controllers.cinematic.stop();
+                    if let Some(previous) = self.cinematic_preview_previous_controller.take() {
+                        self.controllers.active = previous;
+                    }
+                }
+            }
 
             let mut node_viewport_rect = None;
             if self.show_panels {
