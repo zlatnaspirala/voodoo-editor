@@ -436,7 +436,7 @@ use winit::{application::ApplicationHandler,dpi::{LogicalSize,PhysicalPosition},
             self.scene.transforms.propagate();
             if let Some(world) = self.scene.transforms.world(entity) {
                 let (_, rotation, position) = world.to_scale_rotation_translation();
-                self.physics.set_body_transform(entity, position, rotation);
+                self.physics.teleport_body(entity, position, rotation);
             }
         }
 

@@ -1109,6 +1109,7 @@ struct AppScriptHost<'a> {
     assets: &'a AssetRegistry,
     net: &'a mut NetworkSession,
     http_response: Arc<Mutex<HttpResponseState>>,
+    controller_entity: Option<EntityId>,
     controllers: &'a mut ControllerRuntime,
     ui_canvas: &'a mut UiCanvas,
     last_ui_event_name: &'a str,
@@ -1299,16 +1300,29 @@ impl<'a> AppScriptHost<'a> {
 }
 
 impl AppScriptHost<'_> {
-    /// Keep an attached physics body aligned with script-authored scene transforms.
-    /// Physics stores world-space transforms, so propagate the hierarchy before syncing.
+    /// Apply script-authored transforms to physics and the active scene controller.
     fn sync_physics_body_transform(&mut self, entity: EntityId) {
-        if !self.physics.has_body(entity) {
-            return;
-        }
         self.scene.transforms.propagate();
-        if let Some(world) = self.scene.transforms.world(entity) {
-            let (_, rotation, position) = world.to_scale_rotation_translation();
-            self.physics.set_body_transform(entity, position, rotation);
+        let Some(world) = self.scene.transforms.world(entity) else {
+            return;
+        };
+        let (_, rotation, position) = world.to_scale_rotation_translation();
+        if self.physics.has_body(entity) {
+            self.physics.teleport_body(entity, position, rotation);
+        }
+        if self.controller_entity == Some(entity) {
+            match self.controllers.active {
+                ControllerKind::FirstPerson | ControllerKind::FlyMachine => {
+                    self.controllers.fps.feet_pos = position;
+                    self.controllers.fps.vel = Vec3::ZERO;
+                    self.controllers.fps.grounded = false;
+                    self.controllers.fps.bob_phase = 0.0;
+                    if self.controllers.active == ControllerKind::FirstPerson {
+                        self.physics.teleport_character(position);
+                    }
+                }
+                _ => {}
+            }
         }
     }
 }
@@ -3337,6 +3351,10 @@ impl VoodooEditorApp {
             assets: &self.assets,
             net: &mut self.net,
             http_response: Arc::clone(&self.http_response),
+            controller_entity: self.entity_sub_scripts.iter()
+                .find(|(_, sub_script)| sub_script.is_controller)
+                .map(|(entity, _)| *entity)
+                .or(self.hierarchy.selected_entity),
             controllers: &mut self.controllers,
             ui_canvas: &mut self.ui_canvas,
             last_ui_event_name: &self.last_ui_event_name,
@@ -3382,6 +3400,10 @@ impl VoodooEditorApp {
             assets: &self.assets,
             net: &mut self.net,
             http_response: Arc::clone(&self.http_response),
+            controller_entity: self.entity_sub_scripts.iter()
+                .find(|(_, sub_script)| sub_script.is_controller)
+                .map(|(entity, _)| *entity)
+                .or(self.hierarchy.selected_entity),
             controllers: &mut self.controllers,
             ui_canvas: &mut self.ui_canvas,
             last_ui_event_name: &self.last_ui_event_name,
@@ -4102,6 +4124,10 @@ impl VoodooEditorApp {
                 assets: &self.assets,
                 net: &mut self.net,
                 http_response: Arc::clone(&self.http_response),
+                controller_entity: self.entity_sub_scripts.iter()
+                    .find(|(_, sub_script)| sub_script.is_controller)
+                    .map(|(entity, _)| *entity)
+                    .or(self.hierarchy.selected_entity),
                 controllers: &mut self.controllers,
                 ui_canvas: &mut self.ui_canvas,
                 last_ui_event_name: &self.last_ui_event_name,

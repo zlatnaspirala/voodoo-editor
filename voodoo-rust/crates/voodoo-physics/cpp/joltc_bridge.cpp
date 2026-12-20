@@ -136,6 +136,14 @@ void voodoo_jolt_character_destroy(VoodooJoltWorld* world) {
     if (world) world->fps_character.reset();
 }
 
+uint8_t voodoo_jolt_character_set_position(VoodooJoltWorld* world, float px, float py, float pz) {
+    if (!world || !world->fps_character) return 0;
+    auto& character = *world->fps_character;
+    character.SetPosition(JPH::RVec3(px, py, pz));
+    character.SetLinearVelocity(JPH::Vec3::sZero());
+    return 1;
+}
+
 uint8_t voodoo_jolt_character_move(VoodooJoltWorld* world, float vx, float vy, float vz, float dt, float* out_position, float* out_velocity, uint8_t* out_grounded) {
     if (!world || !world->fps_character || !out_position || !out_velocity || !out_grounded) return 0;
     auto& character = *world->fps_character;
@@ -354,6 +362,11 @@ void voodoo_jolt_set_position_and_rotation(
         JPH::Quat(qx, qy, qz, qw).Normalized(),
         JPH::EActivation::Activate
     );
+    // Static bodies have no velocity; only Dynamic bodies accept velocity resets.
+    if (bi.GetMotionType(bid) == JPH::EMotionType::Dynamic) {
+        bi.SetLinearVelocity(bid, JPH::Vec3::sZero());
+        bi.SetAngularVelocity(bid, JPH::Vec3::sZero());
+    }
 }
 
 void voodoo_jolt_step(VoodooJoltWorld* world, float dt) {

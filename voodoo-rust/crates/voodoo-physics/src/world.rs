@@ -251,6 +251,27 @@ impl PhysicsWorld {
         }
     }
 
+    /// Teleports the physics-owned player capsule to a feet-origin world position.
+    /// The teleport clears accumulated velocity so the next move starts at the new location.
+    pub fn teleport_character(&mut self, feet_position: Vec3) -> bool {
+        #[cfg(feature = "jolt-cpp")]
+        unsafe {
+            crate::ffi::voodoo_jolt_character_set_position(
+                self.jolt_ptr, feet_position.x, feet_position.y, feet_position.z,
+            ) != 0
+        }
+        #[cfg(not(feature = "jolt-cpp"))]
+        {
+            let Some(character) = self.fallback_character.as_mut() else {
+                return false;
+            };
+            character.position = feet_position;
+            character.velocity = Vec3::ZERO;
+            character.grounded = false;
+            true
+        }
+    }
+
     /// Advances the player after the rigid-body world step and returns its resolved state.
     pub fn move_character(&mut self, velocity: Vec3, dt: f32) -> Option<CharacterState> {
         let dt = dt.clamp(0.0, 0.1);
@@ -459,8 +480,8 @@ impl PhysicsWorld {
         self.switch_to_static(entity);
     }
 
-    /// Directly teleports/updates a physics body's world position and rotation.
-    pub fn set_body_transform(&mut self, entity: EntityId, pos: Vec3, rot: Quat) {
+    /// Teleports a Static, Kinematic, or Dynamic body in world space and clears stale velocity.
+    pub fn teleport_body(&mut self, entity: EntityId, pos: Vec3, rot: Quat) {
         let Some(&bid) = self.entity_to_body.get(&entity) else {
             return;
         };
@@ -468,22 +489,20 @@ impl PhysicsWorld {
         #[cfg(feature = "jolt-cpp")]
         unsafe {
             crate::ffi::voodoo_jolt_set_position_and_rotation(
-                self.jolt_ptr,
-                bid,
-                pos.x,
-                pos.y,
-                pos.z,
-                q.x,
-                q.y,
-                q.z,
-                q.w,
+                self.jolt_ptr, bid, pos.x, pos.y, pos.z, q.x, q.y, q.z, q.w,
             );
         }
         #[cfg(not(feature = "jolt-cpp"))]
         if let Some(body) = self.fallback_bodies.get_mut((bid - 1) as usize) {
             body.pos = pos;
             body.rot = q;
+            body.vel = Vec3::ZERO;
         }
+    }
+
+    /// Backwards-compatible alias for script-authored transform teleports.
+    pub fn set_body_transform(&mut self, entity: EntityId, pos: Vec3, rot: Quat) {
+        self.teleport_body(entity, pos, rot);
     }
 
     /// Moves a `Kinematic` physics body toward `(pos, rot)` over `dt` seconds so Jolt computes sweep velocity against dynamic bodies.
@@ -565,7 +584,9 @@ impl PhysicsWorld {
             return;
         }
 
-        // Push Kinematic body transforms from ECS/VisualScript into PhysicsWorld before stepping
+        // Kinematic targets are world-space, matching the physics body's coordinate system.
+        transforms.propagate();
+        // Push Kinematic body transforms from ECS/VisualScript into PhysicsWorld before stepping.
         self.kinematic_targets_scratch.clear();
         for (&eid, &motion) in &self.entity_motions {
             if motion != MotionType::Kinematic {
@@ -574,11 +595,12 @@ impl PhysicsWorld {
             let Some(&bid) = self.entity_to_body.get(&eid) else {
                 continue;
             };
-            let Some(tr) = transforms.local(eid) else {
+            let Some(world) = transforms.world(eid) else {
                 continue;
             };
+            let (_, rotation, position) = world.to_scale_rotation_translation();
             self.kinematic_targets_scratch
-                .push((bid, tr.translation, tr.rotation.normalize()));
+                .push((bid, position, rotation.normalize()));
         }
 
         #[cfg(feature = "jolt-cpp")]

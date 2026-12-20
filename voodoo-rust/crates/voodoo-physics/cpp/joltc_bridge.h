@@ -25,6 +25,7 @@ void voodoo_jolt_destroy(VoodooJoltWorld* world);
 uint8_t voodoo_jolt_character_create(VoodooJoltWorld* world, float radius, float half_height, float px, float py, float pz);
 uint8_t voodoo_jolt_character_exists(VoodooJoltWorld* world);
 void voodoo_jolt_character_destroy(VoodooJoltWorld* world);
+uint8_t voodoo_jolt_character_set_position(VoodooJoltWorld* world, float px, float py, float pz);
 uint8_t voodoo_jolt_character_move(VoodooJoltWorld* world, float vx, float vy, float vz, float dt, float* out_position, float* out_velocity, uint8_t* out_grounded);
 void voodoo_jolt_remove_body(VoodooJoltWorld* world, uint32_t body_id);
 uint32_t voodoo_jolt_add_box(VoodooJoltWorld* world, float hx, float hy, float hz, float px, float py, float pz, float qx, float qy, float qz, float qw, uint8_t motion_type, float mass);
