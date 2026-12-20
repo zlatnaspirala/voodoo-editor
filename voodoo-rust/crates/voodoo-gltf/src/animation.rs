@@ -1,21 +1,21 @@
 use glam::{Quat, Vec3};
 use voodoo_core::{EntityId, TransformPool};
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub enum AnimationValues {
     Translations(Vec<Vec3>),
     Rotations(Vec<Quat>),
     Scales(Vec<Vec3>),
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct AnimationChannel {
     pub node_index: usize,
     pub timestamps: Vec<f32>,
     pub values: AnimationValues,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct AnimationClip {
     pub name: String,
     pub duration_sec: f32,
