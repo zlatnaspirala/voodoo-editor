@@ -587,8 +587,8 @@ impl AssetsPanelState {
             .id_salt("assets_list_scroll")
             .max_height(160.0)
             .show(ui, |ui| {
-                let icon_size = Vec2::splat(44.0);
-                let item_size = Vec2::splat(52.0);
+                let icon_size = Vec2::splat(40.0);
+                let item_size = Vec2::new(72.0, 68.0);
                 let available_width = ui.available_width().max(item_size.x);
                 let columns = ((available_width / item_size.x).floor() as usize).max(1);
                 egui::Grid::new("assets_icon_grid")
@@ -626,7 +626,8 @@ impl AssetsPanelState {
                                 );
                             }
 
-                            let icon_rect = Rect::from_center_size(item_rect.center(), icon_size);
+                            let icon_center = Pos2::new(item_rect.center().x, item_rect.min.y + 22.0);
+                            let icon_rect = Rect::from_center_size(icon_center, icon_size);
                             let ext = entry.extension();
                             paint_asset_icon(
                                 ui.painter(),
@@ -635,6 +636,25 @@ impl AssetsPanelState {
                                 &ext,
                                 self.icon_textures.get(asset_icon_texture_key(entry.kind, &ext)),
                             );
+
+                            let filename_color = if is_selected {
+                                Color32::WHITE
+                            } else {
+                                Color32::from_rgb(205, 211, 222)
+                            };
+                            let filename_clip = Rect::from_min_max(
+                                Pos2::new(item_rect.min.x + 2.0, item_rect.min.y + 45.0),
+                                Pos2::new(item_rect.max.x - 2.0, item_rect.max.y - 2.0),
+                            );
+                            ui.painter()
+                                .with_clip_rect(filename_clip)
+                                .text(
+                                    Pos2::new(item_rect.center().x, item_rect.min.y + 57.0),
+                                    egui::Align2::CENTER_CENTER,
+                                    entry.file_name(),
+                                    FontId::proportional(10.5),
+                                    filename_color,
+                                );
 
                             item_response.on_hover_ui(|ui| {
                                 ui.strong(&entry.rel_path);
