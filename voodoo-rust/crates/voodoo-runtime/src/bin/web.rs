@@ -21,7 +21,8 @@ mod web {
     use voodoo_rhi::RhiDevice;
     use voodoo_rhi_emdawn::EmdawnRhiDevice;
     use voodoo_runtime::execute_main_script_frame;
-    use voodoo_runtime::orbit_camera::OrbitCameraController;
+    use voodoo_runtime::animation::RuntimeAnimation;
+use voodoo_runtime::orbit_camera::OrbitCameraController;
     use voodoo_runtime::project::{SavedMaterial, SavedPrimitiveKind, SavedProjectFile};
 
     unsafe extern "C" {
@@ -501,6 +502,8 @@ mod web {
         scene: &'a mut Scene,
         renderer: &'a mut VoodooRenderer,
         rhi: &'a mut dyn RhiDevice,
+        animations: &'a mut Vec<RuntimeAnimation>,
+        active_script_entity: Option<EntityId>,
         dt: f32,
     }
 
@@ -647,6 +650,11 @@ mod web {
                     }
                 }
             }
+            let node_entities: Vec<EntityId> = entities.into_iter().flatten().collect();
+            for clip in imported.animations {
+                self.animations.push(RuntimeAnimation::new(clip, node_entities.clone()));
+            }
+
             root_entity
                 .and_then(|entity| self.scene.transforms.slot_of(entity))
                 .unwrap_or(0)
@@ -676,6 +684,34 @@ mod web {
         }
         fn delta_time(&self) -> f32 {
             self.dt
+        }
+
+        fn set_script_entity_context(&mut self, entity: Option<EntityId>) {
+            self.active_script_entity = entity;
+        }
+
+        fn control_animation(
+            &mut self,
+            clip_name: &str,
+            action: &str,
+            speed: f32,
+            looping: bool,
+            start_position: f32,
+        ) {
+            let now = self.scene.time_sec;
+            let target = self.active_script_entity;
+            for animation in self.animations.iter_mut() {
+                animation.control(
+                    clip_name,
+                    action,
+                    speed,
+                    looping,
+                    start_position,
+                    now,
+                    target,
+                    &mut self.scene.transforms,
+                );
+            }
         }
 
         fn get_scene_object(&self, name: &str) -> (usize, bool) {
@@ -1142,6 +1178,7 @@ mod web {
         rhi: EmdawnRhiDevice,
         renderer: VoodooRenderer,
         scene: Scene,
+        animations: Vec<RuntimeAnimation>,
         orbit: OrbitCameraController,
         last_ms: f64,
         width: u32,
@@ -1193,6 +1230,8 @@ mod web {
                 scene: &mut state.scene,
                 renderer: &mut state.renderer,
                 rhi: &mut state.rhi,
+                animations: &mut state.animations,
+                active_script_entity: None,
                 dt,
             };
             execute_main_script_frame(
@@ -1203,6 +1242,10 @@ mod web {
                 false,
                 &mut host,
             );
+        }
+        let animation_time = state.scene.time_sec;
+        for animation in &mut state.animations {
+            animation.update(animation_time, &mut state.scene.transforms);
         }
         state.scene.transforms.propagate();
 
@@ -1315,6 +1358,7 @@ mod web {
             rhi,
             renderer,
             scene,
+            animations: Vec::new(),
             orbit,
             script,
             script_vm: ScriptVm::new(),
