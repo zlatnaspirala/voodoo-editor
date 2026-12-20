@@ -230,7 +230,7 @@ impl HierarchyUiState {
         ui_canvas: &mut UiCanvas,
         sub_scripts: &std::collections::HashMap<EntityId, crate::project::SubScriptData>,
         hidden_entities: &std::collections::HashSet<EntityId>,
-        imported_animations: &[(voodoo_gltf::AnimationClip, Vec<EntityId>, bool, f32)],
+        imported_animations: &[(voodoo_gltf::AnimationClip, Vec<EntityId>, bool, f32, f32, f32, bool)],
     ) {
         ui.horizontal(|ui| {
             ui.heading("Scene Hierarchy");
@@ -275,7 +275,7 @@ impl HierarchyUiState {
                     if scene.kinematic.bodies.values().any(|body| body.entity == Some(id)) { ui.weak("kinematic"); }
                     if scene.instances.iter().any(|instance| instance.entity == id) { ui.weak("mesh"); }
                     if scene.splat_instances.iter().any(|splat| splat.entity == id) { ui.weak("splat"); }
-                    if imported_animations.iter().any(|(_, entities, _, _)| entities.contains(&id)) { ui.weak("animation"); }
+                    if imported_animations.iter().any(|(_, entities, _, _, _, _, _)| entities.contains(&id)) { ui.weak("animation"); }
                     if let Some(ss) = sub_scripts.get(&id) { ui.weak(if ss.is_controller { "controller" } else { "sub" }); }
                 });
                 if row_clicked {
