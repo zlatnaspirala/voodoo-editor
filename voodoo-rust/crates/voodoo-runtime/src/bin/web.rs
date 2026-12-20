@@ -21,6 +21,7 @@ mod web {
     use voodoo_rhi::RhiDevice;
     use voodoo_rhi_emdawn::EmdawnRhiDevice;
     use voodoo_runtime::execute_main_script_frame;
+    use voodoo_runtime::orbit_camera::OrbitCameraController;
     use voodoo_runtime::project::{SavedMaterial, SavedPrimitiveKind, SavedProjectFile};
 
     unsafe extern "C" {
@@ -331,7 +332,7 @@ mod web {
     fn load_project(
         rhi: &mut dyn RhiDevice,
         renderer: &mut VoodooRenderer,
-    ) -> Result<(Scene, u8, CompiledProgram), String> {
+    ) -> Result<(Scene, u8, CompiledProgram, OrbitCameraController), String> {
         let json = std::fs::read_to_string(PROJECT_PATH)
             .map_err(|error| format!("Could not read packaged project {PROJECT_PATH}: {error}"))?;
         let doc = SavedProjectFile::from_json(&json)?;
@@ -472,17 +473,9 @@ mod web {
         let target = Vec3::from_array(doc.camera_target);
         let yaw = doc.camera_yaw;
         let pitch = doc.camera_pitch;
-        let distance = doc.camera_dist.max(0.1);
-        let direction = Vec3::new(
-            pitch.cos() * yaw.sin(),
-            pitch.sin(),
-            pitch.cos() * yaw.cos(),
-        )
-        .normalize_or_zero();
-        // Match the editor orbit controller: the camera sits behind the target
-        // and looks along the saved orbit direction toward the scene.
-        scene.camera.position = target - direction * distance;
-        scene.camera.forward = direction;
+        let orbit = OrbitCameraController::new(target, doc.camera_dist, yaw, pitch);
+        scene.camera.position = orbit.position();
+        scene.camera.forward = orbit.forward();
         scene.camera.projection = if matches!(doc.camera_mode, 2 | 5) {
             ProjectionMode::Orthographic
         } else {
@@ -501,7 +494,7 @@ mod web {
         renderer.settings.bloom_strength = doc.render.bloom_strength;
         renderer.settings.motion_blur_strength = doc.render.motion_blur_strength;
         renderer.settings.exposure = doc.render.exposure;
-        Ok((scene, doc.camera_mode, script))
+        Ok((scene, doc.camera_mode, script, orbit))
     }
 
     struct RuntimeScriptHost<'a> {
@@ -967,14 +960,19 @@ mod web {
             } else {
                 (client_dx, client_dy)
             };
-            state.camera_yaw -= dx * 0.005;
-            state.camera_pitch = (state.camera_pitch - dy * 0.005).clamp(-1.52, 1.52);
-            state.scene.camera.forward = Vec3::new(
-                state.camera_pitch.cos() * state.camera_yaw.sin(),
-                state.camera_pitch.sin(),
-                state.camera_pitch.cos() * state.camera_yaw.cos(),
-            )
-            .normalize_or_zero();
+            if state.camera_mode == 0 {
+                state.orbit.rotate(dx, dy);
+                state.scene.camera.position = state.orbit.position();
+                state.scene.camera.forward = state.orbit.forward();
+            } else {
+                state.camera_yaw -= dx * 0.005;
+                state.camera_pitch = (state.camera_pitch - dy * 0.005).clamp(-1.52, 1.52);
+                state.scene.camera.forward = Vec3::new(
+                    state.camera_pitch.cos() * state.camera_yaw.sin(),
+                    state.camera_pitch.sin(),
+                    state.camera_pitch.cos() * state.camera_yaw.cos(),
+                ).normalize_or_zero();
+            }
         }
         state.cursor_x = x;
         state.cursor_y = y;
@@ -1006,8 +1004,14 @@ mod web {
             return 0;
         }
         let event = unsafe { &*event };
-        let forward = state.scene.camera.forward.normalize_or_zero();
-        state.scene.camera.position += forward * (-(event.delta_y as f32) * 0.01).clamp(-2.0, 2.0);
+        if state.camera_mode == 0 {
+            state.orbit.zoom(-(event.delta_y as f32) * 0.01);
+            state.scene.camera.position = state.orbit.position();
+            state.scene.camera.forward = state.orbit.forward();
+        } else {
+            let forward = state.scene.camera.forward.normalize_or_zero();
+            state.scene.camera.position += forward * (-(event.delta_y as f32) * 0.01).clamp(-2.0, 2.0);
+        }
         0
     }
 
@@ -1138,6 +1142,7 @@ mod web {
         rhi: EmdawnRhiDevice,
         renderer: VoodooRenderer,
         scene: Scene,
+        orbit: OrbitCameraController,
         last_ms: f64,
         width: u32,
         height: u32,
@@ -1248,9 +1253,15 @@ mod web {
                 state.camera_pitch.cos() * state.camera_yaw.cos(),
             )
             .normalize_or_zero();
+        } else if state.camera_mode == 0 {
+            let speed = 6.0 * dt * if state.keys[6] { 1.65 } else { 1.0 };
+            let horizontal = (state.keys[3] as i8 - state.keys[2] as i8) as f32 * speed;
+            let forward = (state.keys[0] as i8 - state.keys[1] as i8) as f32 * speed;
+            let vertical = (state.keys[5] as i8 - state.keys[4] as i8) as f32 * speed;
+            state.orbit.pan(horizontal, vertical, forward);
+            state.scene.camera.position = state.orbit.position();
+            state.scene.camera.forward = state.orbit.forward();
         } else {
-            // Free-fly controls: mouse drag to look, WASD/arrows to move,
-            // Q/E vertically, Shift to sprint, and wheel to dolly.
             let right = Vec3::new(forward.z, 0.0, -forward.x).normalize_or_zero();
             let speed = 6.0 * dt * if state.keys[6] { 1.65 } else { 1.0 };
             if state.keys[0] {
@@ -1292,7 +1303,7 @@ mod web {
             EmdawnRhiDevice::new("#canvas", 1280, 720).expect("initialize Voodoo Emscripten RHI");
         let (width, height) = rhi.surface_size();
         let mut renderer = VoodooRenderer::new(&mut rhi);
-        let (scene, camera_mode, script) = match load_project(&mut rhi, &mut renderer) {
+        let (scene, camera_mode, script, orbit) = match load_project(&mut rhi, &mut renderer) {
             Ok(project) => project,
             Err(error) => {
                 panic!("Voodoo Runtime project startup failed: {error}");
@@ -1304,6 +1315,7 @@ mod web {
             rhi,
             renderer,
             scene,
+            orbit,
             script,
             script_vm: ScriptVm::new(),
             script_started: false,
