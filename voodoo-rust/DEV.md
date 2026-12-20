@@ -1,5 +1,5 @@
 
- Important implementation order
+Important implementation order:
 
 I would not start by building the whole bridge immediately.
 1. Finish browser rendering and input interaction.

@@ -10,11 +10,16 @@
 > Physics works only after VM Play click.
 > Collision works, jolt basic test looks fine.
 > Optimised jolt build solution for oldies computers.
-> FPS , orbit camera passed on web and windows target.
-> 
-> 
+> FPS, orbit camera passed on web and windows target.
+> Sub editor VM test
+> Sub editor parent vs collider test
 
 
+>
+> <img src="./voodoo_crate_dependency_blocks.png">
+>
+>
+>
 
 
 High-performance 3D scene graph, GPU-driven WebGPU renderer, Jolt Physics simulation, cross-platform WebSocket multiplayer, and pure-Rust canvas shader/visual scripting editor — written in idiomatic Rust (crate prefix `voodoo-*`, general project name **Voodoo Rust**) and compiled natively, to the browser via **Emscripten (`wasm32-unknown-emscripten` + `emdawnwebgpu`)**, and adaptable to **Android (Vulkan)**.
