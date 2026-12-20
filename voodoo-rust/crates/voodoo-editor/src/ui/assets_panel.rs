@@ -585,7 +585,7 @@ impl AssetsPanelState {
         // and in the selected asset preview below.
         egui::ScrollArea::vertical()
             .id_salt("assets_list_scroll")
-            .max_height(160.0)
+            .max_height(220.0)
             .show(ui, |ui| {
                 let icon_size = Vec2::splat(48.0);
                 let item_size = Vec2::new(96.0, 104.0);
