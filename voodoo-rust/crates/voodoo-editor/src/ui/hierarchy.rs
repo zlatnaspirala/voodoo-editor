@@ -15,6 +15,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PendingSpawnKind {
+    SceneEntity,
     Cube,
     Sphere,
     PlanarWater,
@@ -231,7 +232,16 @@ impl HierarchyUiState {
         hidden_entities: &std::collections::HashSet<EntityId>,
         imported_animations: &[(voodoo_gltf::AnimationClip, Vec<EntityId>)],
     ) {
-        ui.heading("Scene Hierarchy");
+        ui.horizontal(|ui| {
+            ui.heading("Scene Hierarchy");
+            if ui.small_button("+ Scene Entity")
+                .on_hover_text("Create a transform-only scene point with no mesh or render geometry")
+                .clicked()
+            {
+                self.pending_spawn_object = Some(PendingSpawnKind::SceneEntity);
+                self.scene_modified = true;
+            }
+        });
         ui.label(format!(
             "Entities: {} | Meshes: {} | Splats: {}",
             scene.entities.len(),

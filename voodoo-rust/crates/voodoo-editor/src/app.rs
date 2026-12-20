@@ -1298,6 +1298,21 @@ impl<'a> AppScriptHost<'a> {
     }
 }
 
+impl AppScriptHost<'_> {
+    /// Keep an attached physics body aligned with script-authored scene transforms.
+    /// Physics stores world-space transforms, so propagate the hierarchy before syncing.
+    fn sync_physics_body_transform(&mut self, entity: EntityId) {
+        if !self.physics.has_body(entity) {
+            return;
+        }
+        self.scene.transforms.propagate();
+        if let Some(world) = self.scene.transforms.world(entity) {
+            let (_, rotation, position) = world.to_scale_rotation_translation();
+            self.physics.set_body_transform(entity, position, rotation);
+        }
+    }
+}
+
 impl<'a> EngineScriptHost for AppScriptHost<'a> {
     fn time_sec(&self) -> f32 {
         self.scene.time_sec
@@ -1391,6 +1406,7 @@ impl<'a> EngineScriptHost for AppScriptHost<'a> {
         if let Some(mut tr) = self.scene.transforms.local(eid) {
             tr.translation = pos;
             self.scene.transforms.set_local(eid, tr);
+            self.sync_physics_body_transform(eid);
         }
     }
 
@@ -1402,6 +1418,7 @@ impl<'a> EngineScriptHost for AppScriptHost<'a> {
         if let Some(mut tr) = self.scene.transforms.local(eid) {
             tr.translation += delta;
             self.scene.transforms.set_local(eid, tr);
+            self.sync_physics_body_transform(eid);
         }
     }
 
@@ -1415,6 +1432,7 @@ impl<'a> EngineScriptHost for AppScriptHost<'a> {
             if n.length_squared() > 1e-6 {
                 tr.rotation = (Quat::from_axis_angle(n, angle_rad) * tr.rotation).normalize();
                 self.scene.transforms.set_local(eid, tr);
+                self.sync_physics_body_transform(eid);
             }
         }
     }
@@ -1432,6 +1450,7 @@ impl<'a> EngineScriptHost for AppScriptHost<'a> {
                 deg.z.to_radians(),
             );
             self.scene.transforms.set_local(eid, tr);
+            self.sync_physics_body_transform(eid);
         }
     }
 
@@ -1449,6 +1468,7 @@ impl<'a> EngineScriptHost for AppScriptHost<'a> {
             );
             tr.rotation = (dq * tr.rotation).normalize();
             self.scene.transforms.set_local(eid, tr);
+            self.sync_physics_body_transform(eid);
         }
     }
 
@@ -1464,6 +1484,7 @@ impl<'a> EngineScriptHost for AppScriptHost<'a> {
                 let (_, rot, _) = mat.to_scale_rotation_translation();
                 tr.rotation = rot.normalize();
                 self.scene.transforms.set_local(eid, tr);
+                self.sync_physics_body_transform(eid);
             }
         }
     }
@@ -6361,6 +6382,12 @@ impl VoodooEditorApp {
                 let tr = Transform::from_position(offset);
 
                 match kind {
+                    PendingSpawnKind::SceneEntity => {
+                        let name = format!("{root_name}_ChildEntity_{child_count}");
+                        let eid = self.scene.spawn_entity(&name, tr, Some(root_eid));
+                        self.entity_primitives.insert(eid, SavedPrimitiveKind::SceneEntity);
+                        self.subscript_window.selected_child = Some(eid);
+                    }
                     PendingSpawnKind::Cube => {
                         let name = format!("{root_name}_ChildCube_{child_count}");
                         let eid = self.scene.spawn_entity(&name, tr, Some(root_eid));
@@ -6663,6 +6690,13 @@ impl VoodooEditorApp {
 
     fn spawn_editor_primitive(&mut self, rhi: &mut dyn RhiDevice, kind: PendingSpawnKind) {
         match kind {
+            PendingSpawnKind::SceneEntity => {
+                let index = self.scene.entities.len();
+                let transform = Transform::from_position(Vec3::ZERO);
+                let entity = self.scene.spawn_entity(format!("SceneEntity_{index}"), transform, None);
+                self.entity_primitives.insert(entity, SavedPrimitiveKind::SceneEntity);
+                self.hierarchy.selected_entity = Some(entity);
+            }
             PendingSpawnKind::PlanarWater => {
                 let eid = self.scene.spawn_water_plane(WaterPlaneData::default());
                 self.entity_primitives

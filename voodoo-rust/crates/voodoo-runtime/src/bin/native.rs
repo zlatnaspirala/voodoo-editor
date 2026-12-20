@@ -429,6 +429,17 @@ use winit::{application::ApplicationHandler,dpi::{LogicalSize,PhysicalPosition},
             (slot < self.scene.transforms.len()).then(|| self.scene.transforms.entity_at_slot(slot))
         }
 
+        fn sync_physics_body_transform(&mut self, entity: EntityId) {
+            if !self.physics.has_body(entity) {
+                return;
+            }
+            self.scene.transforms.propagate();
+            if let Some(world) = self.scene.transforms.world(entity) {
+                let (_, rotation, position) = world.to_scale_rotation_translation();
+                self.physics.set_body_transform(entity, position, rotation);
+            }
+        }
+
         fn asset_bytes(path: &str) -> Result<Vec<u8>, String> {
             read_runtime_asset_bytes(path)
                 .map_err(|error| format!("Could not read visual-script asset '{path}': {error}"))
@@ -668,6 +679,7 @@ use winit::{application::ApplicationHandler,dpi::{LogicalSize,PhysicalPosition},
                 if let Some(mut transform) = self.scene.transforms.local(entity) {
                     transform.translation = position;
                     self.scene.transforms.set_local(entity, transform);
+                    self.sync_physics_body_transform(entity);
                 }
             }
         }
@@ -677,6 +689,7 @@ use winit::{application::ApplicationHandler,dpi::{LogicalSize,PhysicalPosition},
                 if let Some(mut transform) = self.scene.transforms.local(entity) {
                     transform.translation += delta;
                     self.scene.transforms.set_local(entity, transform);
+                    self.sync_physics_body_transform(entity);
                 }
             }
         }
@@ -693,6 +706,7 @@ use winit::{application::ApplicationHandler,dpi::{LogicalSize,PhysicalPosition},
                 transform.rotation =
                     (Quat::from_axis_angle(axis, angle_rad) * transform.rotation).normalize();
                 self.scene.transforms.set_local(entity, transform);
+                self.sync_physics_body_transform(entity);
             }
         }
 
@@ -706,6 +720,7 @@ use winit::{application::ApplicationHandler,dpi::{LogicalSize,PhysicalPosition},
                         degrees.z.to_radians(),
                     );
                     self.scene.transforms.set_local(entity, transform);
+                    self.sync_physics_body_transform(entity);
                 }
             }
         }
@@ -721,6 +736,7 @@ use winit::{application::ApplicationHandler,dpi::{LogicalSize,PhysicalPosition},
                     );
                     transform.rotation = (delta * transform.rotation).normalize();
                     self.scene.transforms.set_local(entity, transform);
+                    self.sync_physics_body_transform(entity);
                 }
             }
         }
@@ -733,6 +749,7 @@ use winit::{application::ApplicationHandler,dpi::{LogicalSize,PhysicalPosition},
                         let matrix = Mat4::look_to_rh(Vec3::ZERO, forward, Vec3::Y).inverse();
                         transform.rotation = matrix.to_scale_rotation_translation().1.normalize();
                         self.scene.transforms.set_local(entity, transform);
+                        self.sync_physics_body_transform(entity);
                     }
                 }
             }
