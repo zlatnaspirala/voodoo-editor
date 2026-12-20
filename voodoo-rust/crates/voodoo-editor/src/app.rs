@@ -5277,7 +5277,8 @@ impl VoodooEditorApp {
                 ));
 
                 egui::Area::new(egui::Id::new("node_graph_panel_area"))
-                    .order(egui::Order::Foreground)
+                    // .order(egui::Order::Foreground)
+                    .order(egui::Order::Middle)
                     .fixed_pos(panel_rect.min)
                     .constrain(false)
                     .fade_in(false)

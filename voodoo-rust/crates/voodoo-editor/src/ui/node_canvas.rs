@@ -432,6 +432,7 @@ impl NodeCanvasState {
     fn draw_canvas_area(&mut self, ui: &mut egui::Ui, assets: Option<&AssetRegistry>) {
         let (rect, response) =
             ui.allocate_exact_size(ui.available_size(), egui::Sense::click_and_drag());
+        ui.set_clip_rect(rect.intersect(ui.clip_rect()));
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, 4.0, Color32::from_rgb(18, 21, 28));
 
@@ -573,6 +574,7 @@ impl NodeCanvasState {
     }
 
     fn draw_script_variables_panel(&mut self, ui: &mut egui::Ui) {
+        ui.set_clip_rect(ui.max_rect().intersect(ui.clip_rect()));
         ui.set_min_width(238.0);
         ui.heading("Variables");
         ui.label("Project-level Visual Script data");
