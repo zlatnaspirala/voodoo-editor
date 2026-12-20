@@ -93,10 +93,17 @@ pub fn kind_color(kind: AssetKind) -> Color32 {
 // const BVH_ICON: &[u8] = include_bytes!("../../../../assets/icons/assets-icons/file-icon-bvh.webp");
 // const MP3_ICON: &[u8] = include_bytes!("../../../../assets/icons/assets-icons/file-icon-mp3.webp");
 // const MP4_ICON: &[u8] = include_bytes!("../../../../assets/icons/assets-icons/file-icon-mp4.webp");
+const FONT_ICON: &[u8] = include_bytes!("../../../../assets/icons/assets-icons/file-icon-font.png");
+const UNKNOWN_ICON: &[u8] = include_bytes!("../../../../assets/icons/assets-icons/unknown.png");
 const TEXTURE_ICON: &[u8] = include_bytes!("../../../../assets/icons/assets-icons/file-icon-texture.png");
 
 fn asset_icon_texture_key(kind: AssetKind, ext: &str) -> &str {
-    if kind == AssetKind::Texture { "texture" } else { ext }
+    match kind {
+        AssetKind::Texture => "texture",
+        AssetKind::Font => "font",
+        AssetKind::Other => "unknown",
+        _ => ext,
+    }
 }
 
 const OBJ_ICON: &[u8] = include_bytes!("../../../../assets/icons/assets-icons/file-icon-obj.png");
@@ -354,6 +361,8 @@ impl AssetsPanelState {
             ("mp3", MP3_ICON),
             ("mp4", MP4_ICON),
             ("texture", TEXTURE_ICON),
+            ("font", FONT_ICON),
+            ("unknown", UNKNOWN_ICON),
         ] {
             if self.icon_textures.contains_key(ext) {
                 continue;
@@ -572,139 +581,62 @@ impl AssetsPanelState {
             }
         });
 
-        // Scrollable List with Vector Icons and Badges
+        // Compact icon-only asset grid. Full file details remain available on hover
+        // and in the selected asset preview below.
         egui::ScrollArea::vertical()
             .id_salt("assets_list_scroll")
             .max_height(160.0)
             .show(ui, |ui| {
-                for &entry_index in &self.matching_index_scratch {
-                    let entry = &assets.entries[entry_index];
-                    let is_selected =
-                        self.selected_rel_path.as_deref() == Some(entry.rel_path.as_str());
-                    let row_height = 34.0;
-                    let (row_rect, row_resp) = ui.allocate_exact_size(
-                        Vec2::new(ui.available_width(), row_height),
-                        egui::Sense::click(),
-                    );
+                let icon_size = Vec2::splat(44.0);
+                let item_size = Vec2::splat(52.0);
+                let available_width = ui.available_width().max(item_size.x);
+                let columns = ((available_width / item_size.x).floor() as usize).max(1);
+                egui::Grid::new("assets_icon_grid")
+                    .num_columns(columns)
+                    .spacing(Vec2::splat(4.0))
+                    .show(ui, |ui| {
+                        for (item_index, &entry_index) in self.matching_index_scratch.iter().enumerate() {
+                            let entry = &assets.entries[entry_index];
+                            let is_selected =
+                                self.selected_rel_path.as_deref() == Some(entry.rel_path.as_str());
+                            let (item_rect, item_response) =
+                                ui.allocate_exact_size(item_size, egui::Sense::click());
 
-                    if row_resp.clicked() && !is_selected {
-                        self.selected_rel_path = Some(entry.rel_path.clone());
-                        self.cached = None;
-                    }
+                            if item_response.clicked() && !is_selected {
+                                self.selected_rel_path = Some(entry.rel_path.clone());
+                                self.cached = None;
+                            }
 
-                    let is_hovered = row_resp.hovered();
+                            if is_selected {
+                                ui.painter().rect_filled(
+                                    item_rect,
+                                    5.0,
+                                    Color32::from_rgb(33, 62, 102),
+                                );
+                                ui.painter().rect_stroke(
+                                    item_rect,
+                                    5.0,
+                                    Stroke::new(1.0, Color32::from_rgb(60, 130, 230)),
+                                );
+                            } else if item_response.hovered() {
+                                ui.painter().rect_filled(
+                                    item_rect,
+                                    5.0,
+                                    Color32::from_rgb(30, 36, 48),
+                                );
+                            }
 
-                    // Row background
-                    if is_selected {
-                        ui.painter().rect_filled(
-                            row_rect,
-                            3.0,
-                            Color32::from_rgb(33, 62, 102),
-                        );
-                        ui.painter().rect_stroke(
-                            row_rect,
-                            3.0,
-                            Stroke::new(1.0_f32, Color32::from_rgb(60, 130, 230)),
-                        );
-                    } else if is_hovered {
-                        ui.painter().rect_filled(
-                            row_rect,
-                            3.0,
-                            Color32::from_rgb(30, 36, 48),
-                        );
-                    }
-
-                    // 1. Icon (18x18)
-                    let icon_rect = Rect::from_min_size(
-                        Pos2::new(row_rect.min.x + 4.0, row_rect.min.y + 4.0),
-                        Vec2::new(36.0, 36.0),
-                    );
-                    let ext = entry.extension();
-                    paint_asset_icon(ui.painter(), icon_rect, entry.kind, &ext, self.icon_textures.get(asset_icon_texture_key(entry.kind, &ext)));
-
-                    // 2. Format Badge (e.g. GLB, PNG, BVH)
-                    let badge_rect = Rect::from_min_size(
-                        Pos2::new(row_rect.min.x + 34.0, row_rect.min.y + 9.0),
-                        Vec2::new(38.0, 16.0),
-                    );
-                    let kcol = kind_color(entry.kind);
-                    let badge_bg = Color32::from_rgba_unmultiplied(
-                        kcol.r() / 5,
-                        kcol.g() / 5,
-                        kcol.b() / 5,
-                        255,
-                    );
-                    ui.painter().rect_filled(badge_rect, 2.0, badge_bg);
-                    ui.painter().rect_stroke(
-                        badge_rect,
-                        2.0,
-                        Stroke::new(1.0_f32, kcol.linear_multiply(0.7)),
-                    );
-                    ui.painter().text(
-                        badge_rect.center(),
-                        egui::Align2::CENTER_CENTER,
-                        entry.kind.label(),
-                        FontId::monospace(9.0),
-                        kcol,
-                    );
-
-                    // 3. Filename & Folder tag
-                    let name = entry.file_name();
-                    let folder = entry.folder();
-                    let text_pos = Pos2::new(row_rect.min.x + 78.0, row_rect.center().y);
-                    let text_color = if is_selected {
-                        Color32::WHITE
-                    } else {
-                        Color32::from_rgb(220, 225, 235)
-                    };
-
-                    let label_text = if folder.is_empty() {
-                        name.to_string()
-                    } else {
-                        format!("{name}  [{folder}]")
-                    };
-
-                    // Size text right-aligned
-                    let size_kb = entry.byte_len as f32 / 1024.0;
-                    let size_text = if size_kb > 1024.0 {
-                        format!("{:.1} MB", size_kb / 1024.0)
-                    } else {
-                        format!("{size_kb:.1} KB")
-                    };
-                    let right_x = row_rect.max.x - 6.0;
-                    ui.painter().text(
-                        Pos2::new(right_x, row_rect.center().y),
-                        egui::Align2::RIGHT_CENTER,
-                        size_text,
-                        FontId::monospace(10.0),
-                        Color32::from_rgb(130, 140, 160),
-                    );
-
-                    // Truncated display text
-                    let max_chars = (((right_x - (row_rect.min.x + 82.0) - 50.0).max(10.0))
-                        / 7.0) as usize;
-                    let display_label = if label_text.len() > max_chars && max_chars > 3 {
-                        format!("{}...", &label_text[..max_chars - 3])
-                    } else {
-                        label_text
-                    };
-                    ui.painter().text(
-                        text_pos,
-                        egui::Align2::LEFT_CENTER,
-                        display_label,
-                        FontId::proportional(12.0),
-                        text_color,
-                    );
-
-                    // Tooltip on hover
-                    row_resp.on_hover_ui(|ui| {
-                        ui.horizontal(|ui| {
-                            let (tip_icon_rect, _) = ui.allocate_exact_size(
-                                Vec2::new(22.0, 22.0),
-                                egui::Sense::hover(),
+                            let icon_rect = Rect::from_center_size(item_rect.center(), icon_size);
+                            let ext = entry.extension();
+                            paint_asset_icon(
+                                ui.painter(),
+                                icon_rect,
+                                entry.kind,
+                                &ext,
+                                self.icon_textures.get(asset_icon_texture_key(entry.kind, &ext)),
                             );
-                            paint_asset_icon(ui.painter(), tip_icon_rect, entry.kind, &ext, self.icon_textures.get(asset_icon_texture_key(entry.kind, &ext)));
-                            ui.vertical(|ui| {
+
+                            item_response.on_hover_ui(|ui| {
                                 ui.strong(&entry.rel_path);
                                 ui.small(format!(
                                     "Format: {} | Size: {} bytes ({:.2} KB)",
@@ -712,13 +644,13 @@ impl AssetsPanelState {
                                     entry.byte_len,
                                     entry.byte_len as f32 / 1024.0
                                 ));
-                                if !entry.folder().is_empty() {
-                                    ui.small(format!("Folder: assets/{}/", entry.folder()));
-                                }
                             });
-                        });
+
+                            if (item_index + 1) % columns == 0 {
+                                ui.end_row();
+                            }
+                        }
                     });
-                }
             });
 
         ui.separator();
