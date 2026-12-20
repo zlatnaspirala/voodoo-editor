@@ -538,13 +538,12 @@ impl SubScriptWindowState {
             {
                 if has_physics && !prev_has_physics {
                     let tr = scene.transforms.local(target_eid).unwrap_or_default();
-                    let scale = tr.scale;
                     let desc = BodyDesc {
                         shape: BodyShape::Box {
                             half_extents: Vec3::new(
-                                (scale.x * 0.75).max(0.2),
-                                (scale.y * 0.75).max(0.2),
-                                (scale.z * 0.75).max(0.2),
+                                0.75,
+                                0.75,
+                                0.75,
                             ),
                         },
                         motion: if is_root {
@@ -592,36 +591,29 @@ impl SubScriptWindowState {
                     });
 
                     if shape_changed {
-                        let scale = scene
-                            .transforms
-                            .local(target_eid)
-                            .map(|t| t.scale)
-                            .unwrap_or(Vec3::ONE);
-
                         desc.shape = match shape_choice {
                             0 => BodyShape::Box {
                                 half_extents: Vec3::new(
-                                    (scale.x * 0.75).max(0.2),
-                                    (scale.y * 0.75).max(0.2),
-                                    (scale.z * 0.75).max(0.2),
+                                    0.75,
+                                    0.75,
+                                    0.75,
                                 ),
                             },
                             1 => {
-                                let radius = (scale.x.max(scale.z) * 0.75).max(0.2);
-                                let half_height = (scale.y * 0.9).max(0.2);
+                                let radius = 0.75;
+                                let half_height = 0.9;
                                 BodyShape::ConvexHull {
                                     points: cylinder_convex_points(radius, half_height),
                                     max_convex_radius: 0.05,
                                 }
                             }
                             2 => BodyShape::Sphere {
-                                radius: (scale.x.max(scale.y).max(scale.z) * 0.85).max(0.2),
+                                radius: 0.85,
                             },
                             3 => {
                                 desc.motion = MotionType::Static;
                                 BodyShape::Plane {
-                                    // half_extents: Vec2::new((scale.x * 5.0).max(1.0), (scale.z * 5.0).max(1.0)),
-                                    half_extents: glam::Vec2::new(    (scale.x * 5.0).max(1.0),    (scale.z * 5.0).max(1.0)),
+                                    half_extents: glam::Vec2::splat(5.0),
                                 }
                             }
                             _ => desc.shape.clone(),

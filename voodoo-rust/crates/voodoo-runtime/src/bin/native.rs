@@ -353,7 +353,9 @@ use winit::{application::ApplicationHandler,dpi::{LogicalSize,PhysicalPosition},
         for saved in &doc.entities {
             let Some(saved_physics) = saved.physics else { continue };
             let Some(&entity) = entities_by_name.get(&saved.name) else { continue };
-            let Some(transform) = scene.transforms.local(entity) else { continue };
+            let Some(world_matrix) = scene.transforms.world(entity) else { continue };
+            let (world_scale, world_rotation, world_translation) = world_matrix.to_scale_rotation_translation();
+            let transform = Transform { translation: world_translation, rotation: world_rotation, scale: world_scale };
             let shape = match saved_physics.shape_kind {
                 0 => BodyShape::Box {
                     half_extents: Vec3::from_array(saved_physics.half_extents),
