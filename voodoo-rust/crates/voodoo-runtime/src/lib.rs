@@ -4,6 +4,7 @@
 //! or graphics-backend implementation crates. Games can depend on this facade
 //! to access the engine systems without pulling in the editor application.
 
+pub mod animation;
 pub mod networking;
 pub mod orbit_camera;
 pub mod project;
