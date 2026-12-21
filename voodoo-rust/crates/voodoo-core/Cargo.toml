@@ -10,3 +10,4 @@ bytemuck = { workspace = true }
 slotmap = { workspace = true }
 serde = { workspace = true }
 bitflags = { workspace = true }
+log = { workspace = true }
