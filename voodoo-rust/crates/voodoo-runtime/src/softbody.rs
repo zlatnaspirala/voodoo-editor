@@ -86,7 +86,7 @@ impl SoftBodyRuntimeSystem {
     ) {
         const GRAVITY: Vec3 = Vec3::new(0.0, -9.81, 0.0);
         for (&entity, entry) in &mut self.bodies {
-            if !entry.settings.enabled || !scene.entities.contains_key(entity) {
+            if !entry.settings.enabled || !scene.entities.get(entity).map_or(false, |meta| meta.active) {
                 continue;
             }
             let world = scene.transforms.world(entity).unwrap_or(Mat4::IDENTITY);
