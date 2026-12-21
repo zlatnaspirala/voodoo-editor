@@ -53,13 +53,14 @@ fn collect_subtree_triangle_mesh(
 
     for instance in scene.instances.iter().filter(|instance| entities.contains(&instance.entity)) {
         let Some(geometry) = mesh_buckets.get(&instance.mesh) else { continue };
+        let Some(lod_indices) = geometry.lod_indices.first() else { continue };
         let world = scene.transforms.world(instance.entity).unwrap_or(Mat4::IDENTITY);
         let to_root = root_inverse * world;
         let base = u32::try_from(vertices.len()).ok()?;
         vertices.extend(geometry.vertices.iter().map(|vertex| {
             to_root.transform_point3(Vec3::from_array(vertex.position)).to_array()
         }));
-        for &index in &geometry.lod_indices[0] {
+        for &index in lod_indices {
             if index as usize >= geometry.vertices.len() {
                 continue;
             }
