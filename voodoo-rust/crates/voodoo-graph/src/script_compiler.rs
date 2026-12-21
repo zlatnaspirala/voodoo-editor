@@ -1819,7 +1819,7 @@ pub fn script_node_spec(kind: ScriptNodeKind) -> (&'static str, Vec<PinDef>, Vec
             "Cinematic Path Control",
             vec![
                 PinDef::input_exec("exec"),
-                PinDef::input("path_id", PinType::Float, PinDefault::Float(1.0)),
+                PinDef::input("path_id", PinType::String, PinDefault::String("1".into())),
                 PinDef::input("action", PinType::String, PinDefault::String("Play".into())),
             ],
             vec![PinDef::output("exec", PinType::Exec)],
