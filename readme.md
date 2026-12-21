@@ -12,7 +12,8 @@
 > Optimised jolt build solution for oldies computers.
 > FPS, orbit camera passed on web and windows target.
 > Sub editor VM test
-> Sub editor parent vs collider test
+> Sub editor parent vs collider test add convexHull to adapt automatic on convex mesh from parent
+> test NET
 
 
 
