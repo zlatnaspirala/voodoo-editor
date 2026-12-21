@@ -582,9 +582,11 @@ fn spawn_native_socket(
                                 connected.store(true, Ordering::Release);
                             }
                             crate::protocol::SignalMessage::PeerJoined { .. } => {
+                                log::info!("A peer joined the signaling room");
                                 peers.fetch_add(1, Ordering::Relaxed);
                             }
                             crate::protocol::SignalMessage::PeerLeft { .. } => {
+                                log::info!("A peer left the signaling room");
                                 let _ = peers.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| Some(n.saturating_sub(1)));
                             }
                             crate::protocol::SignalMessage::Packet { packet } => {
