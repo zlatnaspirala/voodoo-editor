@@ -3419,6 +3419,8 @@ impl VoodooEditorApp {
         self.physics.remove_entity(eid);
         self.hierarchy_hidden_entities.remove(&eid);
         self.entity_physics_desc.remove(&eid);
+        self.hierarchy.soft_body_settings.remove(&eid);
+        self.soft_bodies.remove(eid);
         self.entity_primitives.remove(&eid);
         self.entity_sub_scripts.remove(&eid);
         self.entity_compiled_sub_scripts.remove(&eid);
