@@ -1,4 +1,5 @@
 use crate::assets::{AssetEntry, AssetKind, AssetRegistry};
+use crate::project::SavedCinematicPath;
 use egui::{Color32, FontId, Pos2, Rect, RichText, Shape, Stroke, Vec2};
 use std::collections::HashMap;
 use std::path::Path;
@@ -11,6 +12,7 @@ pub enum AssetsPanelAction {
     None,
     SpawnAsset(String),
     AddScriptNode(String, AssetKind),
+    SelectCinematicPath(u64),
 }
 
 #[derive(Debug, Clone)]
@@ -387,7 +389,13 @@ impl AssetsPanelState {
         self.cached = None;
     }
 
-    pub fn draw(&mut self, ui: &mut egui::Ui, assets: &mut AssetRegistry) -> AssetsPanelAction {
+    pub fn draw(
+        &mut self,
+        ui: &mut egui::Ui,
+        assets: &mut AssetRegistry,
+        cinematic_paths: &[SavedCinematicPath],
+        active_cinematic_path_id: u64,
+    ) -> AssetsPanelAction {
         self.ensure_icon_textures(ui.ctx());
         let mut action = AssetsPanelAction::None;
 
@@ -423,6 +431,90 @@ impl AssetsPanelState {
                 ui.label(format!("{} total assets", assets.entries.len()));
             });
         });
+
+        // Project-owned cinematic paths live beside imported file assets. They are
+        // selectable project assets, not files in the external assets directory.
+        ui.horizontal(|ui| {
+            ui.strong("Cinematic Paths");
+            ui.label(format!("{} project assets", cinematic_paths.len()));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.small("Project");
+            });
+        });
+        if cinematic_paths.is_empty() {
+            ui.label(RichText::new("No cinematic paths yet. Create one from the Cinematic Path tool.").weak());
+        } else {
+            egui::ScrollArea::horizontal()
+                .id_salt("cinematic_path_assets_scroll")
+                .max_height(94.0)
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        for path in cinematic_paths {
+                            let selected = path.id == active_cinematic_path_id;
+                            let tile_size = Vec2::new(104.0, 86.0);
+                            let (rect, response) = ui.allocate_exact_size(tile_size, egui::Sense::click());
+                            if selected {
+                                ui.painter().rect_filled(rect, 5.0, Color32::from_rgb(33, 62, 102));
+                                ui.painter().rect_stroke(rect, 5.0, Stroke::new(1.0, Color32::from_rgb(60, 130, 230)));
+                            } else if response.hovered() {
+                                ui.painter().rect_filled(rect, 5.0, Color32::from_rgb(30, 36, 48));
+                            }
+
+                            // Camera-on-rails glyph: three keyframe points connected by a path.
+                            let center = Pos2::new(rect.center().x, rect.min.y + 25.0);
+                            let p0 = center + Vec2::new(-20.0, 7.0);
+                            let p1 = center + Vec2::new(0.0, -7.0);
+                            let p2 = center + Vec2::new(20.0, 5.0);
+                            let path_color = Color32::from_rgb(96, 210, 190);
+                            let path_stroke = Stroke::new(2.0, path_color);
+                            ui.painter().line_segment([p0, p1], path_stroke);
+                            ui.painter().line_segment([p1, p2], path_stroke);
+                            for point in [p0, p1, p2] {
+                                ui.painter().circle_filled(point, 3.5, Color32::from_rgb(20, 24, 34));
+                                ui.painter().circle_stroke(point, 3.5, Stroke::new(1.5, path_color));
+                            }
+                            let camera = Rect::from_center_size(center + Vec2::new(0.0, 0.0), Vec2::new(12.0, 8.0));
+                            ui.painter().rect_stroke(camera, 1.5, Stroke::new(1.2, Color32::from_rgb(190, 220, 255)));
+                            ui.painter().line_segment(
+                                [Pos2::new(camera.max.x, camera.center().y - 2.0), Pos2::new(camera.max.x + 4.0, camera.center().y - 4.0)],
+                                Stroke::new(1.2, Color32::from_rgb(190, 220, 255)),
+                            );
+
+                            let name_clip = Rect::from_min_max(
+                                Pos2::new(rect.min.x + 4.0, rect.min.y + 48.0),
+                                Pos2::new(rect.max.x - 4.0, rect.max.y - 17.0),
+                            );
+                            let name_color = if selected { Color32::WHITE } else { Color32::from_rgb(205, 211, 222) };
+                            let name_galley = ui.painter().layout(
+                                path.name.clone(),
+                                FontId::proportional(10.5),
+                                name_color,
+                                name_clip.width(),
+                            );
+                            ui.painter()
+                                .with_clip_rect(name_clip)
+                                .galley(Pos2::new(rect.center().x - name_galley.size().x * 0.5, name_clip.min.y), name_galley, name_color);
+                            ui.painter().text(
+                                Pos2::new(rect.center().x, rect.max.y - 8.0),
+                                egui::Align2::CENTER_CENTER,
+                                format!("{} keys", path.path.keyframes.len()),
+                                FontId::proportional(9.0),
+                                Color32::from_rgb(145, 160, 180),
+                            );
+                            response.on_hover_text(format!(
+                                "{}  •  ID {}  •  {} keyframes",
+                                path.name,
+                                path.id,
+                                path.path.keyframes.len()
+                            ));
+                            if response.clicked() && !selected {
+                                action = AssetsPanelAction::SelectCinematicPath(path.id);
+                            }
+                        }
+                    });
+                });
+        }
+        ui.separator();
 
         // Category Filter Chips
         let total_all = assets.entries.len();
