@@ -3,7 +3,7 @@ use crate::egui_rhi::EguiRhiRenderer;
 use crate::input::{ControllerKind, ControllerRuntime, KeyboardState};
 use crate::project::{
     ProjectState, SavedAnimationClip, SavedEntity, SavedMaterial, SavedPhysics, SavedPrimitiveKind, SavedProjectFile,
-    SavedRenderSettings, SavedMeshGeometry, SavedMeshMaterial, SavedMeshSlot, SubScriptData,
+    SavedRenderSettings, SavedMeshGeometry, SavedMeshMaterial, SavedMeshSlot, SavedCinematicPath, SubScriptData,
 };
 use crate::ui::assets_panel::{AssetsPanelAction, AssetsPanelState};
 use crate::ui::game_ui::UiCanvasEditorExt;
@@ -3073,6 +3073,9 @@ pub struct VoodooEditorApp {
     pub entity_physics_desc: HashMap<EntityId, BodyDesc>,
     pub net: NetworkSession,
     pub imported_animations: Vec<(AnimationClip, Vec<EntityId>, bool, f32, f32, f32, bool)>,
+    pub cinematic_paths: Vec<SavedCinematicPath>,
+    pub active_cinematic_path_id: u64,
+    next_cinematic_path_id: u64,
     pub hierarchy_hidden_entities: HashSet<EntityId>,
     pub keys: KeyboardState,
     pub controllers: ControllerRuntime,
@@ -3792,6 +3795,9 @@ impl VoodooEditorApp {
             entity_physics_desc: HashMap::new(),
             net: NetworkSession::new(),
             imported_animations: Vec::new(),
+            cinematic_paths: Vec::new(),
+            active_cinematic_path_id: 0,
+            next_cinematic_path_id: 1,
             hierarchy_hidden_entities: HashSet::new(),
             keys: KeyboardState::default(),
             controllers: ControllerRuntime::default(),
@@ -7568,6 +7574,19 @@ impl VoodooEditorApp {
                 ControllerKind::Cinematic => 6,
             },
             cinematic_path: self.controllers.cinematic.path.clone(),
+            cinematic_paths: {
+                let mut paths = self.cinematic_paths.clone();
+                if let Some(asset) = paths.iter_mut().find(|asset| asset.id == self.active_cinematic_path_id) {
+                    asset.path = self.controllers.cinematic.path.clone();
+                } else if !self.controllers.cinematic.path.keyframes.is_empty() {
+                    paths.push(SavedCinematicPath::new(
+                        if self.active_cinematic_path_id == 0 { 1 } else { self.active_cinematic_path_id },
+                        "Cinematic Path",
+                        self.controllers.cinematic.path.clone(),
+                    ));
+                }
+                paths
+            },
             camera_yaw: self.controllers.orbit.yaw,
             camera_pitch: self.controllers.orbit.pitch,
             camera_dist: self.controllers.orbit.distance,
@@ -7939,7 +7958,15 @@ impl VoodooEditorApp {
             6 => ControllerKind::Cinematic,
             _ => ControllerKind::Orbit,
         };
-        self.controllers.cinematic.path = doc.cinematic_path.clone();
+        self.cinematic_paths = doc.cinematic_paths.clone();
+        if self.cinematic_paths.is_empty() && !doc.cinematic_path.keyframes.is_empty() {
+            self.cinematic_paths.push(SavedCinematicPath::new(1, "Cinematic Path", doc.cinematic_path.clone()));
+        }
+        self.active_cinematic_path_id = self.cinematic_paths.first().map(|asset| asset.id).unwrap_or(0);
+        self.next_cinematic_path_id = self.cinematic_paths.iter().map(|asset| asset.id).max().unwrap_or(0).saturating_add(1);
+        self.controllers.cinematic.path = self.cinematic_paths.first()
+            .map(|asset| asset.path.clone())
+            .unwrap_or_else(|| doc.cinematic_path.clone());
         self.controllers.cinematic.stop();
         self.controllers.orbit.yaw = doc.camera_yaw;
         self.controllers.orbit.pitch = doc.camera_pitch;
