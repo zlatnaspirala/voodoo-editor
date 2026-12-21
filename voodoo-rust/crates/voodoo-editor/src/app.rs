@@ -5178,8 +5178,8 @@ impl VoodooEditorApp {
                         ui.horizontal(|ui| {
                             let selected_name = self.cinematic_paths.iter()
                                 .find(|asset| asset.id == self.active_cinematic_path_id)
-                                .map(|asset| asset.name.as_str())
-                                .unwrap_or("Unsaved Path");
+                                .map(|asset| asset.name.clone())
+                                .unwrap_or_else(|| "Unsaved Path".to_owned());
                             egui::ComboBox::from_id_salt("cinematic_path_asset")
                                 .selected_text(selected_name)
                                 .show_ui(ui, |ui| {
