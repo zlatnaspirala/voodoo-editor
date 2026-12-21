@@ -7,6 +7,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const MAX_ENTRIES: usize = 2_000;
+const MAX_LEVEL: LevelFilter = LevelFilter::Debug;
 
 #[derive(Clone, Debug)]
 pub struct LogEntry {
@@ -28,7 +29,7 @@ impl Collector {
 
 impl Log for Collector {
     fn enabled(&self, metadata: &Metadata<'_>) -> bool {
-        metadata.level() <= Level::Trace
+        metadata.level() <= Level::Debug
     }
 
     fn log(&self, record: &Record<'_>) {
@@ -63,7 +64,7 @@ static INIT: OnceLock<Result<(), &'static str>> = OnceLock::new();
 pub fn init() -> Result<(), &'static str> {
     *INIT.get_or_init(|| {
         log::set_logger(&COLLECTOR).map_err(|_| "a logger was already installed")?;
-        log::set_max_level(LevelFilter::Trace);
+        log::set_max_level(MAX_LEVEL);
         Ok(())
     })
 }
