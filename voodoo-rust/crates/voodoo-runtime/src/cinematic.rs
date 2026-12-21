@@ -59,6 +59,7 @@ impl RuntimeCinematicPlayback {
     }
 
     pub fn update(&mut self, paths: &[SavedCinematicPath], dt: f32) -> Option<CinematicCameraPose> {
+        if !self.playing { return None; }
         let id = self.active_path_id?;
         let path = &paths.iter().find(|asset| asset.id == id)?.path;
         let keys = &path.keyframes;
