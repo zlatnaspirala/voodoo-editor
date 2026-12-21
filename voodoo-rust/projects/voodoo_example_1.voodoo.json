@@ -74,9 +74,9 @@
       }
     }
   ],
-  "camera_yaw": 92.72483,
-  "camera_pitch": 0.9050001,
-  "camera_dist": 31.199984,
+  "camera_yaw": 100.56988,
+  "camera_pitch": 1.2549992,
+  "camera_dist": 39.599987,
   "camera_target": [
     0.0,
     1.5,
@@ -104,9 +104,9 @@
       "active": true,
       "transform": {
         "translation": [
-          9.275428,
-          0.20000008,
-          -16.631603
+          12.119853,
+          0.20000002,
+          26.062355
         ],
         "rotation": [
           8.63291e-9,
@@ -115,9 +115,9 @@
           -0.9732555
         ],
         "scale": [
-          1.0245388,
-          1.0245388,
-          1.0245388
+          0.7675288,
+          0.7675288,
+          0.7675288
         ]
       },
       "primitive": "Sphere",
@@ -487,20 +487,20 @@
       "active": true,
       "transform": {
         "translation": [
-          2.413602,
-          1.0824535,
-          -14.759324
+          4.213687,
+          1.0824414,
+          -26.421139
         ],
         "rotation": [
-          -4.173921e-8,
-          -0.20853332,
-          -1.8971567e-8,
-          0.9780153
+          0.000004029375,
+          0.79375327,
+          -0.000005413414,
+          0.60824
         ],
         "scale": [
-          1.1766047,
-          1.1766047,
-          1.1766047
+          1.1404347,
+          1.1404347,
+          1.1404347
         ]
       },
       "primitive": "Box",
@@ -708,15 +708,15 @@
       "active": true,
       "transform": {
         "translation": [
-          4.9821963,
-          5.4522486,
-          -2.6113832
+          12.439933,
+          0.94998765,
+          19.560251
         ],
         "rotation": [
-          -0.00022533158,
-          -0.007724442,
-          -0.0064460104,
-          0.9999494
+          0.7044791,
+          0.060919344,
+          -0.060927045,
+          0.70447564
         ],
         "scale": [
           1.0,
@@ -899,15 +899,15 @@
       "active": true,
       "transform": {
         "translation": [
-          -0.00018651527,
-          0.68672276,
-          0.000059360653
+          -0.00022144162,
+          0.72099924,
+          0.0000870115
         ],
         "rotation": [
-          -0.000020073727,
-          -0.013066004,
-          -0.000005621463,
-          0.9999147
+          -0.000004826114,
+          -0.021871667,
+          -0.000019357542,
+          0.9997608
         ],
         "scale": [
           0.9004352,
@@ -1090,15 +1090,15 @@
       "active": true,
       "transform": {
         "translation": [
-          -0.2533578,
-          0.9300227,
-          -3.7053716
+          -9.38786,
+          0.94994366,
+          -14.926093
         ],
         "rotation": [
-          0.6795952,
-          0.19533421,
-          -0.19531563,
-          0.67959315
+          0.6730994,
+          0.21664445,
+          -0.21660969,
+          0.6731142
         ],
         "scale": [
           1.0,
@@ -1556,192 +1556,12 @@
       "sub_script": null
     },
     {
-      "name": "ScriptKnot",
-      "active": true,
-      "transform": {
-        "translation": [
-          9.206968,
-          2.4,
-          0.0
-        ],
-        "rotation": [
-          0.0,
-          -0.0,
-          0.0,
-          1.0
-        ],
-        "scale": [
-          0.9009,
-          0.9009,
-          0.9009
-        ]
-      },
-      "primitive": "Empty",
-      "water": null,
-      "light": null,
-      "material": {
-        "textures": {
-          "base_color": null,
-          "normal": null,
-          "roughness": null,
-          "metallic": null,
-          "ao": null,
-          "orm": null,
-          "displacement": null,
-          "normal_map_type": "OpenGL",
-          "uv_scale": [
-            0.0,
-            0.0
-          ],
-          "uv_offset": [
-            0.0,
-            0.0
-          ]
-        },
-        "base_color": [
-          0.25,
-          0.82,
-          0.96,
-          1.0
-        ],
-        "metallic": 0.85,
-        "roughness": 0.18,
-        "emissive": [
-          0.0,
-          0.0,
-          0.0
-        ]
-      },
-      "material_asset": null,
-      "material_slots": [
-        {
-          "slot_index": 0,
-          "material": {
-            "textures": {
-              "base_color": null,
-              "normal": null,
-              "roughness": null,
-              "metallic": null,
-              "ao": null,
-              "orm": null,
-              "displacement": null,
-              "normal_map_type": "OpenGL",
-              "uv_scale": [
-                0.0,
-                0.0
-              ],
-              "uv_offset": [
-                0.0,
-                0.0
-              ]
-            },
-            "base_color": [
-              0.25,
-              0.82,
-              0.96,
-              1.0
-            ],
-            "metallic": 0.85,
-            "roughness": 0.18,
-            "emissive": [
-              0.0,
-              0.0,
-              0.0
-            ]
-          },
-          "material_asset": null
-        }
-      ],
-      "mesh_slots": [
-        {
-          "slot_index": 0,
-          "geometry_index": 6,
-          "material": {
-            "textures": {
-              "base_color": null,
-              "normal": null,
-              "roughness": null,
-              "metallic": null,
-              "ao": null,
-              "orm": null,
-              "displacement": null,
-              "normal_map_type": "OpenGL",
-              "uv_scale": [
-                0.0,
-                0.0
-              ],
-              "uv_offset": [
-                0.0,
-                0.0
-              ]
-            },
-            "base_color": [
-              0.25,
-              0.82,
-              0.96,
-              1.0
-            ],
-            "metallic": 0.85,
-            "roughness": 0.18,
-            "emissive": [
-              0.0,
-              0.0,
-              0.0
-            ]
-          },
-          "material_asset": null,
-          "vertex_anim": {
-            "mode": "None",
-            "speed": 2.0,
-            "amplitude": 0.25,
-            "frequency": 2.5,
-            "morph_weight": 0.0,
-            "morph_base_vertex": -1
-          },
-          "sprite": {
-            "enabled": false,
-            "cols": 8,
-            "rows": 4,
-            "start_frame": 0,
-            "frame_count": 1,
-            "fps": 10.0,
-            "flip_x": false,
-            "billboard_y": false
-          },
-          "cast_shadows": true,
-          "visible": true
-        }
-      ],
-      "physics": null,
-      "soft_body": null,
-      "vertex_anim": {
-        "mode": "None",
-        "speed": 2.0,
-        "amplitude": 0.25,
-        "frequency": 2.5,
-        "morph_weight": 0.0,
-        "morph_base_vertex": -1
-      },
-      "sprite": {
-        "enabled": false,
-        "cols": 8,
-        "rows": 4,
-        "start_frame": 0,
-        "frame_count": 1,
-        "fps": 10.0,
-        "flip_x": false,
-        "billboard_y": false
-      },
-      "parent_name": null,
-      "sub_script": null
-    },
-    {
       "name": "Cube",
       "active": true,
       "transform": {
         "translation": [
           5.1523414,
-          1.0223784,
+          1.0126756,
           -2.215644
         ],
         "rotation": [
@@ -1835,7 +1655,7 @@
       "mesh_slots": [
         {
           "slot_index": 0,
-          "geometry_index": 7,
+          "geometry_index": 6,
           "material": {
             "textures": {
               "base_color": null,
@@ -1892,6 +1712,348 @@
           "visible": true
         }
       ],
+      "physics": {
+        "shape_kind": 0,
+        "half_extents": [
+          0.75,
+          0.75,
+          0.75
+        ],
+        "radius": 0.75,
+        "motion": 0,
+        "mass": 0.0,
+        "restitution": 0.3
+      },
+      "soft_body": null,
+      "vertex_anim": {
+        "mode": "None",
+        "speed": 2.0,
+        "amplitude": 0.25,
+        "frequency": 2.5,
+        "morph_weight": 0.0,
+        "morph_base_vertex": -1
+      },
+      "sprite": {
+        "enabled": false,
+        "cols": 8,
+        "rows": 4,
+        "start_frame": 0,
+        "frame_count": 1,
+        "fps": 10.0,
+        "flip_x": false,
+        "billboard_y": false
+      },
+      "parent_name": null,
+      "sub_script": {
+        "id": "subscript_cube_1797877739844",
+        "name": "Cube_SubScript",
+        "is_controller": false,
+        "graph": {
+          "next_id": 2,
+          "nodes": [
+            {
+              "id": 1,
+              "title": "Event: Loaded In Scene",
+              "kind": {
+                "Event": "LoadedInScene"
+              },
+              "pos": [
+                60.0,
+                60.0
+              ],
+              "inputs": [],
+              "outputs": [
+                {
+                  "name": "exec",
+                  "dir": "Output",
+                  "ty": "Exec",
+                  "default_value": "None"
+                }
+              ]
+            }
+          ],
+          "edges": []
+        }
+      }
+    },
+    {
+      "name": "ScriptKnot",
+      "active": true,
+      "transform": {
+        "translation": [
+          6.9,
+          2.4,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          -0.0,
+          0.0,
+          1.0
+        ],
+        "scale": [
+          1.1552761,
+          1.1552761,
+          1.1552761
+        ]
+      },
+      "primitive": "Empty",
+      "water": null,
+      "light": null,
+      "material": {
+        "textures": {
+          "base_color": null,
+          "normal": null,
+          "roughness": null,
+          "metallic": null,
+          "ao": null,
+          "orm": null,
+          "displacement": null,
+          "normal_map_type": "OpenGL",
+          "uv_scale": [
+            0.0,
+            0.0
+          ],
+          "uv_offset": [
+            0.0,
+            0.0
+          ]
+        },
+        "base_color": [
+          0.25,
+          0.82,
+          0.96,
+          1.0
+        ],
+        "metallic": 0.85,
+        "roughness": 0.18,
+        "emissive": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "material_asset": null,
+      "material_slots": [
+        {
+          "slot_index": 0,
+          "material": {
+            "textures": {
+              "base_color": null,
+              "normal": null,
+              "roughness": null,
+              "metallic": null,
+              "ao": null,
+              "orm": null,
+              "displacement": null,
+              "normal_map_type": "OpenGL",
+              "uv_scale": [
+                0.0,
+                0.0
+              ],
+              "uv_offset": [
+                0.0,
+                0.0
+              ]
+            },
+            "base_color": [
+              0.25,
+              0.82,
+              0.96,
+              1.0
+            ],
+            "metallic": 0.85,
+            "roughness": 0.18,
+            "emissive": [
+              0.0,
+              0.0,
+              0.0
+            ]
+          },
+          "material_asset": null
+        }
+      ],
+      "mesh_slots": [
+        {
+          "slot_index": 0,
+          "geometry_index": 7,
+          "material": {
+            "textures": {
+              "base_color": null,
+              "normal": null,
+              "roughness": null,
+              "metallic": null,
+              "ao": null,
+              "orm": null,
+              "displacement": null,
+              "normal_map_type": "OpenGL",
+              "uv_scale": [
+                0.0,
+                0.0
+              ],
+              "uv_offset": [
+                0.0,
+                0.0
+              ]
+            },
+            "base_color": [
+              0.25,
+              0.82,
+              0.96,
+              1.0
+            ],
+            "metallic": 0.85,
+            "roughness": 0.18,
+            "emissive": [
+              0.0,
+              0.0,
+              0.0
+            ]
+          },
+          "material_asset": null,
+          "vertex_anim": {
+            "mode": "None",
+            "speed": 2.0,
+            "amplitude": 0.25,
+            "frequency": 2.5,
+            "morph_weight": 0.0,
+            "morph_base_vertex": -1
+          },
+          "sprite": {
+            "enabled": false,
+            "cols": 8,
+            "rows": 4,
+            "start_frame": 0,
+            "frame_count": 1,
+            "fps": 10.0,
+            "flip_x": false,
+            "billboard_y": false
+          },
+          "cast_shadows": true,
+          "visible": true
+        }
+      ],
+      "physics": null,
+      "soft_body": null,
+      "vertex_anim": {
+        "mode": "None",
+        "speed": 2.0,
+        "amplitude": 0.25,
+        "frequency": 2.5,
+        "morph_weight": 0.0,
+        "morph_base_vertex": -1
+      },
+      "sprite": {
+        "enabled": false,
+        "cols": 8,
+        "rows": 4,
+        "start_frame": 0,
+        "frame_count": 1,
+        "fps": 10.0,
+        "flip_x": false,
+        "billboard_y": false
+      },
+      "parent_name": null,
+      "sub_script": null
+    },
+    {
+      "name": "ScriptPyramid",
+      "active": true,
+      "transform": {
+        "translation": [
+          -8.5,
+          0.2,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          -0.16676843,
+          0.0,
+          0.9859961
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "primitive": "Empty",
+      "water": null,
+      "light": null,
+      "material": {
+        "textures": {
+          "base_color": null,
+          "normal": null,
+          "roughness": null,
+          "metallic": null,
+          "ao": null,
+          "orm": null,
+          "displacement": null,
+          "normal_map_type": "OpenGL",
+          "uv_scale": [
+            0.0,
+            0.0
+          ],
+          "uv_offset": [
+            0.0,
+            0.0
+          ]
+        },
+        "base_color": [
+          0.95,
+          0.78,
+          0.28,
+          1.0
+        ],
+        "metallic": 0.85,
+        "roughness": 0.22,
+        "emissive": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "material_asset": null,
+      "material_slots": [
+        {
+          "slot_index": 0,
+          "material": {
+            "textures": {
+              "base_color": null,
+              "normal": null,
+              "roughness": null,
+              "metallic": null,
+              "ao": null,
+              "orm": null,
+              "displacement": null,
+              "normal_map_type": "OpenGL",
+              "uv_scale": [
+                0.0,
+                0.0
+              ],
+              "uv_offset": [
+                0.0,
+                0.0
+              ]
+            },
+            "base_color": [
+              0.95,
+              0.78,
+              0.28,
+              1.0
+            ],
+            "metallic": 0.85,
+            "roughness": 0.22,
+            "emissive": [
+              0.0,
+              0.0,
+              0.0
+            ]
+          },
+          "material_asset": null
+        }
+      ],
+      "mesh_slots": [],
       "physics": null,
       "soft_body": null,
       "vertex_anim": {
@@ -67626,6 +67788,718 @@
       "vertices": [
         {
           "position": [
+            -1.0,
+            1.0,
+            -1.0
+          ],
+          "normal": [
+            -0.0,
+            1.0,
+            -0.0
+          ],
+          "tangent": [
+            -1.0,
+            0.0,
+            0.0,
+            -1.0
+          ],
+          "uv": [
+            0.875,
+            0.5
+          ]
+        },
+        {
+          "position": [
+            1.0,
+            1.0,
+            -0.404957
+          ],
+          "normal": [
+            -0.0,
+            1.0,
+            -0.0
+          ],
+          "tangent": [
+            -1.0,
+            0.0,
+            0.0,
+            -1.0
+          ],
+          "uv": [
+            0.625,
+            0.25
+          ]
+        },
+        {
+          "position": [
+            1.0,
+            1.0,
+            -1.0
+          ],
+          "normal": [
+            -0.0,
+            1.0,
+            -0.0
+          ],
+          "tangent": [
+            -1.0,
+            0.0,
+            0.0,
+            -1.0
+          ],
+          "uv": [
+            0.625,
+            0.5
+          ]
+        },
+        {
+          "position": [
+            1.0,
+            1.0,
+            -0.404957
+          ],
+          "normal": [
+            -0.0,
+            0.57479715,
+            0.8182959
+          ],
+          "tangent": [
+            0.0,
+            0.81829596,
+            -0.57479715,
+            -1.0
+          ],
+          "uv": [
+            0.625,
+            0.25
+          ]
+        },
+        {
+          "position": [
+            -1.0,
+            -1.0,
+            1.0
+          ],
+          "normal": [
+            -0.0,
+            0.57479715,
+            0.8182959
+          ],
+          "tangent": [
+            0.0,
+            0.81829596,
+            -0.57479715,
+            -1.0
+          ],
+          "uv": [
+            0.375,
+            0.0
+          ]
+        },
+        {
+          "position": [
+            1.0,
+            -1.0,
+            1.0
+          ],
+          "normal": [
+            -0.0,
+            0.57479715,
+            0.8182959
+          ],
+          "tangent": [
+            0.0,
+            0.81829596,
+            -0.57479715,
+            -1.0
+          ],
+          "uv": [
+            0.375,
+            0.25
+          ]
+        },
+        {
+          "position": [
+            -1.0,
+            1.0,
+            -0.404957
+          ],
+          "normal": [
+            -1.0,
+            -0.0,
+            -0.0
+          ],
+          "tangent": [
+            0.0,
+            0.94349325,
+            -0.33139187,
+            -1.0
+          ],
+          "uv": [
+            0.625,
+            1.0
+          ]
+        },
+        {
+          "position": [
+            -1.0,
+            -1.0,
+            -1.0
+          ],
+          "normal": [
+            -1.0,
+            -0.0,
+            -0.0
+          ],
+          "tangent": [
+            0.0,
+            0.94349325,
+            -0.33139187,
+            -1.0
+          ],
+          "uv": [
+            0.375,
+            0.75
+          ]
+        },
+        {
+          "position": [
+            -1.0,
+            -1.0,
+            1.0
+          ],
+          "normal": [
+            -1.0,
+            -0.0,
+            -0.0
+          ],
+          "tangent": [
+            0.0,
+            0.818278,
+            -0.5748227,
+            -1.0
+          ],
+          "uv": [
+            0.375,
+            1.0
+          ]
+        },
+        {
+          "position": [
+            1.0,
+            -1.0,
+            -1.0
+          ],
+          "normal": [
+            -0.0,
+            -1.0,
+            -0.0
+          ],
+          "tangent": [
+            1.0,
+            0.0,
+            0.0,
+            -1.0
+          ],
+          "uv": [
+            0.375,
+            0.5
+          ]
+        },
+        {
+          "position": [
+            -1.0,
+            -1.0,
+            1.0
+          ],
+          "normal": [
+            -0.0,
+            -1.0,
+            -0.0
+          ],
+          "tangent": [
+            1.0,
+            0.0,
+            0.0,
+            -1.0
+          ],
+          "uv": [
+            0.125,
+            0.25
+          ]
+        },
+        {
+          "position": [
+            -1.0,
+            -1.0,
+            -1.0
+          ],
+          "normal": [
+            -0.0,
+            -1.0,
+            -0.0
+          ],
+          "tangent": [
+            1.0,
+            0.0,
+            0.0,
+            -1.0
+          ],
+          "uv": [
+            0.125,
+            0.5
+          ]
+        },
+        {
+          "position": [
+            1.0,
+            -1.0,
+            -1.0
+          ],
+          "normal": [
+            1.0,
+            -0.0,
+            -0.0
+          ],
+          "tangent": [
+            0.0,
+            0.94349325,
+            -0.33139187,
+            -1.0
+          ],
+          "uv": [
+            0.375,
+            0.5
+          ]
+        },
+        {
+          "position": [
+            1.0,
+            1.0,
+            -0.404957
+          ],
+          "normal": [
+            1.0,
+            -0.0,
+            -0.0
+          ],
+          "tangent": [
+            0.0,
+            0.94349325,
+            -0.33139187,
+            -1.0
+          ],
+          "uv": [
+            0.625,
+            0.25
+          ]
+        },
+        {
+          "position": [
+            1.0,
+            -1.0,
+            1.0
+          ],
+          "normal": [
+            1.0,
+            -0.0,
+            -0.0
+          ],
+          "tangent": [
+            0.0,
+            0.818278,
+            -0.5748227,
+            -1.0
+          ],
+          "uv": [
+            0.375,
+            0.25
+          ]
+        },
+        {
+          "position": [
+            -1.0,
+            1.0,
+            -1.0
+          ],
+          "normal": [
+            -0.0,
+            -0.0,
+            -1.0
+          ],
+          "tangent": [
+            0.0,
+            1.0,
+            0.0,
+            -1.0
+          ],
+          "uv": [
+            0.625,
+            0.75
+          ]
+        },
+        {
+          "position": [
+            1.0,
+            -1.0,
+            -1.0
+          ],
+          "normal": [
+            -0.0,
+            -0.0,
+            -1.0
+          ],
+          "tangent": [
+            0.0,
+            1.0,
+            0.0,
+            -1.0
+          ],
+          "uv": [
+            0.375,
+            0.5
+          ]
+        },
+        {
+          "position": [
+            -1.0,
+            -1.0,
+            -1.0
+          ],
+          "normal": [
+            -0.0,
+            -0.0,
+            -1.0
+          ],
+          "tangent": [
+            0.0,
+            1.0,
+            0.0,
+            -1.0
+          ],
+          "uv": [
+            0.375,
+            0.75
+          ]
+        },
+        {
+          "position": [
+            -1.0,
+            1.0,
+            -0.404957
+          ],
+          "normal": [
+            -0.0,
+            1.0,
+            -0.0
+          ],
+          "tangent": [
+            -1.0,
+            0.0,
+            0.0,
+            -1.0
+          ],
+          "uv": [
+            0.875,
+            0.25
+          ]
+        },
+        {
+          "position": [
+            -1.0,
+            1.0,
+            -0.404957
+          ],
+          "normal": [
+            -0.0,
+            0.57479715,
+            0.8182959
+          ],
+          "tangent": [
+            0.0,
+            0.81829596,
+            -0.57479715,
+            -1.0
+          ],
+          "uv": [
+            0.625,
+            0.0
+          ]
+        },
+        {
+          "position": [
+            -1.0,
+            1.0,
+            -1.0
+          ],
+          "normal": [
+            -1.0,
+            -0.0,
+            -0.0
+          ],
+          "tangent": [
+            0.0,
+            1.0,
+            0.0,
+            -1.0
+          ],
+          "uv": [
+            0.625,
+            0.75
+          ]
+        },
+        {
+          "position": [
+            1.0,
+            -1.0,
+            1.0
+          ],
+          "normal": [
+            -0.0,
+            -1.0,
+            -0.0
+          ],
+          "tangent": [
+            1.0,
+            0.0,
+            0.0,
+            -1.0
+          ],
+          "uv": [
+            0.375,
+            0.25
+          ]
+        },
+        {
+          "position": [
+            1.0,
+            1.0,
+            -1.0
+          ],
+          "normal": [
+            1.0,
+            -0.0,
+            -0.0
+          ],
+          "tangent": [
+            0.0,
+            1.0,
+            0.0,
+            -1.0
+          ],
+          "uv": [
+            0.625,
+            0.5
+          ]
+        },
+        {
+          "position": [
+            1.0,
+            1.0,
+            -1.0
+          ],
+          "normal": [
+            -0.0,
+            -0.0,
+            -1.0
+          ],
+          "tangent": [
+            0.0,
+            1.0,
+            0.0,
+            -1.0
+          ],
+          "uv": [
+            0.625,
+            0.5
+          ]
+        }
+      ],
+      "lod_indices": [
+        [
+          9,
+          10,
+          11,
+          9,
+          21,
+          10,
+          3,
+          4,
+          5,
+          3,
+          19,
+          4,
+          6,
+          7,
+          8,
+          6,
+          20,
+          7,
+          15,
+          16,
+          17,
+          15,
+          23,
+          16,
+          12,
+          13,
+          14,
+          12,
+          22,
+          13,
+          0,
+          18,
+          1,
+          0,
+          1,
+          2
+        ],
+        [
+          0,
+          1,
+          2,
+          0,
+          18,
+          1,
+          6,
+          7,
+          8,
+          6,
+          20,
+          7,
+          9,
+          10,
+          11,
+          9,
+          21,
+          10,
+          12,
+          13,
+          14,
+          12,
+          22,
+          13,
+          15,
+          16,
+          17,
+          15,
+          23,
+          16,
+          3,
+          4,
+          5,
+          3,
+          19,
+          4
+        ],
+        [
+          0,
+          1,
+          2,
+          0,
+          18,
+          1,
+          6,
+          7,
+          8,
+          6,
+          20,
+          7,
+          9,
+          10,
+          11,
+          9,
+          21,
+          10,
+          12,
+          13,
+          14,
+          12,
+          22,
+          13,
+          15,
+          16,
+          17,
+          15,
+          23,
+          16,
+          3,
+          4,
+          5,
+          3,
+          19,
+          4
+        ],
+        [
+          0,
+          1,
+          2,
+          0,
+          18,
+          1,
+          6,
+          7,
+          8,
+          6,
+          20,
+          7,
+          9,
+          10,
+          11,
+          9,
+          21,
+          10,
+          12,
+          13,
+          14,
+          12,
+          22,
+          13,
+          15,
+          16,
+          17,
+          15,
+          23,
+          16,
+          3,
+          4,
+          5,
+          3,
+          19,
+          4
+        ]
+      ],
+      "lod_thresholds": [
+        0.22,
+        0.09,
+        0.03,
+        0.0
+      ],
+      "meshlets": [
+        {
+          "index_offset": 0,
+          "index_count": 36,
+          "base_vertex": 0,
+          "_pad": 0,
+          "bounding_sphere": [
+            0.0,
+            0.0,
+            -0.35123923,
+            1.9559773
+          ],
+          "cone_axis_cutoff": [
+            0.0,
+            0.9534926,
+            -0.3014166,
+            -0.9534926
+          ]
+        }
+      ]
+    },
+    {
+      "vertices": [
+        {
+          "position": [
             1.1300229,
             0.0,
             -0.003177032
@@ -103941,718 +104815,6 @@
           ]
         }
       ]
-    },
-    {
-      "vertices": [
-        {
-          "position": [
-            -1.0,
-            1.0,
-            -1.0
-          ],
-          "normal": [
-            -0.0,
-            1.0,
-            -0.0
-          ],
-          "tangent": [
-            -1.0,
-            0.0,
-            0.0,
-            -1.0
-          ],
-          "uv": [
-            0.875,
-            0.5
-          ]
-        },
-        {
-          "position": [
-            1.0,
-            1.0,
-            -0.404957
-          ],
-          "normal": [
-            -0.0,
-            1.0,
-            -0.0
-          ],
-          "tangent": [
-            -1.0,
-            0.0,
-            0.0,
-            -1.0
-          ],
-          "uv": [
-            0.625,
-            0.25
-          ]
-        },
-        {
-          "position": [
-            1.0,
-            1.0,
-            -1.0
-          ],
-          "normal": [
-            -0.0,
-            1.0,
-            -0.0
-          ],
-          "tangent": [
-            -1.0,
-            0.0,
-            0.0,
-            -1.0
-          ],
-          "uv": [
-            0.625,
-            0.5
-          ]
-        },
-        {
-          "position": [
-            1.0,
-            1.0,
-            -0.404957
-          ],
-          "normal": [
-            -0.0,
-            0.57479715,
-            0.8182959
-          ],
-          "tangent": [
-            0.0,
-            0.81829596,
-            -0.57479715,
-            -1.0
-          ],
-          "uv": [
-            0.625,
-            0.25
-          ]
-        },
-        {
-          "position": [
-            -1.0,
-            -1.0,
-            1.0
-          ],
-          "normal": [
-            -0.0,
-            0.57479715,
-            0.8182959
-          ],
-          "tangent": [
-            0.0,
-            0.81829596,
-            -0.57479715,
-            -1.0
-          ],
-          "uv": [
-            0.375,
-            0.0
-          ]
-        },
-        {
-          "position": [
-            1.0,
-            -1.0,
-            1.0
-          ],
-          "normal": [
-            -0.0,
-            0.57479715,
-            0.8182959
-          ],
-          "tangent": [
-            0.0,
-            0.81829596,
-            -0.57479715,
-            -1.0
-          ],
-          "uv": [
-            0.375,
-            0.25
-          ]
-        },
-        {
-          "position": [
-            -1.0,
-            1.0,
-            -0.404957
-          ],
-          "normal": [
-            -1.0,
-            -0.0,
-            -0.0
-          ],
-          "tangent": [
-            0.0,
-            0.94349325,
-            -0.33139187,
-            -1.0
-          ],
-          "uv": [
-            0.625,
-            1.0
-          ]
-        },
-        {
-          "position": [
-            -1.0,
-            -1.0,
-            -1.0
-          ],
-          "normal": [
-            -1.0,
-            -0.0,
-            -0.0
-          ],
-          "tangent": [
-            0.0,
-            0.94349325,
-            -0.33139187,
-            -1.0
-          ],
-          "uv": [
-            0.375,
-            0.75
-          ]
-        },
-        {
-          "position": [
-            -1.0,
-            -1.0,
-            1.0
-          ],
-          "normal": [
-            -1.0,
-            -0.0,
-            -0.0
-          ],
-          "tangent": [
-            0.0,
-            0.818278,
-            -0.5748227,
-            -1.0
-          ],
-          "uv": [
-            0.375,
-            1.0
-          ]
-        },
-        {
-          "position": [
-            1.0,
-            -1.0,
-            -1.0
-          ],
-          "normal": [
-            -0.0,
-            -1.0,
-            -0.0
-          ],
-          "tangent": [
-            1.0,
-            0.0,
-            0.0,
-            -1.0
-          ],
-          "uv": [
-            0.375,
-            0.5
-          ]
-        },
-        {
-          "position": [
-            -1.0,
-            -1.0,
-            1.0
-          ],
-          "normal": [
-            -0.0,
-            -1.0,
-            -0.0
-          ],
-          "tangent": [
-            1.0,
-            0.0,
-            0.0,
-            -1.0
-          ],
-          "uv": [
-            0.125,
-            0.25
-          ]
-        },
-        {
-          "position": [
-            -1.0,
-            -1.0,
-            -1.0
-          ],
-          "normal": [
-            -0.0,
-            -1.0,
-            -0.0
-          ],
-          "tangent": [
-            1.0,
-            0.0,
-            0.0,
-            -1.0
-          ],
-          "uv": [
-            0.125,
-            0.5
-          ]
-        },
-        {
-          "position": [
-            1.0,
-            -1.0,
-            -1.0
-          ],
-          "normal": [
-            1.0,
-            -0.0,
-            -0.0
-          ],
-          "tangent": [
-            0.0,
-            0.94349325,
-            -0.33139187,
-            -1.0
-          ],
-          "uv": [
-            0.375,
-            0.5
-          ]
-        },
-        {
-          "position": [
-            1.0,
-            1.0,
-            -0.404957
-          ],
-          "normal": [
-            1.0,
-            -0.0,
-            -0.0
-          ],
-          "tangent": [
-            0.0,
-            0.94349325,
-            -0.33139187,
-            -1.0
-          ],
-          "uv": [
-            0.625,
-            0.25
-          ]
-        },
-        {
-          "position": [
-            1.0,
-            -1.0,
-            1.0
-          ],
-          "normal": [
-            1.0,
-            -0.0,
-            -0.0
-          ],
-          "tangent": [
-            0.0,
-            0.818278,
-            -0.5748227,
-            -1.0
-          ],
-          "uv": [
-            0.375,
-            0.25
-          ]
-        },
-        {
-          "position": [
-            -1.0,
-            1.0,
-            -1.0
-          ],
-          "normal": [
-            -0.0,
-            -0.0,
-            -1.0
-          ],
-          "tangent": [
-            0.0,
-            1.0,
-            0.0,
-            -1.0
-          ],
-          "uv": [
-            0.625,
-            0.75
-          ]
-        },
-        {
-          "position": [
-            1.0,
-            -1.0,
-            -1.0
-          ],
-          "normal": [
-            -0.0,
-            -0.0,
-            -1.0
-          ],
-          "tangent": [
-            0.0,
-            1.0,
-            0.0,
-            -1.0
-          ],
-          "uv": [
-            0.375,
-            0.5
-          ]
-        },
-        {
-          "position": [
-            -1.0,
-            -1.0,
-            -1.0
-          ],
-          "normal": [
-            -0.0,
-            -0.0,
-            -1.0
-          ],
-          "tangent": [
-            0.0,
-            1.0,
-            0.0,
-            -1.0
-          ],
-          "uv": [
-            0.375,
-            0.75
-          ]
-        },
-        {
-          "position": [
-            -1.0,
-            1.0,
-            -0.404957
-          ],
-          "normal": [
-            -0.0,
-            1.0,
-            -0.0
-          ],
-          "tangent": [
-            -1.0,
-            0.0,
-            0.0,
-            -1.0
-          ],
-          "uv": [
-            0.875,
-            0.25
-          ]
-        },
-        {
-          "position": [
-            -1.0,
-            1.0,
-            -0.404957
-          ],
-          "normal": [
-            -0.0,
-            0.57479715,
-            0.8182959
-          ],
-          "tangent": [
-            0.0,
-            0.81829596,
-            -0.57479715,
-            -1.0
-          ],
-          "uv": [
-            0.625,
-            0.0
-          ]
-        },
-        {
-          "position": [
-            -1.0,
-            1.0,
-            -1.0
-          ],
-          "normal": [
-            -1.0,
-            -0.0,
-            -0.0
-          ],
-          "tangent": [
-            0.0,
-            1.0,
-            0.0,
-            -1.0
-          ],
-          "uv": [
-            0.625,
-            0.75
-          ]
-        },
-        {
-          "position": [
-            1.0,
-            -1.0,
-            1.0
-          ],
-          "normal": [
-            -0.0,
-            -1.0,
-            -0.0
-          ],
-          "tangent": [
-            1.0,
-            0.0,
-            0.0,
-            -1.0
-          ],
-          "uv": [
-            0.375,
-            0.25
-          ]
-        },
-        {
-          "position": [
-            1.0,
-            1.0,
-            -1.0
-          ],
-          "normal": [
-            1.0,
-            -0.0,
-            -0.0
-          ],
-          "tangent": [
-            0.0,
-            1.0,
-            0.0,
-            -1.0
-          ],
-          "uv": [
-            0.625,
-            0.5
-          ]
-        },
-        {
-          "position": [
-            1.0,
-            1.0,
-            -1.0
-          ],
-          "normal": [
-            -0.0,
-            -0.0,
-            -1.0
-          ],
-          "tangent": [
-            0.0,
-            1.0,
-            0.0,
-            -1.0
-          ],
-          "uv": [
-            0.625,
-            0.5
-          ]
-        }
-      ],
-      "lod_indices": [
-        [
-          9,
-          10,
-          11,
-          9,
-          21,
-          10,
-          3,
-          4,
-          5,
-          3,
-          19,
-          4,
-          6,
-          7,
-          8,
-          6,
-          20,
-          7,
-          15,
-          16,
-          17,
-          15,
-          23,
-          16,
-          12,
-          13,
-          14,
-          12,
-          22,
-          13,
-          0,
-          18,
-          1,
-          0,
-          1,
-          2
-        ],
-        [
-          0,
-          1,
-          2,
-          0,
-          18,
-          1,
-          6,
-          7,
-          8,
-          6,
-          20,
-          7,
-          9,
-          10,
-          11,
-          9,
-          21,
-          10,
-          12,
-          13,
-          14,
-          12,
-          22,
-          13,
-          15,
-          16,
-          17,
-          15,
-          23,
-          16,
-          3,
-          4,
-          5,
-          3,
-          19,
-          4
-        ],
-        [
-          0,
-          1,
-          2,
-          0,
-          18,
-          1,
-          6,
-          7,
-          8,
-          6,
-          20,
-          7,
-          9,
-          10,
-          11,
-          9,
-          21,
-          10,
-          12,
-          13,
-          14,
-          12,
-          22,
-          13,
-          15,
-          16,
-          17,
-          15,
-          23,
-          16,
-          3,
-          4,
-          5,
-          3,
-          19,
-          4
-        ],
-        [
-          0,
-          1,
-          2,
-          0,
-          18,
-          1,
-          6,
-          7,
-          8,
-          6,
-          20,
-          7,
-          9,
-          10,
-          11,
-          9,
-          21,
-          10,
-          12,
-          13,
-          14,
-          12,
-          22,
-          13,
-          15,
-          16,
-          17,
-          15,
-          23,
-          16,
-          3,
-          4,
-          5,
-          3,
-          19,
-          4
-        ]
-      ],
-      "lod_thresholds": [
-        0.22,
-        0.09,
-        0.03,
-        0.0
-      ],
-      "meshlets": [
-        {
-          "index_offset": 0,
-          "index_count": 36,
-          "base_vertex": 0,
-          "_pad": 0,
-          "bounding_sphere": [
-            0.0,
-            0.0,
-            -0.35123923,
-            1.9559773
-          ],
-          "cone_axis_cutoff": [
-            0.0,
-            0.9534926,
-            -0.3014166,
-            -0.9534926
-          ]
-        }
-      ]
     }
   ],
   "lights": [],
@@ -104911,7 +105073,7 @@
     ]
   },
   "script_graph": {
-    "next_id": 29,
+    "next_id": 31,
     "nodes": [
       {
         "id": 1,
@@ -104920,8 +105082,8 @@
           "Event": "OnStart"
         },
         "pos": [
-          -697.0,
-          -185.0
+          -795.0,
+          -325.0
         ],
         "inputs": [],
         "outputs": [
@@ -105643,8 +105805,8 @@
         "title": "Switch Active Controller",
         "kind": "SwitchController",
         "pos": [
-          -66.0,
-          50.0
+          119.0,
+          -118.0
         ],
         "inputs": [
           {
@@ -105676,8 +105838,8 @@
         "title": "Net Connect Signaling",
         "kind": "NetConnect",
         "pos": [
-          -419.0,
-          -114.0
+          -436.0,
+          -123.0
         ],
         "inputs": [
           {
@@ -105769,6 +105931,88 @@
             "name": "exec",
             "dir": "Output",
             "ty": "Exec",
+            "default_value": "None"
+          }
+        ]
+      },
+      {
+        "id": 29,
+        "title": "Net Activate Full Pos+Rot Sync",
+        "kind": "NetActivateFullPosRot",
+        "pos": [
+          -134.0,
+          -293.875
+        ],
+        "inputs": [
+          {
+            "name": "exec",
+            "dir": "Input",
+            "ty": "Exec",
+            "default_value": "None"
+          },
+          {
+            "name": "slot",
+            "dir": "Input",
+            "ty": "Float",
+            "default_value": {
+              "Float": 0.0
+            }
+          },
+          {
+            "name": "enabled",
+            "dir": "Input",
+            "ty": "Bool",
+            "default_value": {
+              "Bool": true
+            }
+          },
+          {
+            "name": "rate_hz",
+            "dir": "Input",
+            "ty": "Float",
+            "default_value": {
+              "Float": 30.3
+            }
+          }
+        ],
+        "outputs": [
+          {
+            "name": "exec",
+            "dir": "Output",
+            "ty": "Exec",
+            "default_value": "None"
+          }
+        ]
+      },
+      {
+        "id": 30,
+        "title": "Get Scene Object",
+        "kind": "GetSceneObject",
+        "pos": [
+          -463.0,
+          -352.875
+        ],
+        "inputs": [
+          {
+            "name": "name",
+            "dir": "Input",
+            "ty": "String",
+            "default_value": {
+              "String": "Monolith_1"
+            }
+          }
+        ],
+        "outputs": [
+          {
+            "name": "slot",
+            "dir": "Output",
+            "ty": "Float",
+            "default_value": "None"
+          },
+          {
+            "name": "found",
+            "dir": "Output",
+            "ty": "Bool",
             "default_value": "None"
           }
         ]
@@ -105890,16 +106134,28 @@
         "to_pin": 0
       },
       {
-        "from_node": 26,
+        "from_node": 27,
+        "from_pin": 0,
+        "to_node": 28,
+        "to_pin": 0
+      },
+      {
+        "from_node": 29,
         "from_pin": 0,
         "to_node": 19,
         "to_pin": 0
       },
       {
-        "from_node": 27,
+        "from_node": 26,
         "from_pin": 0,
-        "to_node": 28,
+        "to_node": 29,
         "to_pin": 0
+      },
+      {
+        "from_node": 30,
+        "from_pin": 0,
+        "to_node": 29,
+        "to_pin": 1
       }
     ]
   },
