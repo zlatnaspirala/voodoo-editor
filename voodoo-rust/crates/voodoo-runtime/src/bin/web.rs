@@ -1283,11 +1283,6 @@ mod web {
 
         state.scene.time_sec += dt;
         state.scene.camera.aspect = width as f32 / height as f32;
-        if let Some(pose) = state.cinematic_playback.update(&state.cinematic_paths, dt) {
-            state.scene.camera.position = pose.position;
-            state.scene.camera.forward = (pose.look_at - pose.position).normalize_or_zero();
-            state.scene.camera.fov_y_rad = pose.fov_deg.to_radians();
-        }
         {
             let mut host = RuntimeScriptHost {
                 scene: &mut state.scene,
@@ -1421,6 +1416,11 @@ mod web {
             }
         }
 
+        if let Some(pose) = state.cinematic_playback.update(&state.cinematic_paths, dt) {
+            state.scene.camera.position = pose.position;
+            state.scene.camera.forward = (pose.look_at - pose.position).normalize_or_zero();
+            state.scene.camera.fov_y_rad = pose.fov_deg.to_radians();
+        }
         let surface_view = match state.rhi.acquire_surface_view() {
             Ok(view) => view,
             Err(error) => {
