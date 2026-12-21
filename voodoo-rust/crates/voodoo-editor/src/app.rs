@@ -5625,7 +5625,12 @@ impl VoodooEditorApp {
                                         }
                                     }
                                     if self.show_assets_panel {
-                                        let act = self.assets_panel.draw(ui, &mut self.assets);
+                                        let act = self.assets_panel.draw(
+                                                ui,
+                                                &mut self.assets,
+                                                &self.cinematic_paths,
+                                                self.active_cinematic_path_id,
+                                            );
                                         if !matches!(act, AssetsPanelAction::None) {
                                             self.pending_asset_action = act;
                                         }
@@ -6927,6 +6932,19 @@ impl VoodooEditorApp {
 
         match std::mem::replace(&mut self.pending_asset_action, AssetsPanelAction::None) {
             AssetsPanelAction::None => {}
+            AssetsPanelAction::SelectCinematicPath(path_id) => {
+                if let Some(current) = self.cinematic_paths.iter_mut()
+                    .find(|asset| asset.id == self.active_cinematic_path_id) {
+                    current.path = self.controllers.cinematic.path.clone();
+                }
+                if let Some(selected) = self.cinematic_paths.iter()
+                    .find(|asset| asset.id == path_id) {
+                    self.controllers.cinematic.path = selected.path.clone();
+                    self.active_cinematic_path_id = path_id;
+                    self.controllers.cinematic.stop();
+                    self.show_cinematic_path_popup = true;
+                }
+            }
             AssetsPanelAction::SpawnAsset(rel_path) => {
                 self.spawn_asset_into_scene(rhi, &rel_path);
                 self.project.dirty = true;
