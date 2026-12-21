@@ -1,6 +1,6 @@
 use crate::assets::{AssetKind, AssetRegistry, PbrMaterialDocument};
 use crate::egui_rhi::EguiRhiRenderer;
-use crate::input::{ControllerKind, ControllerRuntime, KeyboardState};
+use crate::input::{ControllerKind, ControllerRuntime, EditorCameraState, KeyboardState};
 use crate::project::{
     ProjectState, SavedAnimationClip, SavedEntity, SavedMaterial, SavedPhysics, SavedPrimitiveKind, SavedProjectFile,
     SavedRenderSettings, SavedMeshGeometry, SavedMeshMaterial, SavedMeshSlot, SavedCinematicPath, SubScriptData,
@@ -3098,6 +3098,7 @@ pub struct VoodooEditorApp {
     next_cinematic_path_id: u64,
     pub hierarchy_hidden_entities: HashSet<EntityId>,
     pub keys: KeyboardState,
+    pub editor_camera: EditorCameraState,
     pub controllers: ControllerRuntime,
     show_controller_editor: bool,
     controller_editor_kind: ControllerKind,
@@ -3822,6 +3823,7 @@ impl VoodooEditorApp {
             next_cinematic_path_id: 1,
             hierarchy_hidden_entities: HashSet::new(),
             keys: KeyboardState::default(),
+            editor_camera: EditorCameraState::default(),
             controllers: ControllerRuntime::default(),
             show_controller_editor: false,
             controller_editor_kind: ControllerKind::Orbit,
@@ -4371,10 +4373,19 @@ impl VoodooEditorApp {
             self.physics.destroy_character();
         }
 
-        // 2. Camera mode update (Orbit, FPS, third-person, fly and pseudo-2D)
+        // 2. Camera ownership: editor navigation is independent from the Play VM.
+        // While stopped, only EditorCameraState can move the viewport camera; player
+        // controller state remains untouched and is restored automatically on Play.
         let (w, h) = rhi.surface_size();
         self.scene.camera.aspect = w as f32 / h.max(1) as f32;
-        match self.controllers.active {
+        if !self.node_canvas.script_running && self.cinematic_preview_previous_controller.is_none() {
+            self.editor_camera.move_by_keys(dt, &self.keys);
+            self.scene.camera.projection = ProjectionMode::Perspective;
+            self.scene.camera.position = self.editor_camera.position;
+            self.scene.camera.forward = self.editor_camera.forward();
+            self.scene.camera.up = Vec3::Y;
+        } else {
+            match self.controllers.active {
             ControllerKind::Orbit => {
                 self.scene.camera.projection = ProjectionMode::Perspective;
                 let dir = Vec3::new(self.controllers.orbit.pitch.cos() * self.controllers.orbit.yaw.sin(), self.controllers.orbit.pitch.sin(),
