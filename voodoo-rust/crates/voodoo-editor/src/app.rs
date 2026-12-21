@@ -4237,7 +4237,6 @@ impl VoodooEditorApp {
                 rhi,
                 imported_animations: &mut self.imported_animations,
                 cinematic_paths: &self.cinematic_paths,
-            cinematic_paths: &self.cinematic_paths,
                 hierarchy_hidden_entities: &mut self.hierarchy_hidden_entities,
                 imported_asset_cache: &mut self.imported_asset_cache,
                 mesh_hull_points: &mut self.mesh_hull_points,
