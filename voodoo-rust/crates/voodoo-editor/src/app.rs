@@ -4638,6 +4638,7 @@ impl VoodooEditorApp {
                     .show(ctx, |ui| {
                         ui.horizontal(|ui| {
                             ui.strong("Output");
+                            ui.label(format!("{} captured", voodoo_core::logging::snapshot().len()));
                             ui.separator();
                             for (label, level) in [
                                 ("All", log::LevelFilter::Trace),
@@ -4695,7 +4696,7 @@ impl VoodooEditorApp {
                                         log::Level::Info => egui::Color32::from_rgb(150, 205, 255),
                                         _ => ui.visuals().text_color(),
                                     };
-                                    ui.colored_label(color, line);
+                                    ui.add(egui::Label::new(egui::RichText::new(line).color(color)).selectable(true));
                                 }
                             });
                     });
