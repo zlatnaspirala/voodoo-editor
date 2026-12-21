@@ -2266,7 +2266,7 @@ impl<'a> EngineScriptHost for AppScriptHost<'a> {
         let target = self.active_script_entity;
         let playback_speed = if speed.is_finite() { speed.abs().max(0.01) } else { 1.0 };
         for (clip, entities, clip_looping, started_at, clip_speed, paused_elapsed, playing) in
-            &mut self.imported_animations
+            self.imported_animations.iter_mut()
         {
             if name_filter != "*" && !name_filter.is_empty()
                 && !clip.name.eq_ignore_ascii_case(name_filter)
