@@ -501,13 +501,14 @@ impl AssetsPanelState {
                                 FontId::proportional(9.0),
                                 Color32::from_rgb(145, 160, 180),
                             );
+                            let clicked = response.clicked();
                             response.on_hover_text(format!(
                                 "{}  •  ID {}  •  {} keyframes",
                                 path.name,
                                 path.id,
                                 path.path.keyframes.len()
                             ));
-                            if response.clicked() && !selected {
+                            if clicked && !selected {
                                 action = AssetsPanelAction::SelectCinematicPath(path.id);
                             }
                         }
