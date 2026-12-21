@@ -488,3 +488,39 @@ impl SoftBodyMesh {
         }
     }
 }
+
+
+#[cfg(test)]
+mod settings_tests {
+    use super::*;
+
+    #[test]
+    fn settings_apply_solver_parameters_and_custom_pins() {
+        let positions = [
+            [-0.5, 0.0, 0.0],
+            [0.5, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+        ];
+        let indices = [0, 1, 2];
+        let mut mesh = SoftBodyMesh::from_indexed_mesh(
+            &positions,
+            &indices,
+            Vec3::ZERO,
+            SoftBodyKind::Cloth,
+            1.0e-6,
+        );
+        let settings = SoftBodySettings {
+            damping: 0.6,
+            wind: [1.0, 2.0, 3.0],
+            pinned_particle_indices: vec![0],
+            ..SoftBodySettings::default()
+        };
+
+        settings.apply_to(&mut mesh);
+
+        assert!((mesh.damping - 0.6).abs() < 1.0e-6);
+        assert_eq!(mesh.wind, Vec3::new(1.0, 2.0, 3.0));
+        assert_eq!(mesh.particles[0].inv_mass, 0.0);
+        assert_eq!(mesh.particles[1].inv_mass, 1.0);
+    }
+}
