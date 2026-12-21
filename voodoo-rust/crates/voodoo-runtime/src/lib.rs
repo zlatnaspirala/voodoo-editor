@@ -5,6 +5,7 @@
 //! to access the engine systems without pulling in the editor application.
 
 pub mod animation;
+pub mod cinematic;
 pub mod networking;
 pub mod orbit_camera;
 pub mod project;
