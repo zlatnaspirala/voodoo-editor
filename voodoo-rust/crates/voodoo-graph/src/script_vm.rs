@@ -230,6 +230,8 @@ pub trait EngineScriptHost {
         _looping: bool,
         _start_position: f32,
     ) {}
+    /// Control a project cinematic path by its stable asset ID.
+    fn control_cinematic_path(&mut self, _path_id: u64, _action: &str) {}
 
     // Render Features, Lighting, Water & Camera
     fn set_hiz_enabled(&mut self, _enabled: bool) {}
@@ -1061,6 +1063,11 @@ impl ScriptVm {
                     let looping = self.registers[*looping_reg as usize].as_bool();
                     let start_position = self.registers[*start_position_reg as usize].as_f32();
                     host.control_animation(&clip_name, &action, speed, looping, start_position);
+                }
+                OpCode::CinematicPathControl { path_id_reg, action_reg } => {
+                    let path_id = self.registers[*path_id_reg as usize].as_usize() as u64;
+                    let action = self.registers[*action_reg as usize].as_str();
+                    host.control_cinematic_path(path_id, &action);
                 }
                 OpCode::AddHZB { enabled_reg } => {
                     host.set_hiz_enabled(self.registers[*enabled_reg as usize].as_bool());
