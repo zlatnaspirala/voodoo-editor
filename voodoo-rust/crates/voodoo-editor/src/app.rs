@@ -6550,6 +6550,12 @@ impl VoodooEditorApp {
                             .show_ui(ui, |ui| {
                                 for theme in ["Dark", "Light", "Red", "Sky Blue"] {
                                     if ui.selectable_value(&mut self.editor_theme, theme.into(), theme).changed() {
+                                        self.editor_accent_rgb = match theme {
+                                            "Light" => [45, 105, 190],
+                                            "Red" => [205, 55, 75],
+                                            "Sky Blue" => [45, 155, 220],
+                                            _ => [90, 125, 185],
+                                        };
                                         appearance_changed = true;
                                     }
                                 }
