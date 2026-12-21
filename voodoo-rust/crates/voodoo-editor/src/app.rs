@@ -3997,7 +3997,7 @@ impl VoodooEditorApp {
         visuals.override_text_color = Some(egui::Color32::from_rgb(232, 236, 244));
         egui_ctx.set_visuals(visuals);
 
-        Self {
+        let mut app = Self {
             scene: Scene::new(),
             physics: PhysicsWorld::new(Vec3::new(0.0, -9.81, 0.0)),
             renderer: VoodooRenderer::new(rhi),
