@@ -64,6 +64,57 @@ impl Default for ReflectionProbeData {
     }
 }
 
+/// Spatial audio source settings stored on a scene entity.
+/// The outer radius is the edge of the spherical sound area; outside it the source is silent.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AudioSourceData {
+    pub enabled: bool,
+    pub clip_path: Option<String>,
+    pub volume: f32,
+    pub inner_radius: f32,
+    pub outer_radius: f32,
+    pub rolloff: f32,
+    pub looping: bool,
+}
+
+impl Default for AudioSourceData {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            clip_path: None,
+            volume: 1.0,
+            inner_radius: 1.0,
+            outer_radius: 12.0,
+            rolloff: 1.0,
+            looping: false,
+        }
+    }
+}
+
+impl AudioSourceData {
+    /// Calculate spatial gain for a listener distance and uniform world-space area scale.
+    /// Gain remains at full volume inside the inner radius, fades smoothly, then becomes zero.
+    #[inline]
+    pub fn attenuation_gain(&self, listener_distance: f32, world_scale: f32) -> f32 {
+        if !self.enabled {
+            return 0.0;
+        }
+        let scale = if world_scale.is_finite() { world_scale.abs().max(0.001) } else { 1.0 };
+        let inner = self.inner_radius.max(0.0) * scale;
+        let outer = self.outer_radius.max(self.inner_radius + 0.001) * scale;
+        let distance = if listener_distance.is_finite() { listener_distance.max(0.0) } else { outer };
+        if distance <= inner {
+            return self.volume.max(0.0);
+        }
+        if distance >= outer {
+            return 0.0;
+        }
+        let t = ((distance - inner) / (outer - inner)).clamp(0.0, 1.0);
+        let smooth_fade = 1.0 - t * t * (3.0 - 2.0 * t);
+        self.volume.max(0.0) * smooth_fade.powf(self.rolloff.clamp(0.05, 8.0))
+    }
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct WaterPlaneData {
     pub height: f32,
@@ -274,6 +325,8 @@ pub struct Scene {
     pub water_entity: Option<EntityId>,
     pub light_entities: SecondaryMap<EntityId, LightId>,
     pub light_stashed_intensity: SecondaryMap<EntityId, f32>,
+    /// Audio sources keyed by their owning scene entity. Editor preview stays editor-only.
+    pub audio_sources: SecondaryMap<EntityId, AudioSourceData>,
     pub camera: CameraState,
     pub time_sec: f32,
     pub instances_dirty: bool,
@@ -310,6 +363,7 @@ impl Scene {
             water_entity: None,
             light_entities: SecondaryMap::new(),
             light_stashed_intensity: SecondaryMap::new(),
+            audio_sources: SecondaryMap::new(),
             camera: CameraState::default(),
             time_sec: 0.0,
             instances_dirty: true,
@@ -384,6 +438,28 @@ impl Scene {
         }
         let data = self.water.unwrap_or_default();
         self.spawn_water_plane(data)
+    }
+
+    pub fn spawn_audio_source(
+        &mut self,
+        name: impl Into<String>,
+        transform: Transform,
+        parent: Option<EntityId>,
+        audio: AudioSourceData,
+    ) -> EntityId {
+        let eid = self.spawn_entity(name, transform, parent);
+        self.audio_sources.insert(eid, audio);
+        eid
+    }
+
+    #[inline]
+    pub fn audio_source(&self, id: EntityId) -> Option<&AudioSourceData> {
+        self.audio_sources.get(id)
+    }
+
+    #[inline]
+    pub fn audio_source_mut(&mut self, id: EntityId) -> Option<&mut AudioSourceData> {
+        self.audio_sources.get_mut(id)
     }
 
     pub fn spawn_light(&mut self, name: impl Into<String>, light: LightData) -> EntityId {
@@ -479,6 +555,7 @@ impl Scene {
             self.lights.remove(lid);
         }
         self.light_stashed_intensity.remove(id);
+        self.audio_sources.remove(id);
         self.instances_dirty = true;
     }
 
@@ -522,5 +599,32 @@ impl Scene {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod audio_source_tests {
+    use super::AudioSourceData;
+
+    #[test]
+    fn audio_is_full_inside_inner_radius_and_silent_outside_outer_radius() {
+        let audio = AudioSourceData::default();
+        assert!((audio.attenuation_gain(0.5, 1.0) - 1.0).abs() < 1e-6);
+        assert_eq!(audio.attenuation_gain(12.0, 1.0), 0.0);
+        assert_eq!(audio.attenuation_gain(20.0, 1.0), 0.0);
+    }
+
+    #[test]
+    fn audio_area_scale_changes_the_real_attenuation_distance() {
+        let audio = AudioSourceData::default();
+        assert!(audio.attenuation_gain(18.0, 2.0) > 0.0);
+        assert_eq!(audio.attenuation_gain(24.0, 2.0), 0.0);
+        assert_eq!(audio.attenuation_gain(12.0, 0.5), 0.0);
+    }
+
+    #[test]
+    fn disabled_audio_source_is_silent() {
+        let audio = AudioSourceData { enabled: false, ..AudioSourceData::default() };
+        assert_eq!(audio.attenuation_gain(0.0, 1.0), 0.0);
     }
 }
