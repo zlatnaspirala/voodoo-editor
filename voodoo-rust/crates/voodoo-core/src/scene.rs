@@ -100,18 +100,26 @@ impl AudioSourceData {
             return 0.0;
         }
         let scale = if world_scale.is_finite() { world_scale.abs().max(0.001) } else { 1.0 };
-        let inner = self.inner_radius.max(0.0) * scale;
-        let outer = self.outer_radius.max(self.inner_radius + 0.001) * scale;
+        let inner_radius = if self.inner_radius.is_finite() { self.inner_radius.max(0.0) } else { 0.0 };
+        let outer_radius = if self.outer_radius.is_finite() {
+            self.outer_radius.max(inner_radius + 0.001)
+        } else {
+            inner_radius + 0.001
+        };
+        let inner = inner_radius * scale;
+        let outer = outer_radius * scale;
         let distance = if listener_distance.is_finite() { listener_distance.max(0.0) } else { outer };
         if distance <= inner {
-            return self.volume.max(0.0);
+            return if self.volume.is_finite() { self.volume.max(0.0) } else { 0.0 };
         }
         if distance >= outer {
             return 0.0;
         }
         let t = ((distance - inner) / (outer - inner)).clamp(0.0, 1.0);
         let smooth_fade = 1.0 - t * t * (3.0 - 2.0 * t);
-        self.volume.max(0.0) * smooth_fade.powf(self.rolloff.clamp(0.05, 8.0))
+        let volume = if self.volume.is_finite() { self.volume.max(0.0) } else { 0.0 };
+        let rolloff = if self.rolloff.is_finite() { self.rolloff.clamp(0.05, 8.0) } else { 1.0 };
+        volume * smooth_fade.powf(rolloff)
     }
 }
 
