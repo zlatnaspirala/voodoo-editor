@@ -538,7 +538,7 @@ fn spawn_native_socket(
           let mut retry = std::time::Duration::from_millis(500);
           loop {
             let (socket, _) = match connect_async(url.as_str()).await {
-                Ok(result) => { retry = std::time::Duration::from_millis(500); result },
+                Ok(result) => { log::info!("Voodoo WebSocket transport connected"); retry = std::time::Duration::from_millis(500); result },
                 Err(error) => {
                     log::warn!("Voodoo WebSocket connection failed; retrying: {}", error);
                     tokio::time::sleep(retry).await;
@@ -571,8 +571,13 @@ fn spawn_native_socket(
                                 log::error!("Voodoo protocol version mismatch: server {}, client {}", version, crate::protocol::PROTOCOL_VERSION);
                                 break;
                             }
-                            crate::protocol::SignalMessage::Welcome { peers: current, .. }
-                            | crate::protocol::SignalMessage::MatchFound { peers: current, .. } => {
+                            crate::protocol::SignalMessage::Welcome { peers: current, .. } => {
+                                log::info!("Joined signaling room; {} peer(s) already present", current.len());
+                                peers.store(current.len(), Ordering::Relaxed);
+                                connected.store(true, Ordering::Release);
+                            }
+                            crate::protocol::SignalMessage::MatchFound { peers: current, .. } => {
+                                log::info!("Signaling matchmaking found a session with {} peer(s)", current.len());
                                 peers.store(current.len(), Ordering::Relaxed);
                                 connected.store(true, Ordering::Release);
                             }
@@ -653,6 +658,7 @@ impl NetworkSession {
 impl NetTransport for NetworkSession {
     fn connect(&mut self, signaling_url: &str, room: &str) {
         if !signaling_url_is_allowed(signaling_url) { log::error!("Signaling URL must use wss:// outside localhost"); return; }
+        log::info!("Connecting to signaling server {} (room {})", signaling_url, room);
         self.signaling_url = signaling_url.to_string();
         self.room = room.to_string();
         self.connected = false;
