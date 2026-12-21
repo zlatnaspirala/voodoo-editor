@@ -29,7 +29,7 @@ use voodoo_gltf::{
     AnimationClip, BlockingVolumesDocument, GeometryBucket, GltfError, PbrMaterialAsset,
     RgbColorJson, SceneImport, VolumeJson, VolumePhysicsJson, build_blocking_volumes_document,
     build_morph_to_target, create_box, create_capsule, create_cone, create_cylinder,
-    create_icosphere, create_named_geometry, create_pbr_sphere, create_plane, create_sprite_quad,
+    create_icosphere, create_named_geometry, create_pbr_sphere, create_plane, create_subdivided_box, create_sprite_quad,
     create_terrain_grid, create_torus, create_torus_knot, export_blocking_volumes_json,
     import_blocking_volumes_json, load_glb_bytes, load_obj_bytes, load_ply_bytes,
     parse_bvh_animation, terrain_entry_to_geometry,
@@ -3772,6 +3772,52 @@ impl VoodooEditorApp {
         self.project.window_title()
     }
 
+    fn spawn_soft_body_entity(&mut self, rhi: &mut dyn RhiDevice, kind: SoftBodyKind) {
+        let mut geometry = match kind {
+            SoftBodyKind::Cloth => {
+                let mut plane = create_plane(2.2, 16);
+                for vertex in &mut plane.vertices {
+                    let x = vertex.position[0];
+                    let z = vertex.position[2];
+                    vertex.position = [x, -z, 0.0];
+                    vertex.normal = [0.0, 0.0, 1.0];
+                }
+                plane
+            }
+            SoftBodyKind::VolumetricGel => create_subdivided_box(Vec3::splat(0.75), 6),
+        };
+        geometry.bounds.radius *= 1.25;
+        let mesh = self.renderer.geometry.push_geometry(&geometry);
+        self.mesh_hull_points.insert(mesh, geometry.vertices.iter().map(|vertex| vertex.position).collect());
+        self.mesh_buckets.insert(mesh, geometry.clone());
+        let (name, color, position) = match kind {
+            SoftBodyKind::Cloth => ("ClothBanner", [0.92, 0.68, 0.22, 1.0], Vec3::new(0.0, 3.2, 0.0)),
+            SoftBodyKind::VolumetricGel => ("SoftBodyCube", [0.16, 0.82, 0.92, 1.0], Vec3::new(0.0, 4.0, 0.0)),
+        };
+        let material = self.renderer.push_material(rhi, &PbrMaterialAsset {
+            name: format!("{name}_Material"),
+            base_color: color,
+            metallic: 0.12,
+            roughness: 0.34,
+            emissive: [0.0; 3],
+            ior: 1.45,
+            transmission: 0.12,
+        });
+        let entity = self.scene.spawn_entity(name, Transform::from_position(position), None);
+        self.scene.attach_mesh(entity, mesh, material, geometry.bounds);
+        self.entity_primitives.insert(entity, SavedPrimitiveKind::SceneEntity);
+        self.hierarchy.selected_entity = Some(entity);
+        let mut settings = SoftBodySettings::default();
+        settings.kind = kind;
+        if kind == SoftBodyKind::Cloth {
+            settings.pin_top_corners = true;
+            settings.corner_span_ratio = 0.8;
+        } else {
+            settings.volume_stiffness = 0.24;
+        }
+        self.attach_soft_body_to_entity(entity, settings);
+    }
+
     fn attach_soft_body_to_entity(&mut self, entity: EntityId, settings: SoftBodySettings) {
         self.scene.transforms.propagate();
         let Some(mesh) = self.scene.instances.iter()
@@ -4786,6 +4832,15 @@ impl VoodooEditorApp {
                             });
                             ui.separator();
                             ui.label("XPBD Cloth / Soft Body");
+                            if ui.button("Create Cloth Banner").clicked() {
+                                self.spawn_soft_body_entity(rhi, SoftBodyKind::Cloth);
+                                ui.close_menu();
+                            }
+                            if ui.button("Create Soft Body Cube").clicked() {
+                                self.spawn_soft_body_entity(rhi, SoftBodyKind::VolumetricGel);
+                                ui.close_menu();
+                            }
+                            ui.separator();
                             let selected_mesh = self.hierarchy.selected_entity.filter(|entity| {
                                 self.scene.instances.iter().any(|instance| instance.entity == *entity)
                             });
