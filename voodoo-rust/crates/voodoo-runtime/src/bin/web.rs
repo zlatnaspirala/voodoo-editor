@@ -22,8 +22,9 @@ mod web {
     use voodoo_rhi_emdawn::EmdawnRhiDevice;
     use voodoo_runtime::{execute_main_script_frame, execute_sub_script_frame};
     use voodoo_runtime::animation::RuntimeAnimation;
+    use voodoo_runtime::cinematic::RuntimeCinematicPlayback;
     use voodoo_runtime::orbit_camera::OrbitCameraController;
-    use voodoo_runtime::project::{SavedMaterial, SavedPrimitiveKind, SavedProjectFile};
+    use voodoo_runtime::project::{SavedCinematicPath, SavedMaterial, SavedPrimitiveKind, SavedProjectFile};
 
     unsafe extern "C" {
         fn emscripten_set_main_loop_arg(
@@ -333,10 +334,11 @@ mod web {
     fn load_project(
         rhi: &mut dyn RhiDevice,
         renderer: &mut VoodooRenderer,
-    ) -> Result<(Scene, u8, CompiledProgram, HashMap<EntityId, CompiledProgram>, OrbitCameraController, Vec<RuntimeAnimation>), String> {
+    ) -> Result<(Scene, u8, CompiledProgram, HashMap<EntityId, CompiledProgram>, OrbitCameraController, Vec<RuntimeAnimation>, Vec<SavedCinematicPath>), String> {
         let json = std::fs::read_to_string(PROJECT_PATH)
             .map_err(|error| format!("Could not read packaged project {PROJECT_PATH}: {error}"))?;
         let doc = SavedProjectFile::from_json(&json)?;
+        let cinematic_paths = doc.cinematic_paths.clone();
         let script = compile_visual_script_with_variables(&doc.script_graph, &doc.script_variables)
             .map_err(|error| format!("Could not compile project visual script: {error}"))?;
 
@@ -532,7 +534,7 @@ mod web {
         renderer.settings.bloom_strength = doc.render.bloom_strength;
         renderer.settings.motion_blur_strength = doc.render.motion_blur_strength;
         renderer.settings.exposure = doc.render.exposure;
-        Ok((scene, doc.camera_mode, script, entity_sub_scripts, orbit, runtime_animations))
+        Ok((scene, doc.camera_mode, script, entity_sub_scripts, orbit, runtime_animations, cinematic_paths))
     }
 
     struct RuntimeScriptHost<'a> {
@@ -540,6 +542,8 @@ mod web {
         renderer: &'a mut VoodooRenderer,
         rhi: &'a mut dyn RhiDevice,
         animations: &'a mut Vec<RuntimeAnimation>,
+        cinematic_paths: &'a [SavedCinematicPath],
+        cinematic_playback: &'a mut RuntimeCinematicPlayback,
         active_script_entity: Option<EntityId>,
         dt: f32,
     }
@@ -753,6 +757,11 @@ mod web {
                     target,
                     &mut self.scene.transforms,
                 );
+            }
+        }
+        fn control_cinematic_path(&mut self, path_id: u64, action: &str) {
+            if !self.cinematic_playback.control(self.cinematic_paths, path_id, action) {
+                log::warn!("[CinematicPath] Could not execute '{action}' for path asset {path_id}");
             }
         }
 
@@ -1222,6 +1231,8 @@ mod web {
         renderer: VoodooRenderer,
         scene: Scene,
         animations: Vec<RuntimeAnimation>,
+        cinematic_paths: Vec<SavedCinematicPath>,
+        cinematic_playback: RuntimeCinematicPlayback,
         orbit: OrbitCameraController,
         last_ms: f64,
         width: u32,
@@ -1272,12 +1283,19 @@ mod web {
 
         state.scene.time_sec += dt;
         state.scene.camera.aspect = width as f32 / height as f32;
+        if let Some(pose) = state.cinematic_playback.update(&state.cinematic_paths, dt) {
+            state.scene.camera.position = pose.position;
+            state.scene.camera.forward = (pose.look_at - pose.position).normalize_or_zero();
+            state.scene.camera.fov_y_rad = pose.fov_deg.to_radians();
+        }
         {
             let mut host = RuntimeScriptHost {
                 scene: &mut state.scene,
                 renderer: &mut state.renderer,
                 rhi: &mut state.rhi,
                 animations: &mut state.animations,
+                cinematic_paths: &state.cinematic_paths,
+                cinematic_playback: &mut state.cinematic_playback,
                 active_script_entity: None,
                 dt,
             };
@@ -1303,6 +1321,8 @@ mod web {
                 renderer: &mut state.renderer,
                 rhi: &mut state.rhi,
                 animations: &mut state.animations,
+                cinematic_paths: &state.cinematic_paths,
+                cinematic_playback: &mut state.cinematic_playback,
                 active_script_entity: None,
                 dt,
             };
@@ -1420,7 +1440,7 @@ mod web {
             EmdawnRhiDevice::new("#canvas", 1280, 720).expect("initialize Voodoo Emscripten RHI");
         let (width, height) = rhi.surface_size();
         let mut renderer = VoodooRenderer::new(&mut rhi);
-        let (scene, camera_mode, script, entity_sub_scripts, orbit, animations) = match load_project(&mut rhi, &mut renderer) {
+        let (scene, camera_mode, script, entity_sub_scripts, orbit, animations, cinematic_paths) = match load_project(&mut rhi, &mut renderer) {
             Ok(project) => project,
             Err(error) => {
                 panic!("Voodoo Runtime project startup failed: {error}");
@@ -1433,6 +1453,8 @@ mod web {
             renderer,
             scene,
             animations,
+            cinematic_playback: RuntimeCinematicPlayback::default(),
+            cinematic_paths,
             orbit,
             script,
             script_vm: ScriptVm::new(),
