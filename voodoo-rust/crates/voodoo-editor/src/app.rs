@@ -1102,6 +1102,7 @@ struct AppScriptHost<'a> {
     renderer: &'a mut VoodooRenderer,
     rhi: &'a mut dyn RhiDevice,
     imported_animations: &'a mut Vec<(AnimationClip, Vec<EntityId>, bool, f32, f32, f32, bool)>,
+    cinematic_paths: &'a [SavedCinematicPath],
     hierarchy_hidden_entities: &'a mut HashSet<EntityId>,
     imported_asset_cache: &'a mut HashMap<String, CachedModelAsset>,
     mesh_hull_points: &'a mut HashMap<MeshId, Vec<[f32; 3]>>,
@@ -2317,6 +2318,25 @@ impl<'a> EngineScriptHost for AppScriptHost<'a> {
             }
         }
     }
+    fn control_cinematic_path(&mut self, path_id: u64, action: &str) {
+        let Some(asset) = self.cinematic_paths.iter().find(|asset| asset.id == path_id) else {
+            log::warn!("[CinematicPath] Project path asset {path_id} was not found");
+            return;
+        };
+        match action.trim().to_ascii_lowercase().as_str() {
+            "play" => {
+                self.controllers.cinematic.path = asset.path.clone();
+                self.controllers.active = ControllerKind::Cinematic;
+                self.controllers.cinematic.play();
+            }
+            "stop" => self.controllers.cinematic.stop(),
+            "set" | "select" => {
+                self.controllers.cinematic.stop();
+                self.controllers.cinematic.path = asset.path.clone();
+            }
+            other => log::warn!("[CinematicPath] Unsupported action '{other}' (use Play, Stop, or Set)"),
+        }
+    }
 
     fn set_hiz_enabled(&mut self, enabled: bool) {
         self.renderer.settings.enable_hiz_occlusion = enabled;
@@ -3425,6 +3445,7 @@ impl VoodooEditorApp {
             renderer: &mut self.renderer,
             rhi,
             imported_animations: &mut self.imported_animations,
+            cinematic_paths: &self.cinematic_paths,
             hierarchy_hidden_entities: &mut self.hierarchy_hidden_entities,
             imported_asset_cache: &mut self.imported_asset_cache,
             mesh_hull_points: &mut self.mesh_hull_points,
@@ -3485,6 +3506,7 @@ impl VoodooEditorApp {
             renderer: &mut self.renderer,
             rhi,
             imported_animations: &mut self.imported_animations,
+            cinematic_paths: &self.cinematic_paths,
             hierarchy_hidden_entities: &mut self.hierarchy_hidden_entities,
             imported_asset_cache: &mut self.imported_asset_cache,
             mesh_hull_points: &mut self.mesh_hull_points,
@@ -4214,6 +4236,8 @@ impl VoodooEditorApp {
                 renderer: &mut self.renderer,
                 rhi,
                 imported_animations: &mut self.imported_animations,
+                cinematic_paths: &self.cinematic_paths,
+            cinematic_paths: &self.cinematic_paths,
                 hierarchy_hidden_entities: &mut self.hierarchy_hidden_entities,
                 imported_asset_cache: &mut self.imported_asset_cache,
                 mesh_hull_points: &mut self.mesh_hull_points,
