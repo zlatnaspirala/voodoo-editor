@@ -7619,6 +7619,7 @@ impl VoodooEditorApp {
                 material_slots,
                 mesh_slots,
                 physics,
+                soft_body: None,
                 vertex_anim: inst_opt.map(|i| i.vertex_anim),
                 sprite: inst_opt.map(|i| i.sprite),
                 parent_name,
