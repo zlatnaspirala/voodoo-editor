@@ -7,7 +7,7 @@ use voodoo_gltf::{
     BlockingVolumesDocument, TerrainPreset,
 };
 use voodoo_net::{NetEmitMask, NetTransport, NetworkSession, ReplicationPacket};
-use voodoo_physics::{MotionType, PhysicsWorld};
+use voodoo_physics::{MotionType, PhysicsWorld, SoftBodyKind, SoftBodySettings};
 use crate::ui::game_ui::{UiCanvas, UiElementKind, UiTextAlign};
 use crate::assets::{AssetKind, AssetRegistry};
 use voodoo_gltf::{NormalMapType, PbrMaterialTextureSet};
@@ -182,6 +182,10 @@ pub struct HierarchyUiState {
     pub pending_open_material_graph: Option<String>,
     /// Inline material handles queued for conversion into reusable .material assets.
     pub pending_create_material_assets: Vec<(EntityId, MaterialId)>,
+    /// XPBD components authored for scene entities.
+    pub soft_body_settings: HashMap<EntityId, SoftBodySettings>,
+    pub pending_soft_body_updates: Vec<EntityId>,
+    pub pending_remove_soft_body: Option<EntityId>,
 }
 
 impl Default for HierarchyUiState {
@@ -213,6 +217,9 @@ impl Default for HierarchyUiState {
             pending_material_edits: Vec::new(),
             pending_open_material_graph: None,
             pending_create_material_assets: Vec::new(),
+            soft_body_settings: HashMap::new(),
+            pending_soft_body_updates: Vec::new(),
+            pending_remove_soft_body: None,
         }
     }
 }
@@ -782,6 +789,62 @@ impl HierarchyUiState {
                             self.pending_material_edits.push(material_id);
                         }
                     }
+                    self.scene_modified = true;
+                }
+
+                let mut soft_body_changed = false;
+                let mut remove_soft_body = false;
+                if let Some(settings) = self.soft_body_settings.get_mut(&eid) {
+                    ui.add_space(8.0);
+                    ui.separator();
+                    ui.label("XPBD Cloth / Soft Body Component");
+                    soft_body_changed |= ui.checkbox(&mut settings.enabled, "Simulation Enabled").changed();
+                    ui.horizontal_wrapped(|ui| {
+                        soft_body_changed |= ui.selectable_value(&mut settings.kind, SoftBodyKind::Cloth, "Cloth").changed();
+                        soft_body_changed |= ui.selectable_value(&mut settings.kind, SoftBodyKind::VolumetricGel, "Soft Body").changed();
+                    });
+                    soft_body_changed |= ui.add(egui::Slider::new(&mut settings.compliance, 0.0..=0.01).text("Compliance")).changed();
+                    if settings.kind == SoftBodyKind::VolumetricGel {
+                        soft_body_changed |= ui.add(egui::Slider::new(&mut settings.volume_stiffness, 0.0..=1.0).text("Volume Stiffness")).changed();
+                    }
+                    soft_body_changed |= ui.add(egui::Slider::new(&mut settings.damping, 0.0..=1.0).text("Damping")).changed();
+                    soft_body_changed |= ui.add(egui::Slider::new(&mut settings.floor_y, -20.0..=20.0).text("Floor Y")).changed();
+                    soft_body_changed |= ui.add(egui::Slider::new(&mut settings.restitution, 0.0..=1.0).text("Restitution")).changed();
+                    soft_body_changed |= ui.add(egui::Slider::new(&mut settings.friction, 0.0..=1.0).text("Friction")).changed();
+                    ui.horizontal(|ui| {
+                        ui.label("Wind:");
+                        for axis in 0..3 {
+                            soft_body_changed |= ui.add(egui::DragValue::new(&mut settings.wind[axis]).speed(0.1).range(-30.0..=30.0)).changed();
+                        }
+                    });
+                    if settings.kind == SoftBodyKind::Cloth {
+                        soft_body_changed |= ui.checkbox(&mut settings.pin_top_row, "Pin Top Row").changed();
+                        soft_body_changed |= ui.checkbox(&mut settings.pin_top_corners, "Pin Top Corners").changed();
+                        if settings.pin_top_corners {
+                            soft_body_changed |= ui.add(egui::Slider::new(&mut settings.corner_span_ratio, 0.0..=1.0).text("Corner Span")).changed();
+                        }
+                        if settings.pin_top_row {
+                            soft_body_changed |= ui.add(egui::Slider::new(&mut settings.pin_tolerance, 0.001..=0.5).text("Pin Tolerance")).changed();
+                        }
+                    }
+                    let mut pin_text = settings.pinned_particle_indices.iter().map(u32::to_string).collect::<Vec<_>>().join(", ");
+                    ui.label("Pinned particle indices (comma separated)");
+                    if ui.text_edit_singleline(&mut pin_text).changed() {
+                        settings.pinned_particle_indices = pin_text.split(',')
+                            .filter_map(|value| value.trim().parse::<u32>().ok())
+                            .collect();
+                        soft_body_changed = true;
+                    }
+                    if ui.button("Remove XPBD Component").clicked() {
+                        remove_soft_body = true;
+                    }
+                }
+                if soft_body_changed {
+                    self.pending_soft_body_updates.push(eid);
+                    self.scene_modified = true;
+                }
+                if remove_soft_body {
+                    self.pending_remove_soft_body = Some(eid);
                     self.scene_modified = true;
                 }
 
