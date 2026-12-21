@@ -10,6 +10,7 @@ pub mod networking;
 pub mod orbit_camera;
 pub mod project;
 pub mod scripts;
+pub mod softbody;
 
 pub use voodoo_core as core;
 pub use voodoo_gltf as gltf;
