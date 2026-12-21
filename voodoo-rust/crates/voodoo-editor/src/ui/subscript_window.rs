@@ -29,6 +29,51 @@ pub fn cylinder_convex_points(radius: f32, half_height: f32) -> Vec<[f32; 3]> {
     points
 }
 
+
+/// Collect all mesh triangles in an entity subtree into the selected entity's
+/// local space. Static triangle-mesh colliders must use the same transform space
+/// as the BodyDesc transform supplied to PhysicsWorld.
+fn collect_subtree_triangle_mesh(
+    scene: &Scene,
+    root: EntityId,
+    mesh_buckets: &HashMap<MeshId, GeometryBucket>,
+) -> Option<(Vec<[f32; 3]>, Vec<u32>)> {
+    let mut entities = vec![root];
+    let mut cursor = 0;
+    while cursor < entities.len() {
+        let parent = entities[cursor];
+        entities.extend(scene.children_of(parent));
+        cursor += 1;
+    }
+
+    let root_world = scene.transforms.world(root).unwrap_or(Mat4::IDENTITY);
+    let root_inverse = root_world.inverse();
+    let mut vertices = Vec::new();
+    let mut indices = Vec::new();
+
+    for instance in scene.instances.iter().filter(|instance| entities.contains(&instance.entity)) {
+        let Some(geometry) = mesh_buckets.get(&instance.mesh) else { continue };
+        let world = scene.transforms.world(instance.entity).unwrap_or(Mat4::IDENTITY);
+        let to_root = root_inverse * world;
+        let base = u32::try_from(vertices.len()).ok()?;
+        vertices.extend(geometry.vertices.iter().map(|vertex| {
+            to_root.transform_point3(Vec3::from_array(vertex.position)).to_array()
+        }));
+        for &index in &geometry.lod_indices[0] {
+            if index as usize >= geometry.vertices.len() {
+                continue;
+            }
+            indices.push(base.checked_add(index)?);
+        }
+    }
+
+    if vertices.len() < 3 || indices.len() < 3 {
+        None
+    } else {
+        Some((vertices, indices))
+    }
+}
+
 pub struct SubScriptWindowState {
     pub is_open: bool,
     pub is_maximized: bool,
@@ -245,7 +290,7 @@ impl SubScriptWindowState {
                             left.set_min_size(Vec2::new(left_width, panel_height));
                             self.draw_left_hierarchy(
                                 left, root_eid, root_name, scene, physics, entity_physics_desc,
-                                controllers,
+                                mesh_buckets, controllers,
                                 sub_scripts.get(&root_eid).map(|ss| ss.is_controller).unwrap_or(false),
                             );
                         },
@@ -382,6 +427,7 @@ impl SubScriptWindowState {
         scene: &mut Scene,
         physics: &mut PhysicsWorld,
         entity_physics_desc: &mut HashMap<EntityId, BodyDesc>,
+        mesh_buckets: &HashMap<MeshId, GeometryBucket>,
         controllers: &mut crate::input::ControllerRuntime,
         is_controller: bool,
     ) {
@@ -544,15 +590,19 @@ impl SubScriptWindowState {
             {
                 if has_physics && !prev_has_physics {
                     let tr = scene.transforms.local(target_eid).unwrap_or_default();
+                    // Imported mesh objects (ramps, platforms, environment pieces)
+                    // should collide against their real triangles by default. Triangle
+                    // meshes are static; use Convex Hull for moving mesh-shaped bodies.
+                    let mesh_shape = collect_subtree_triangle_mesh(scene, target_eid, mesh_buckets)
+                        .map(|(vertices, indices)| BodyShape::TriangleMesh { vertices, indices });
+                    let is_mesh = mesh_shape.is_some();
                     let desc = BodyDesc {
-                        shape: BodyShape::Box {
-                            half_extents: Vec3::new(
-                                0.75,
-                                0.75,
-                                0.75,
-                            ),
-                        },
-                        motion: if is_root {
+                        shape: mesh_shape.unwrap_or(BodyShape::Box {
+                            half_extents: Vec3::new(0.75, 0.75, 0.75),
+                        }),
+                        motion: if is_mesh {
+                            MotionType::Static
+                        } else if is_root {
                             MotionType::Dynamic
                         } else {
                             MotionType::Kinematic
@@ -575,13 +625,13 @@ impl SubScriptWindowState {
                     // Shape choice: Box/Cube, Cylinder, Sphere
                     let mut shape_choice = match &desc.shape {
                         BodyShape::Box { .. } => 0,
-                        BodyShape::ConvexHull { .. } => 1, // Cylinder
+                        BodyShape::ConvexHull { .. } => 1, // Convex Hull (cylinder preset)
                         BodyShape::Sphere { .. } => 2,
                         BodyShape::Plane { .. } => 3,
-                        BodyShape::TriangleMesh { .. } => 0,
+                        BodyShape::TriangleMesh { .. } => 4,
                     };
 
-                    let shape_labels = ["Cube / Box", "Cylinder", "Sphere", "Plane"];
+                    let shape_labels = ["Cube / Box", "Convex Hull", "Sphere", "Plane", "Mesh (Static)"];
                     let mut shape_changed = false;
                     ui.horizontal(|ui| {
                         ui.label("Shape:");
@@ -620,6 +670,19 @@ impl SubScriptWindowState {
                                 desc.motion = MotionType::Static;
                                 BodyShape::Plane {
                                     half_extents: glam::Vec2::splat(5.0),
+                                }
+                            }
+                            4 => {
+                                if let Some((vertices, indices)) =
+                                    collect_subtree_triangle_mesh(scene, target_eid, mesh_buckets)
+                                {
+                                    desc.motion = MotionType::Static;
+                                    BodyShape::TriangleMesh { vertices, indices }
+                                } else {
+                                    self.controller_notice = Some(
+                                        "No mesh geometry found on this entity or its children.".into()
+                                    );
+                                    desc.shape.clone()
                                 }
                             }
                             _ => desc.shape.clone(),
@@ -1395,6 +1458,19 @@ impl SubScriptWindowState {
                             if i % 4 == 0 {
                                 painter.line_segment([project(t1).0, project(b1).0], coll_stroke);
                             }
+                        }
+                    }
+                    BodyShape::TriangleMesh { vertices, indices } => {
+                        for triangle in indices.chunks_exact(3) {
+                            let Some(&a) = vertices.get(triangle[0] as usize) else { continue };
+                            let Some(&b) = vertices.get(triangle[1] as usize) else { continue };
+                            let Some(&c) = vertices.get(triangle[2] as usize) else { continue };
+                            let points = [transform_point(Vec3::from_array(a)),
+                                          transform_point(Vec3::from_array(b)),
+                                          transform_point(Vec3::from_array(c))];
+                            painter.line_segment([project(points[0]).0, project(points[1]).0], coll_stroke);
+                            painter.line_segment([project(points[1]).0, project(points[2]).0], coll_stroke);
+                            painter.line_segment([project(points[2]).0, project(points[0]).0], coll_stroke);
                         }
                     }
                     BodyShape::Sphere { radius } => {
