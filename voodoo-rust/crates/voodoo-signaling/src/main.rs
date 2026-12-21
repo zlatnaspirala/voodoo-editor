@@ -9,14 +9,61 @@ use futures_util::{SinkExt, StreamExt};
 use std::{
     collections::{HashMap, VecDeque},
     env,
+    io::Write,
     net::SocketAddr,
     sync::Arc,
+    time::{SystemTime, UNIX_EPOCH},
 };
 use tokio::sync::{RwLock, mpsc};
 use uuid::Uuid;
 use voodoo_net::SignalMessage;
 
 type PeerTx = mpsc::Sender<Message>;
+
+/// Standalone console logger for the dedicated server. The Editor has its own
+/// Output-panel logger; this binary must always report its own lifecycle.
+struct ServerLogger;
+
+impl log::Log for ServerLogger {
+    fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
+        metadata.level() <= log::Level::Debug
+    }
+
+    fn log(&self, record: &log::Record<'_>) {
+        if !self.enabled(record.metadata()) {
+            return;
+        }
+
+        let elapsed = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default();
+        let mut stdout = std::io::stdout().lock();
+        let _ = writeln!(
+            stdout,
+            "[{}.{:03}] [{}] [{}] {}",
+            elapsed.as_secs(),
+            elapsed.subsec_millis(),
+            record.level(),
+            record.target(),
+            record.args()
+        );
+        let _ = stdout.flush();
+    }
+
+    fn flush(&self) {}
+}
+
+static SERVER_LOGGER: ServerLogger = ServerLogger;
+
+fn init_logging() {
+    if let Err(error) = log::set_logger(&SERVER_LOGGER) {
+        eprintln!("Failed to initialize dedicated-server logging: {error}");
+        return;
+    }
+    // Keep useful diagnostics while suppressing TRACE-level protocol noise.
+    log::set_max_level(log::LevelFilter::Debug);
+    log::info!("Dedicated-server logging initialized (TRACE disabled)");
+}
 
 #[derive(Clone)]
 struct QueuedPeer {
@@ -141,6 +188,8 @@ TLS:
 
 #[tokio::main]
 async fn main() {
+    init_logging();
+    log::info!("Starting Voodoo Dedicated Server");
     let config = match load_config() {
         Ok(Some(config)) => config,
         Ok(None) => {
@@ -164,10 +213,10 @@ async fn main() {
         }
     };
 
-    println!("Voodoo Dedicated Server listening on http://{}", config.bind);
-    println!("WebSocket endpoint: ws://{}{}", config.bind, config.ws_path);
-    println!("Health endpoint:    http://{}{}", config.bind, config.health_path);
-    println!("For public WSS, terminate TLS at a reverse proxy and forward WebSocket upgrades here.");
+    log::info!("Listening on http://{}", config.bind);
+    log::info!("WebSocket endpoint: ws://{}{}", config.bind, config.ws_path);
+    log::info!("Health endpoint:    http://{}{}", config.bind, config.health_path);
+    log::info!("For public WSS, terminate TLS at a reverse proxy and forward WebSocket upgrades here.");
 
     if let Err(error) = axum::serve(listener, app)
         .with_graceful_shutdown(shutdown_signal())
@@ -176,7 +225,7 @@ async fn main() {
         eprintln!("Voodoo Dedicated Server stopped with an error: {error}");
         std::process::exit(1);
     }
-    println!("Voodoo Dedicated Server stopped.");
+    log::info!("Voodoo Dedicated Server stopped.");
 }
 
 async fn shutdown_signal() {
@@ -206,7 +255,7 @@ async fn shutdown_signal() {
         _ = terminate => {}
     }
 
-    println!("Shutdown requested; stopping the HTTP server gracefully...");
+    log::info!("Shutdown requested; stopping the HTTP server gracefully...");
 }
 
 fn build_app(state: Arc<RwLock<SignalingState>>, config: &ServerConfig) -> Router {
@@ -217,6 +266,7 @@ fn build_app(state: Arc<RwLock<SignalingState>>, config: &ServerConfig) -> Route
 }
 
 async fn health_handler() -> (StatusCode, &'static str) {
+    log::debug!("Health check requested");
     (StatusCode::OK, "ok")
 }
 
@@ -224,32 +274,54 @@ async fn ws_handler(
     ws: WebSocketUpgrade,
     State(state): State<Arc<RwLock<SignalingState>>>,
 ) -> impl IntoResponse {
+    log::debug!("WebSocket upgrade request accepted by route");
     ws.max_message_size(voodoo_net::protocol::MAX_PACKET_BYTES)
         .on_upgrade(|socket| handle_peer(socket, state))
 }
 
 async fn handle_peer(socket: WebSocket, state: Arc<RwLock<SignalingState>>) {
     let peer_id = Uuid::new_v4().to_string();
+    log::info!("WebSocket client connected peer={peer_id}");
     let (mut ws_tx, mut ws_rx) = socket.split();
     let (tx, mut rx) = mpsc::channel::<Message>(256);
+    let writer_peer_id = peer_id.clone();
     let writer = tokio::spawn(async move {
         while let Some(msg) = rx.recv().await {
-            if ws_tx.send(msg).await.is_err() { break; }
+            if let Err(error) = ws_tx.send(msg).await {
+                log::warn!("WebSocket send failed peer={writer_peer_id}: {error}");
+                break;
+            }
         }
     });
 
     while let Some(item) = ws_rx.next().await {
         let text = match item {
             Ok(Message::Text(text)) => text,
-            Ok(Message::Close(_)) => break,
+            Ok(Message::Close(frame)) => {
+                log::debug!("WebSocket close frame received peer={peer_id} frame={frame:?}");
+                break;
+            },
             Ok(Message::Ping(_) | Message::Pong(_) | Message::Binary(_)) => continue,
-            Err(_) => break,
+            Err(error) => {
+                log::warn!("WebSocket receive failed peer={peer_id}: {error}");
+                break;
+            },
         };
-        if text.len() > voodoo_net::protocol::MAX_PACKET_BYTES { break; }
-        let Ok(message) = serde_json::from_str::<SignalMessage>(&text) else { continue; };
+        if text.len() > voodoo_net::protocol::MAX_PACKET_BYTES {
+            log::warn!("Oversized signaling message rejected peer={peer_id} bytes={}", text.len());
+            break;
+        }
+        let message = match serde_json::from_str::<SignalMessage>(&text) {
+            Ok(message) => message,
+            Err(error) => {
+                log::warn!("Invalid signaling JSON peer={peer_id}: {error}");
+                continue;
+            }
+        };
         match message {
             SignalMessage::ProtocolVersion { version } => {
                 if version != voodoo_net::protocol::PROTOCOL_VERSION {
+                    log::warn!("Protocol version mismatch peer={peer_id} server={} client={version}", voodoo_net::protocol::PROTOCOL_VERSION);
                     send_signal(&tx, &SignalMessage::Error { message: format!("protocol version mismatch: server {}, client {}", voodoo_net::protocol::PROTOCOL_VERSION, version) });
                     break;
                 }
@@ -261,6 +333,7 @@ async fn handle_peer(socket: WebSocket, state: Arc<RwLock<SignalingState>>) {
                 enqueue_match(&state, &peer_id, &queue, &region, max_players, &tx).await;
             }
             SignalMessage::LeaveQueue => {
+                log::debug!("Peer left matchmaking queue peer={peer_id}");
                 remove_from_queues(&state, &peer_id).await;
             }
             SignalMessage::Packet { packet } => {
@@ -287,6 +360,7 @@ async fn handle_peer(socket: WebSocket, state: Arc<RwLock<SignalingState>>) {
 
     remove_from_queues(&state, &peer_id).await;
     leave_room(&state, &peer_id).await;
+    log::info!("WebSocket client disconnected peer={peer_id}");
     writer.abort();
 }
 
@@ -310,11 +384,16 @@ async fn join_room(
     });
     let peers = guard.rooms.entry(room.to_string()).or_default();
     let existing: Vec<String> = peers.keys().cloned().collect();
+    log::info!(
+        "Peer joining room peer={peer_id} room={room} existing_peers={}",
+        existing.len()
+    );
     for peer_tx in peers.values() {
         send_signal(peer_tx, &SignalMessage::PeerJoined { peer_id: peer_id.to_string() });
     }
     send_signal(tx, &SignalMessage::Welcome { peer_id: peer_id.to_string(), peers: existing });
     peers.insert(peer_id.to_string(), tx.clone());
+    log::info!("Peer joined room peer={peer_id} room={room} room_size={}", peers.len());
     guard.peer_rooms.insert(peer_id.to_string(), room.to_string());
 }
 
@@ -340,6 +419,9 @@ async fn enqueue_match(
         waiting.push_back(QueuedPeer { peer_id: peer_id.to_string(), tx: tx.clone() });
         waiting.len()
     };
+    log::info!(
+        "Peer entered matchmaking queue peer={peer_id} queue={queue} region={region} max_players={max_players} position={position}"
+    );
     send_signal(tx, &SignalMessage::QueueStatus { position });
 
     loop {
@@ -353,6 +435,7 @@ async fn enqueue_match(
             group
         };
         let room = format!("match-{}", Uuid::new_v4().simple());
+        log::info!("Matchmaking created room={room} players={}", group.len());
         let peer_ids: Vec<String> = group.iter().map(|peer| peer.peer_id.clone()).collect();
         let mut room_peers = HashMap::new();
         for peer in &group {
@@ -381,6 +464,7 @@ async fn leave_room(state: &Arc<RwLock<RwLockState>>, peer_id: &str) {
     let Some(room) = guard.peer_rooms.remove(peer_id) else { return; };
     let room_empty = if let Some(peers) = guard.rooms.get_mut(&room) {
         peers.remove(peer_id);
+        log::info!("Peer left room peer={peer_id} room={room} remaining_peers={}", peers.len());
         for peer_tx in peers.values() {
             let _ = peer_tx.try_send(Message::Text(
                 serde_json::to_string(&SignalMessage::PeerLeft { peer_id: peer_id.to_string() })
