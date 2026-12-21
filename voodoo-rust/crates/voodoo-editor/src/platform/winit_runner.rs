@@ -74,6 +74,7 @@ fn winit_keycode_str(code: KeyCode) -> Option<&'static str> {
         KeyCode::Escape => Some("Escape"),
         KeyCode::ShiftLeft | KeyCode::ShiftRight => Some("ShiftLeft"),
         KeyCode::KeyE => Some("KeyE"),
+        KeyCode::KeyQ => Some("KeyQ"),
         KeyCode::KeyF => Some("KeyF"),
         KeyCode::KeyR => Some("KeyR"),
         _ => None,
@@ -311,7 +312,7 @@ impl ApplicationHandler for WinitAppRunner {
                     let look_active = cursor_was_initialized
                         && (self.orbit_dragging || fps_look)
                         && !app.gizmo.is_dragging();
-                    if look_active && app.controllers.active != CameraControlMode::Ortho2D {
+                    if look_active && (!app.node_canvas.script_running || app.controllers.active != CameraControlMode::Ortho2D) {
                         if app.node_canvas.script_running {
                             app.controllers.orbit.yaw -= delta.x * 0.005;
                             app.controllers.orbit.pitch = (app.controllers.orbit.pitch - delta.y * 0.005).clamp(-1.42, 1.42);
