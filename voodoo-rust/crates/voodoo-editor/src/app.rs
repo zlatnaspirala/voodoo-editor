@@ -3770,6 +3770,33 @@ impl VoodooEditorApp {
         self.project.window_title()
     }
 
+    fn attach_soft_body_to_entity(&mut self, entity: EntityId, settings: SoftBodySettings) {
+        self.scene.transforms.propagate();
+        let Some(mesh) = self.scene.instances.iter()
+            .find(|instance| instance.entity == entity)
+            .map(|instance| instance.mesh)
+        else {
+            self.project.status_message = "XPBD requires a mesh entity.".into();
+            return;
+        };
+        let Some(geometry) = self.mesh_buckets.get(&mesh) else {
+            self.project.status_message = "The selected mesh has no editable geometry data.".into();
+            return;
+        };
+        let world = self.scene.transforms.world(entity).unwrap_or(Mat4::IDENTITY);
+        match self.soft_bodies.attach(entity, mesh, geometry, world, settings.clone()) {
+            Ok(()) => {
+                self.hierarchy.soft_body_settings.insert(entity, settings);
+                self.project.dirty = true;
+                self.has_uncommitted_edit = true;
+                self.project.status_message = "XPBD component attached. Press Play to simulate.".into();
+            }
+            Err(error) => {
+                self.project.status_message = format!("Could not attach XPBD component: {error}");
+            }
+        }
+    }
+
     pub fn new_blank(rhi: &mut dyn RhiDevice) -> Self {
         #[cfg(not(target_arch = "wasm32"))]
         let dedicated_server_status = "Inactive".to_string();
