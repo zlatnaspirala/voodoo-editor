@@ -4677,7 +4677,7 @@ impl VoodooEditorApp {
                             .stick_to_bottom(true)
                             .auto_shrink([false, false])
                             .show(ui, |ui| {
-                                for entry in entries.iter().rev() {
+                                for entry in &entries {
                                     if entry.level.to_level_filter() > self.output_level {
                                         continue;
                                     }
