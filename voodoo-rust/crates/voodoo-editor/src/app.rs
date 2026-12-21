@@ -3069,6 +3069,124 @@ fn spawn_blocking_volumes_document(
     first_slot
 }
 
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+struct EditorAppearanceConfig {
+    theme: String,
+    font: String,
+    font_size: f32,
+    accent_rgb: [u8; 3],
+}
+
+impl Default for EditorAppearanceConfig {
+    fn default() -> Self {
+        Self { theme: "Dark".into(), font: "Proportional".into(), font_size: 14.0, accent_rgb: [90, 125, 185] }
+    }
+}
+
+fn editor_appearance_config_path() -> Option<PathBuf> {
+    #[cfg(target_os = "windows")]
+    let root = std::env::var_os("APPDATA").map(PathBuf::from);
+    #[cfg(target_os = "macos")]
+    let root = std::env::var_os("HOME").map(|home| PathBuf::from(home).join("Library/Application Support"));
+    #[cfg(all(not(target_os = "windows"), not(target_os = "macos"), not(target_arch = "wasm32")))]
+    let root = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")));
+    #[cfg(target_arch = "wasm32")]
+    let root: Option<PathBuf> = None;
+
+    root.map(|path| path.join("voodoo-rust").join("editor-appearance.json"))
+}
+
+fn load_editor_appearance() -> EditorAppearanceConfig {
+    editor_appearance_config_path()
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .and_then(|json| serde_json::from_str(&json).ok())
+        .unwrap_or_default()
+}
+
+fn save_editor_appearance(config: &EditorAppearanceConfig) {
+    let Some(path) = editor_appearance_config_path() else { return; };
+    if let Some(parent) = path.parent() {
+        if std::fs::create_dir_all(parent).is_err() { return; }
+    }
+    if let Ok(json) = serde_json::to_string_pretty(config) {
+        let _ = std::fs::write(path, json);
+    }
+}
+
+fn apply_editor_appearance(
+    ctx: &egui::Context,
+    theme: &str,
+    font: &str,
+    font_size: f32,
+    accent_rgb: [u8; 3],
+) {
+    let mut visuals = match theme {
+        "Light" => egui::Visuals::light(),
+        _ => egui::Visuals::dark(),
+    };
+    let accent = egui::Color32::from_rgb(accent_rgb[0], accent_rgb[1], accent_rgb[2]);
+    let hover = egui::Color32::from_rgb(
+        accent_rgb[0].saturating_mul(3) / 4,
+        accent_rgb[1].saturating_mul(3) / 4,
+        accent_rgb[2].saturating_mul(3) / 4,
+    );
+    let (panel, window, extreme, faint, text) = match theme {
+        "Light" => (
+            egui::Color32::from_rgb(226, 231, 239),
+            egui::Color32::from_rgb(239, 243, 249),
+            egui::Color32::from_rgb(250, 251, 253),
+            egui::Color32::from_rgb(215, 222, 232),
+            egui::Color32::from_rgb(28, 34, 45),
+        ),
+        "Red" => (
+            egui::Color32::from_rgb(34, 23, 28),
+            egui::Color32::from_rgb(43, 27, 33),
+            egui::Color32::from_rgb(17, 13, 17),
+            egui::Color32::from_rgb(52, 31, 38),
+            egui::Color32::from_rgb(245, 229, 232),
+        ),
+        "Sky Blue" => (
+            egui::Color32::from_rgb(20, 34, 49),
+            egui::Color32::from_rgb(25, 43, 62),
+            egui::Color32::from_rgb(11, 20, 31),
+            egui::Color32::from_rgb(31, 53, 74),
+            egui::Color32::from_rgb(225, 240, 250),
+        ),
+        _ => (
+            egui::Color32::from_rgb(21, 24, 31),
+            egui::Color32::from_rgb(24, 27, 35),
+            egui::Color32::from_rgb(14, 16, 22),
+            egui::Color32::from_rgb(30, 35, 45),
+            egui::Color32::from_rgb(232, 236, 244),
+        ),
+    };
+    visuals.panel_fill = panel;
+    visuals.window_fill = window;
+    visuals.extreme_bg_color = extreme;
+    visuals.faint_bg_color = faint;
+    visuals.widgets.inactive.bg_fill = faint;
+    visuals.widgets.hovered.bg_fill = hover;
+    visuals.widgets.active.bg_fill = accent;
+    visuals.selection.bg_fill = accent;
+    visuals.override_text_color = Some(text);
+    ctx.set_visuals(visuals);
+
+    let mut style = (*ctx.style()).clone();
+    let default_style = egui::Style::default();
+    let family = if font == "Monospace" { egui::FontFamily::Monospace } else { egui::FontFamily::Proportional };
+    let size_scale = font_size.clamp(9.0, 32.0) / 14.0;
+    for (text_style, font_id) in style.text_styles.iter_mut() {
+        font_id.family = family.clone();
+        if let Some(default_font) = default_style.text_styles.get(text_style) {
+            font_id.size = default_font.size * size_scale;
+        }
+    }
+    ctx.set_style(style);
+}
+
 pub type AppTickHook = Box<dyn FnMut(&mut VoodooEditorApp, f32)>;
 pub type AppGpuTickHook = Box<dyn FnMut(&mut VoodooEditorApp, &mut dyn RhiDevice, f32)>;
 pub type AppHudHook = Box<dyn FnMut(&mut VoodooEditorApp, &egui::Context)>;
@@ -3121,6 +3239,7 @@ pub struct VoodooEditorApp {
     editor_theme: String,
     editor_font: String,
     editor_font_size: f32,
+    editor_accent_rgb: [u8; 3],
     pub should_exit: bool,
     pub package_output_dir: String,
     pub package_include_assets: bool,
@@ -3855,6 +3974,7 @@ impl VoodooEditorApp {
         let dedicated_server_status =
             "Dedicated server is available in the desktop editor only".to_string();
 
+        let appearance = load_editor_appearance();
         let egui_ctx = egui::Context::default();
         let mut visuals = egui::Visuals::dark();
         visuals.window_fill = egui::Color32::from_rgb(24, 27, 35);
@@ -3922,9 +4042,10 @@ impl VoodooEditorApp {
             show_about_popup: false,
             show_package_popup: false,
             show_customize_editor_popup: false,
-            editor_theme: "Dark".into(),
-            editor_font: "Proportional".into(),
-            editor_font_size: 14.0,
+            editor_theme: appearance.theme.clone(),
+            editor_font: appearance.font.clone(),
+            editor_font_size: appearance.font_size.clamp(9.0, 32.0),
+            editor_accent_rgb: appearance.accent_rgb,
             should_exit: false,
             package_output_dir: "packages".into(),
             package_include_assets: true,
@@ -6441,10 +6562,23 @@ impl VoodooEditorApp {
                         ui.add_space(8.0);
                         ui.horizontal(|ui| {
                             ui.label("Font Size");
-                            if ui.add(egui::Slider::new(&mut self.editor_font_size, 11.0..=20.0).suffix(" px")).changed() {
+                            if ui.add(egui::Slider::new(&mut self.editor_font_size, 9.0..=32.0).suffix(" px")).changed() {
                                 appearance_changed = true;
                             }
                         });
+
+                        ui.add_space(8.0);
+                        ui.horizontal(|ui| {
+                            ui.label("Custom Accent Color");
+                            let mut color = egui::Color32::from_rgb(
+                                self.editor_accent_rgb[0], self.editor_accent_rgb[1], self.editor_accent_rgb[2],
+                            );
+                            if ui.color_edit_button_srgba(&mut color).changed() {
+                                self.editor_accent_rgb = [color.r(), color.g(), color.b()];
+                                appearance_changed = true;
+                            }
+                        });
+                        ui.label("Choose any accent color; it is saved automatically.");
 
                         ui.separator();
                         ui.horizontal(|ui| {
@@ -6452,6 +6586,7 @@ impl VoodooEditorApp {
                                 self.editor_theme = "Dark".into();
                                 self.editor_font = "Proportional".into();
                                 self.editor_font_size = 14.0;
+                                self.editor_accent_rgb = [90, 125, 185];
                                 appearance_changed = true;
                             }
                             if ui.button("Close").clicked() {
@@ -6465,76 +6600,19 @@ impl VoodooEditorApp {
                 self.show_customize_editor_popup = open;
 
                 if appearance_changed {
-                    let mut visuals = match self.editor_theme.as_str() {
-                        "Light" => egui::Visuals::light(),
-                        _ => egui::Visuals::dark(),
-                    };
-                    let (panel, window, extreme, faint, accent, hover, text) =
-                        match self.editor_theme.as_str() {
-                            "Light" => (
-                                egui::Color32::from_rgb(226, 231, 239),
-                                egui::Color32::from_rgb(239, 243, 249),
-                                egui::Color32::from_rgb(250, 251, 253),
-                                egui::Color32::from_rgb(215, 222, 232),
-                                egui::Color32::from_rgb(45, 105, 190),
-                                egui::Color32::from_rgb(205, 220, 242),
-                                egui::Color32::from_rgb(28, 34, 45),
-                            ),
-                            "Red" => (
-                                egui::Color32::from_rgb(34, 23, 28),
-                                egui::Color32::from_rgb(43, 27, 33),
-                                egui::Color32::from_rgb(17, 13, 17),
-                                egui::Color32::from_rgb(52, 31, 38),
-                                egui::Color32::from_rgb(205, 55, 75),
-                                egui::Color32::from_rgb(85, 39, 49),
-                                egui::Color32::from_rgb(245, 229, 232),
-                            ),
-                            "Sky Blue" => (
-                                egui::Color32::from_rgb(20, 34, 49),
-                                egui::Color32::from_rgb(25, 43, 62),
-                                egui::Color32::from_rgb(11, 20, 31),
-                                egui::Color32::from_rgb(31, 53, 74),
-                                egui::Color32::from_rgb(45, 155, 220),
-                                egui::Color32::from_rgb(39, 83, 112),
-                                egui::Color32::from_rgb(225, 240, 250),
-                            ),
-                            _ => (
-                                egui::Color32::from_rgb(21, 24, 31),
-                                egui::Color32::from_rgb(24, 27, 35),
-                                egui::Color32::from_rgb(14, 16, 22),
-                                egui::Color32::from_rgb(30, 35, 45),
-                                egui::Color32::from_rgb(90, 125, 185),
-                                egui::Color32::from_rgb(50, 60, 78),
-                                egui::Color32::from_rgb(232, 236, 244),
-                            ),
-                        };
-                    visuals.panel_fill = panel;
-                    visuals.window_fill = window;
-                    visuals.extreme_bg_color = extreme;
-                    visuals.faint_bg_color = faint;
-                    visuals.widgets.inactive.bg_fill = faint;
-                    visuals.widgets.hovered.bg_fill = hover;
-                    visuals.widgets.active.bg_fill = accent;
-                    visuals.selection.bg_fill = accent;
-                    visuals.override_text_color = Some(text);
-                    ctx.set_visuals(visuals);
-
-                    let mut style = (*ctx.style()).clone();
-                    let default_style = egui::Style::default();
-                    let family = if self.editor_font == "Monospace" {
-                        egui::FontFamily::Monospace
-                    } else {
-                        egui::FontFamily::Proportional
-                    };
-                    let size_scale = self.editor_font_size / 14.0;
-                    for (text_style, font_id) in style.text_styles.iter_mut() {
-                        font_id.family = family.clone();
-                        if let Some(default_font) = default_style.text_styles.get(text_style) {
-                            // Preserve egui's relative heading/body/small-text hierarchy.
-                            font_id.size = default_font.size * size_scale;
-                        }
-                    }
-                    ctx.set_style(style);
+                    apply_editor_appearance(
+                        ctx,
+                        &self.editor_theme,
+                        &self.editor_font,
+                        self.editor_font_size,
+                        self.editor_accent_rgb,
+                    );
+                    save_editor_appearance(&EditorAppearanceConfig {
+                        theme: self.editor_theme.clone(),
+                        font: self.editor_font.clone(),
+                        font_size: self.editor_font_size,
+                        accent_rgb: self.editor_accent_rgb,
+                    });
                 }
             }
 
