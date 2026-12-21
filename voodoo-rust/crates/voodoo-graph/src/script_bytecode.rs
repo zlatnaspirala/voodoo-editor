@@ -352,6 +352,10 @@ pub enum OpCode {
         looping_reg: u16,
         start_position_reg: u16,
     },
+    CinematicPathControl {
+        path_id_reg: u16,
+        action_reg: u16,
+    },
 
     // Render Feature Passes, Lighting, Shadows, Water & PostFX
     AddHZB { enabled_reg: u16 },
