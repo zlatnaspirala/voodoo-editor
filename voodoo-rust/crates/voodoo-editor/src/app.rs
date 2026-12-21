@@ -36,9 +36,10 @@ use voodoo_gltf::{
 };
 use voodoo_graph::{EngineScriptHost, EventKind, ScriptVm};
 use voodoo_net::{NetEmitMask, NetTransport, NetworkSession, ReplicationPacket};
-use voodoo_physics::{BodyDesc, BodyShape, CollisionEvent, MotionType, PhysicsWorld};
+use voodoo_physics::{BodyDesc, BodyShape, CollisionEvent, MotionType, PhysicsWorld, SoftBodyKind, SoftBodySettings};
 use voodoo_render::{CullModeKind, VoodooRenderer};
 use voodoo_rhi::RhiDevice;
+use voodoo_runtime::softbody::SoftBodyRuntimeSystem;
 use std::collections::{HashMap, HashSet};
 #[cfg(target_os = "emscripten")]
 use std::ffi::{c_char, CStr};
@@ -3091,6 +3092,7 @@ pub struct VoodooEditorApp {
     pub mesh_buckets: HashMap<MeshId, GeometryBucket>,
     pub entity_primitives: HashMap<EntityId, SavedPrimitiveKind>,
     pub entity_physics_desc: HashMap<EntityId, BodyDesc>,
+    pub soft_bodies: SoftBodyRuntimeSystem,
     pub net: NetworkSession,
     pub imported_animations: Vec<(AnimationClip, Vec<EntityId>, bool, f32, f32, f32, bool)>,
     pub cinematic_paths: Vec<SavedCinematicPath>,
@@ -3816,6 +3818,7 @@ impl VoodooEditorApp {
             mesh_buckets: HashMap::new(),
             entity_primitives: HashMap::new(),
             entity_physics_desc: HashMap::new(),
+            soft_bodies: SoftBodyRuntimeSystem::default(),
             net: NetworkSession::new(),
             imported_animations: Vec::new(),
             cinematic_paths: Vec::new(),
@@ -4321,6 +4324,9 @@ impl VoodooEditorApp {
             );
         }
         self.scene.update_transforms(dt);
+        if self.node_canvas.script_running {
+            self.soft_bodies.step(dt, &self.scene, &mut self.renderer, rhi);
+        }
 
         // 1b. Emit dirty per-channel deltas for synced network entities
         for (slot_u32, _) in self.net.tracked_slots() {
@@ -4750,8 +4756,26 @@ impl VoodooEditorApp {
                                 ],
                             });
                             ui.separator();
-                            ui.label("Softbody / cloth");
-                            ui.weak("XPBD cloth and softbody simulation are available through SoftBodyMesh examples; editor authoring controls are still being integrated.");
+                            ui.label("XPBD Cloth / Soft Body");
+                            let selected_mesh = self.hierarchy.selected_entity.filter(|entity| {
+                                self.scene.instances.iter().any(|instance| instance.entity == *entity)
+                            });
+                            if let Some(entity) = selected_mesh {
+                                if ui.button("Attach Cloth to Selected Mesh").clicked() {
+                                    let mut settings = SoftBodySettings::default();
+                                    settings.kind = SoftBodyKind::Cloth;
+                                    self.attach_soft_body_to_entity(entity, settings);
+                                    ui.close_menu();
+                                }
+                                if ui.button("Attach Soft Body to Selected Mesh").clicked() {
+                                    let mut settings = SoftBodySettings::default();
+                                    settings.kind = SoftBodyKind::VolumetricGel;
+                                    self.attach_soft_body_to_entity(entity, settings);
+                                    ui.close_menu();
+                                }
+                            } else {
+                                ui.weak("Select a mesh entity in the hierarchy before attaching a simulation.");
+                            }
                             ui.separator();
                             ui.label("Force fields");
                             ui.add_enabled(false, egui::Button::new("Force Field Area · not yet wired to Jolt"));
@@ -5397,6 +5421,15 @@ impl VoodooEditorApp {
                                         &self.hierarchy_hidden_entities,
                                         &self.imported_animations,
                                     );
+                                    for entity in std::mem::take(&mut self.hierarchy.pending_soft_body_updates) {
+                                        if let Some(settings) = self.hierarchy.soft_body_settings.get(&entity).cloned() {
+                                            self.attach_soft_body_to_entity(entity, settings);
+                                        }
+                                    }
+                                    if let Some(entity) = self.hierarchy.pending_remove_soft_body.take() {
+                                        self.hierarchy.soft_body_settings.remove(&entity);
+                                        self.soft_bodies.remove(entity);
+                                    }
 
                                     if let Some(asset_path) = self.hierarchy.pending_open_material_graph.take() {
                                         match self.assets.load_material_document(&asset_path) {
@@ -7210,6 +7243,8 @@ impl VoodooEditorApp {
         self.hierarchy_hidden_entities.clear();
         self.entity_primitives.clear();
         self.entity_physics_desc.clear();
+        self.hierarchy.soft_body_settings.clear();
+        self.soft_bodies = SoftBodyRuntimeSystem::default();
         self.entity_sub_scripts.clear();
         self.entity_compiled_sub_scripts.clear();
         self.entity_sub_script_vms.clear();
@@ -7630,7 +7665,7 @@ impl VoodooEditorApp {
                 material_slots,
                 mesh_slots,
                 physics,
-                soft_body: None,
+                soft_body: self.hierarchy.soft_body_settings.get(&eid).cloned(),
                 vertex_anim: inst_opt.map(|i| i.vertex_anim),
                 sprite: inst_opt.map(|i| i.sprite),
                 parent_name,
@@ -8027,6 +8062,22 @@ impl VoodooEditorApp {
             }
         }
         self.scene.transforms.propagate();
+        for (saved_entity, &entity) in doc.entities.iter().zip(restored_entity_ids.iter()) {
+            if let Some(settings) = saved_entity.soft_body.clone() {
+                let mesh = self.scene.instances.iter()
+                    .find(|instance| instance.entity == entity)
+                    .map(|instance| instance.mesh);
+                if let Some(mesh) = mesh {
+                    if let Some(geometry) = self.mesh_buckets.get(&mesh) {
+                        let world = self.scene.transforms.world(entity).unwrap_or(Mat4::IDENTITY);
+                        match self.soft_bodies.attach(entity, mesh, geometry, world, settings.clone()) {
+                            Ok(()) => { self.hierarchy.soft_body_settings.insert(entity, settings); }
+                            Err(error) => log::warn!("[SoftBody] Could not restore '{}': {error}", saved_entity.name),
+                        }
+                    }
+                }
+            }
+        }
         for saved_animation in &doc.animations {
             let node_entities: Vec<EntityId> = saved_animation.node_entity_indices
                 .iter()
