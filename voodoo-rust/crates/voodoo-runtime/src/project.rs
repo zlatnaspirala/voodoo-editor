@@ -5,6 +5,7 @@ use voodoo_core::{LightData, ReflectionProbeData, SpriteSheetAnim, Transform, Ve
 use voodoo_graph::{NodeGraph, ScriptNodeKind, ScriptVariable};
 use voodoo_gltf::geometry::compute_bounds;
 use voodoo_gltf::{AnimationClip, GeometryBucket, Meshlet64, PackedVertex};
+use voodoo_physics::SoftBodySettings;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub enum CameraPathInterpolation {
@@ -250,6 +251,9 @@ pub struct SavedEntity {
     #[serde(default)]
     pub mesh_slots: Vec<SavedMeshSlot>,
     pub physics: Option<SavedPhysics>,
+    /// Optional XPBD cloth / volumetric soft-body simulation attached to a mesh slot.
+    #[serde(default)]
+    pub soft_body: Option<SoftBodySettings>,
     pub vertex_anim: Option<VertexAnimParams>,
     pub sprite: Option<SpriteSheetAnim>,
     #[serde(default)]
