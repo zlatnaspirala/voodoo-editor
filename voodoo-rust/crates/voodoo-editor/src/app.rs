@@ -5153,6 +5153,53 @@ impl VoodooEditorApp {
                     .show(ctx, |ui| {
                         ui.label("Capture camera poses directly from the editor viewport.");
                         ui.horizontal(|ui| {
+                            let selected_name = self.cinematic_paths.iter()
+                                .find(|asset| asset.id == self.active_cinematic_path_id)
+                                .map(|asset| asset.name.as_str())
+                                .unwrap_or("Unsaved Path");
+                            egui::ComboBox::from_id_salt("cinematic_path_asset")
+                                .selected_text(selected_name)
+                                .show_ui(ui, |ui| {
+                                    let assets: Vec<(u64, String)> = self.cinematic_paths.iter()
+                                        .map(|asset| (asset.id, asset.name.clone())).collect();
+                                    for (id, name) in assets {
+                                        if ui.selectable_label(self.active_cinematic_path_id == id, name).clicked() {
+                                            if let Some(current) = self.cinematic_paths.iter_mut()
+                                                .find(|asset| asset.id == self.active_cinematic_path_id) {
+                                                current.path = self.controllers.cinematic.path.clone();
+                                            }
+                                            if let Some(selected) = self.cinematic_paths.iter()
+                                                .find(|asset| asset.id == id) {
+                                                self.controllers.cinematic.path = selected.path.clone();
+                                            }
+                                            self.active_cinematic_path_id = id;
+                                            self.controllers.cinematic.stop();
+                                            self.project.dirty = true;
+                                            self.has_uncommitted_edit = true;
+                                        }
+                                    }
+                                });
+                            if ui.button("＋ New Asset").clicked() {
+                                if let Some(current) = self.cinematic_paths.iter_mut()
+                                    .find(|asset| asset.id == self.active_cinematic_path_id) {
+                                    current.path = self.controllers.cinematic.path.clone();
+                                }
+                                let id = self.next_cinematic_path_id.max(1);
+                                self.next_cinematic_path_id = id.saturating_add(1);
+                                let name = format!("Cinematic Path {}", id);
+                                self.cinematic_paths.push(SavedCinematicPath::new(
+                                    id,
+                                    name,
+                                    crate::input::CinematicCameraPath::default(),
+                                ));
+                                self.active_cinematic_path_id = id;
+                                self.controllers.cinematic.path = crate::input::CinematicCameraPath::default();
+                                self.controllers.cinematic.stop();
+                                self.project.dirty = true;
+                                self.has_uncommitted_edit = true;
+                            }
+                        });
+                        ui.horizontal(|ui| {
                             if ui.button("＋ Add Current Camera").clicked() {
                                 self.controllers.cinematic.add_current_pose(
                                     self.scene.camera.position,
