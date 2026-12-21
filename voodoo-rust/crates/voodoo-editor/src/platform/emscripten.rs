@@ -63,7 +63,7 @@ extern "C" fn on_mouse_move(
     let look_active = cursor_was_initialized
         && (state.orbit_dragging || fps_look)
         && !state.app.gizmo.is_dragging();
-    if look_active && state.app.controllers.active != CameraControlMode::Ortho2D {
+    if look_active && (!state.app.node_canvas.script_running || state.app.controllers.active != CameraControlMode::Ortho2D) {
         if state.app.node_canvas.script_running {
             state.app.controllers.orbit.yaw -= delta.x * 0.005;
             state.app.controllers.orbit.pitch = (state.app.controllers.orbit.pitch - delta.y * 0.005).clamp(-1.42, 1.42);
