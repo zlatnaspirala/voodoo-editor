@@ -4848,6 +4848,7 @@ impl VoodooEditorApp {
                                 if ui.button("Attach Cloth to Selected Mesh").clicked() {
                                     let mut settings = SoftBodySettings::default();
                                     settings.kind = SoftBodyKind::Cloth;
+                                    settings.pin_top_corners = true;
                                     self.attach_soft_body_to_entity(entity, settings);
                                     ui.close_menu();
                                 }
@@ -7937,6 +7938,8 @@ impl VoodooEditorApp {
         self.hierarchy_hidden_entities.clear();
         self.entity_primitives.clear();
         self.entity_physics_desc.clear();
+        self.hierarchy.soft_body_settings.clear();
+        self.soft_bodies = SoftBodyRuntimeSystem::default();
         self.entity_sub_scripts.clear();
         self.entity_compiled_sub_scripts.clear();
         self.entity_sub_script_vms.clear();
