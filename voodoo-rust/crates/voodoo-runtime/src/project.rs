@@ -309,13 +309,33 @@ fn default_animation_speed() -> f32 {
     1.0
 }
 
+/// A reusable cinematic camera path stored as a project asset.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SavedCinematicPath {
+    /// Stable project-local identifier referenced by visual scripts.
+    pub id: u64,
+    pub name: String,
+    #[serde(default)]
+    pub path: CinematicCameraPath,
+}
+
+impl SavedCinematicPath {
+    pub fn new(id: u64, name: impl Into<String>, path: CinematicCameraPath) -> Self {
+        Self { id, name: name.into(), path }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SavedProjectFile {
     pub version: u32,
     pub project_name: String,
     pub camera_mode: u8,
+    /// Legacy single-path field retained for loading older project files.
     #[serde(default)]
     pub cinematic_path: CinematicCameraPath,
+    /// Reusable cinematic path assets. VM nodes reference these by stable ID.
+    #[serde(default)]
+    pub cinematic_paths: Vec<SavedCinematicPath>,
     pub camera_yaw: f32,
     pub camera_pitch: f32,
     pub camera_dist: f32,
@@ -347,7 +367,19 @@ pub struct SavedProjectFile {
 impl SavedProjectFile {
     /// Decode a project document while preserving the established on-disk JSON schema.
     pub fn from_json(json: &str) -> Result<Self, String> {
-        serde_json::from_str(json).map_err(|error| format!("Invalid Voodoo project JSON: {error}"))
+        let mut project: Self = serde_json::from_str(json)
+            .map_err(|error| format!("Invalid Voodoo project JSON: {error}"))?;
+        // Migrate the historical single camera path into the asset collection.
+        // Keep the legacy field populated as well so older editor/runtime builds
+        // can still read projects saved by newer versions.
+        if project.cinematic_paths.is_empty() && !project.cinematic_path.keyframes.is_empty() {
+            project.cinematic_paths.push(SavedCinematicPath::new(
+                1,
+                "Cinematic Path",
+                project.cinematic_path.clone(),
+            ));
+        }
+        Ok(project)
     }
 
     /// Encode a project document using the established on-disk JSON schema.
