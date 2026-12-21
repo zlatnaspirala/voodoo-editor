@@ -1065,7 +1065,8 @@ impl ScriptVm {
                     host.control_animation(&clip_name, &action, speed, looping, start_position);
                 }
                 OpCode::CinematicPathControl { path_id_reg, action_reg } => {
-                    let path_id = self.registers[*path_id_reg as usize].as_usize() as u64;
+                    let path_id = self.registers[*path_id_reg as usize]
+                        .as_str().trim().parse::<u64>().unwrap_or(0);
                     let action = self.registers[*action_reg as usize].as_str();
                     host.control_cinematic_path(path_id, &action);
                 }
