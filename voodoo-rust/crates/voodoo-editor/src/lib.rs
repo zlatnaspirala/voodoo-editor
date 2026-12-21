@@ -11,6 +11,7 @@ pub mod project;
 pub mod ui;
 
 pub fn run_desktop_or_web() {
+    let _ = voodoo_core::logging::init();
     #[cfg(target_os = "emscripten")]
     platform::emscripten::run_with_setup(|rhi| VoodooEditorApp::new(rhi));
 
@@ -22,6 +23,7 @@ pub fn run_example<F>(title: &'static str, setup: F)
 where
     F: FnOnce(&mut dyn RhiDevice) -> VoodooEditorApp + 'static,
 {
+    let _ = voodoo_core::logging::init();
     #[cfg(target_os = "emscripten")]
     {
         let _ = title;
