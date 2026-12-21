@@ -657,11 +657,23 @@ impl SubScriptWindowState {
                                 ),
                             },
                             1 => {
-                                let radius = 0.75;
-                                let half_height = 0.9;
-                                BodyShape::ConvexHull {
-                                    points: cylinder_convex_points(radius, half_height),
-                                    max_convex_radius: 0.05,
+                                if let Some((vertices, _)) =
+                                    collect_subtree_triangle_mesh(scene, target_eid, mesh_buckets)
+                                {
+                                    desc.motion = if desc.motion == MotionType::Static {
+                                        MotionType::Dynamic
+                                    } else {
+                                        desc.motion
+                                    };
+                                    BodyShape::ConvexHull {
+                                        points: vertices,
+                                        max_convex_radius: 0.05,
+                                    }
+                                } else {
+                                    self.controller_notice = Some(
+                                        "Convex Hull requires mesh geometry on this entity or its children.".into()
+                                    );
+                                    desc.shape.clone()
                                 }
                             }
                             2 => BodyShape::Sphere {
@@ -1444,21 +1456,41 @@ impl SubScriptWindowState {
                         }
                     }
                     BodyShape::ConvexHull { points, .. } => {
-                        let max_y = points.iter().map(|p| p[1]).fold(f32::NEG_INFINITY, f32::max).max(0.2);
-                        let max_r = points.iter().map(|p| (p[0] * p[0] + p[2] * p[2]).sqrt()).fold(0.0_f32, f32::max).max(0.2);
-                        let segs = 16;
-                        for i in 0..segs {
-                            let a1 = (i as f32 / segs as f32) * std::f32::consts::TAU;
-                            let a2 = ((i + 1) as f32 / segs as f32) * std::f32::consts::TAU;
-                            let t1 = transform_point(Vec3::new(max_r * a1.cos(), max_y, max_r * a1.sin()));
-                            let t2 = transform_point(Vec3::new(max_r * a2.cos(), max_y, max_r * a2.sin()));
-                            let b1 = transform_point(Vec3::new(max_r * a1.cos(), -max_y, max_r * a1.sin()));
-                            let b2 = transform_point(Vec3::new(max_r * a2.cos(), -max_y, max_r * a2.sin()));
-                            painter.line_segment([project(t1).0, project(t2).0], coll_stroke);
-                            painter.line_segment([project(b1).0, project(b2).0], coll_stroke);
-                            if i % 4 == 0 {
-                                painter.line_segment([project(t1).0, project(b1).0], coll_stroke);
+                        // Draw the actual projected convex silhouette from the same
+                        // source vertices sent to Jolt; never substitute a cylinder.
+                        let mut projected = points.iter()
+                            .map(|point| project(transform_point(Vec3::from_array(*point))).0)
+                            .collect::<Vec<_>>();
+                        projected.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)));
+                        projected.dedup_by(|a, b| (a.x - b.x).abs() < 0.25 && (a.y - b.y).abs() < 0.25);
+                        if projected.len() >= 3 {
+                            let cross = |o: Pos2, a: Pos2, b: Pos2| {
+                                (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x)
+                            };
+                            let mut hull = Vec::with_capacity(projected.len() * 2);
+                            for &point in &projected {
+                                while hull.len() >= 2
+                                    && cross(hull[hull.len() - 2], hull[hull.len() - 1], point) <= 0.0
+                                {
+                                    hull.pop();
+                                }
+                                hull.push(point);
                             }
+                            let lower_len = hull.len();
+                            for &point in projected.iter().rev().skip(1) {
+                                while hull.len() > lower_len
+                                    && cross(hull[hull.len() - 2], hull[hull.len() - 1], point) <= 0.0
+                                {
+                                    hull.pop();
+                                }
+                                hull.push(point);
+                            }
+                            if hull.len() > 1 { hull.pop(); }
+                            if hull.len() >= 3 {
+                                painter.add(Shape::closed_line(hull, coll_stroke));
+                            }
+                        } else if let Some(point) = projected.first() {
+                            painter.circle_filled(*point, 3.0, coll_stroke.color);
                         }
                     }
                     BodyShape::TriangleMesh { vertices, indices } => {
