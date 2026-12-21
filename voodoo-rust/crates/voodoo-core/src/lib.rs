@@ -1,6 +1,7 @@
 pub mod bounds;
 pub mod id;
 pub mod kinematic;
+pub mod logging;
 pub mod scene;
 pub mod splat;
 pub mod transform;
