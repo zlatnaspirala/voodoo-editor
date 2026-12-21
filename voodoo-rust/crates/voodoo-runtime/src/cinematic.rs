@@ -112,3 +112,49 @@ fn catmull_rom(p0: Vec3, p1: Vec3, p2: Vec3, p3: Vec3, t: f32) -> Vec3 {
         + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t2
         + (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t3)
 }
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::project::{CameraPathKeyframe, CinematicCameraPath};
+
+    fn test_path() -> SavedCinematicPath {
+        SavedCinematicPath::new(7, "Test", CinematicCameraPath {
+            keyframes: vec![
+                CameraPathKeyframe { position: [0.0, 0.0, 0.0], look_at: [0.0, 0.0, 1.0], fov_deg: 60.0 },
+                CameraPathKeyframe { position: [10.0, 0.0, 0.0], look_at: [10.0, 0.0, 1.0], fov_deg: 90.0 },
+            ],
+            duration_sec: 2.0,
+            interpolation: CameraPathInterpolation::Linear,
+            loop_mode: CameraPathLoopMode::Once,
+        })
+    }
+
+    #[test]
+    fn playback_samples_and_finishes_path() {
+        let paths = vec![test_path()];
+        let mut playback = RuntimeCinematicPlayback::default();
+        assert!(playback.control(&paths, 7, "Play"));
+        let pose = playback.update(&paths, 1.0).expect("playing path should produce a pose");
+        assert!((pose.position.x - 5.0).abs() < 0.001);
+        assert!((pose.fov_deg - 75.0).abs() < 0.001);
+        let end = playback.update(&paths, 1.0).expect("final frame should produce endpoint");
+        assert!((end.position.x - 10.0).abs() < 0.001);
+        assert!(!playback.is_playing());
+        assert!(playback.update(&paths, 0.1).is_none());
+    }
+
+    #[test]
+    fn playback_pause_and_resume_preserve_progress() {
+        let paths = vec![test_path()];
+        let mut playback = RuntimeCinematicPlayback::default();
+        assert!(playback.control(&paths, 7, "Play"));
+        let first = playback.update(&paths, 0.5).expect("first sample");
+        assert!(playback.control(&paths, 7, "Pause"));
+        assert!(playback.update(&paths, 1.0).is_none());
+        assert!(playback.control(&paths, 7, "Resume"));
+        let second = playback.update(&paths, 0.5).expect("resumed sample");
+        assert!(second.position.x > first.position.x);
+    }
+}
