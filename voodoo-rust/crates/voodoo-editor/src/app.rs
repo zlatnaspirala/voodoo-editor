@@ -4657,7 +4657,8 @@ impl VoodooEditorApp {
                             if ui.button("Copy All").clicked() {
                                 let text = voodoo_core::logging::snapshot()
                                     .iter()
-                                    .map(|entry| format!("[{}] [{}] {}",
+                                    .map(|entry| format!("[{}.{:03}] [{}] [{}] {}",
+                                        entry.timestamp_ms / 1000, entry.timestamp_ms % 1000,
                                         entry.level, entry.target, entry.message))
                                     .collect::<Vec<_>>()
                                     .join("\n");
@@ -4680,7 +4681,8 @@ impl VoodooEditorApp {
                                     if entry.level.to_level_filter() > self.output_level {
                                         continue;
                                     }
-                                    let line = format!("[{}] [{}] {}",
+                                    let line = format!("[{}.{:03}] [{}] [{}] {}",
+                                        entry.timestamp_ms / 1000, entry.timestamp_ms % 1000,
                                         entry.level, entry.target, entry.message);
                                     if !self.output_search.is_empty()
                                         && !line.to_lowercase().contains(&self.output_search.to_lowercase())
