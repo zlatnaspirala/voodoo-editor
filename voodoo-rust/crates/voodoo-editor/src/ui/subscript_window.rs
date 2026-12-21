@@ -29,6 +29,52 @@ pub fn cylinder_convex_points(radius: f32, half_height: f32) -> Vec<[f32; 3]> {
     points
 }
 
+
+/// Collect all mesh triangles in an entity subtree into the selected entity's
+/// local space. Static triangle-mesh colliders must use the same transform space
+/// as the BodyDesc transform supplied to PhysicsWorld.
+fn collect_subtree_triangle_mesh(
+    scene: &Scene,
+    root: EntityId,
+    mesh_buckets: &HashMap<MeshId, GeometryBucket>,
+) -> Option<(Vec<[f32; 3]>, Vec<u32>)> {
+    let mut entities = vec![root];
+    let mut cursor = 0;
+    while cursor < entities.len() {
+        let parent = entities[cursor];
+        entities.extend(scene.children_of(parent));
+        cursor += 1;
+    }
+
+    let root_world = scene.transforms.world(root).unwrap_or(Mat4::IDENTITY);
+    let root_inverse = root_world.inverse();
+    let mut vertices = Vec::new();
+    let mut indices = Vec::new();
+
+    for instance in scene.instances.iter().filter(|instance| entities.contains(&instance.entity)) {
+        let Some(geometry) = mesh_buckets.get(&instance.mesh) else { continue };
+        let Some(lod_indices) = geometry.lod_indices.first() else { continue };
+        let world = scene.transforms.world(instance.entity).unwrap_or(Mat4::IDENTITY);
+        let to_root = root_inverse * world;
+        let base = u32::try_from(vertices.len()).ok()?;
+        vertices.extend(geometry.vertices.iter().map(|vertex| {
+            to_root.transform_point3(Vec3::from_array(vertex.position)).to_array()
+        }));
+        for &index in lod_indices {
+            if index as usize >= geometry.vertices.len() {
+                continue;
+            }
+            indices.push(base.checked_add(index)?);
+        }
+    }
+
+    if vertices.len() < 3 || indices.len() < 3 {
+        None
+    } else {
+        Some((vertices, indices))
+    }
+}
+
 pub struct SubScriptWindowState {
     pub is_open: bool,
     pub is_maximized: bool,
@@ -245,7 +291,7 @@ impl SubScriptWindowState {
                             left.set_min_size(Vec2::new(left_width, panel_height));
                             self.draw_left_hierarchy(
                                 left, root_eid, root_name, scene, physics, entity_physics_desc,
-                                controllers,
+                                mesh_buckets, controllers,
                                 sub_scripts.get(&root_eid).map(|ss| ss.is_controller).unwrap_or(false),
                             );
                         },
@@ -382,6 +428,7 @@ impl SubScriptWindowState {
         scene: &mut Scene,
         physics: &mut PhysicsWorld,
         entity_physics_desc: &mut HashMap<EntityId, BodyDesc>,
+        mesh_buckets: &HashMap<MeshId, GeometryBucket>,
         controllers: &mut crate::input::ControllerRuntime,
         is_controller: bool,
     ) {
@@ -544,15 +591,19 @@ impl SubScriptWindowState {
             {
                 if has_physics && !prev_has_physics {
                     let tr = scene.transforms.local(target_eid).unwrap_or_default();
+                    // Imported mesh objects (ramps, platforms, environment pieces)
+                    // should collide against their real triangles by default. Triangle
+                    // meshes are static; use Convex Hull for moving mesh-shaped bodies.
+                    let mesh_shape = collect_subtree_triangle_mesh(scene, target_eid, mesh_buckets)
+                        .map(|(vertices, indices)| BodyShape::TriangleMesh { vertices, indices });
+                    let is_mesh = mesh_shape.is_some();
                     let desc = BodyDesc {
-                        shape: BodyShape::Box {
-                            half_extents: Vec3::new(
-                                0.75,
-                                0.75,
-                                0.75,
-                            ),
-                        },
-                        motion: if is_root {
+                        shape: mesh_shape.unwrap_or(BodyShape::Box {
+                            half_extents: Vec3::new(0.75, 0.75, 0.75),
+                        }),
+                        motion: if is_mesh {
+                            MotionType::Static
+                        } else if is_root {
                             MotionType::Dynamic
                         } else {
                             MotionType::Kinematic
@@ -575,13 +626,13 @@ impl SubScriptWindowState {
                     // Shape choice: Box/Cube, Cylinder, Sphere
                     let mut shape_choice = match &desc.shape {
                         BodyShape::Box { .. } => 0,
-                        BodyShape::ConvexHull { .. } => 1, // Cylinder
+                        BodyShape::ConvexHull { .. } => 1, // Convex Hull (cylinder preset)
                         BodyShape::Sphere { .. } => 2,
                         BodyShape::Plane { .. } => 3,
-                        BodyShape::TriangleMesh { .. } => 0,
+                        BodyShape::TriangleMesh { .. } => 4,
                     };
 
-                    let shape_labels = ["Cube / Box", "Cylinder", "Sphere", "Plane"];
+                    let shape_labels = ["Cube / Box", "Convex Hull", "Sphere", "Plane", "Mesh (Static)"];
                     let mut shape_changed = false;
                     ui.horizontal(|ui| {
                         ui.label("Shape:");
@@ -606,11 +657,23 @@ impl SubScriptWindowState {
                                 ),
                             },
                             1 => {
-                                let radius = 0.75;
-                                let half_height = 0.9;
-                                BodyShape::ConvexHull {
-                                    points: cylinder_convex_points(radius, half_height),
-                                    max_convex_radius: 0.05,
+                                if let Some((vertices, _)) =
+                                    collect_subtree_triangle_mesh(scene, target_eid, mesh_buckets)
+                                {
+                                    desc.motion = if desc.motion == MotionType::Static {
+                                        MotionType::Dynamic
+                                    } else {
+                                        desc.motion
+                                    };
+                                    BodyShape::ConvexHull {
+                                        points: vertices,
+                                        max_convex_radius: 0.05,
+                                    }
+                                } else {
+                                    self.controller_notice = Some(
+                                        "Convex Hull requires mesh geometry on this entity or its children.".into()
+                                    );
+                                    desc.shape.clone()
                                 }
                             }
                             2 => BodyShape::Sphere {
@@ -620,6 +683,19 @@ impl SubScriptWindowState {
                                 desc.motion = MotionType::Static;
                                 BodyShape::Plane {
                                     half_extents: glam::Vec2::splat(5.0),
+                                }
+                            }
+                            4 => {
+                                if let Some((vertices, indices)) =
+                                    collect_subtree_triangle_mesh(scene, target_eid, mesh_buckets)
+                                {
+                                    desc.motion = MotionType::Static;
+                                    BodyShape::TriangleMesh { vertices, indices }
+                                } else {
+                                    self.controller_notice = Some(
+                                        "No mesh geometry found on this entity or its children.".into()
+                                    );
+                                    desc.shape.clone()
                                 }
                             }
                             _ => desc.shape.clone(),
@@ -1380,21 +1456,54 @@ impl SubScriptWindowState {
                         }
                     }
                     BodyShape::ConvexHull { points, .. } => {
-                        let max_y = points.iter().map(|p| p[1]).fold(f32::NEG_INFINITY, f32::max).max(0.2);
-                        let max_r = points.iter().map(|p| (p[0] * p[0] + p[2] * p[2]).sqrt()).fold(0.0_f32, f32::max).max(0.2);
-                        let segs = 16;
-                        for i in 0..segs {
-                            let a1 = (i as f32 / segs as f32) * std::f32::consts::TAU;
-                            let a2 = ((i + 1) as f32 / segs as f32) * std::f32::consts::TAU;
-                            let t1 = transform_point(Vec3::new(max_r * a1.cos(), max_y, max_r * a1.sin()));
-                            let t2 = transform_point(Vec3::new(max_r * a2.cos(), max_y, max_r * a2.sin()));
-                            let b1 = transform_point(Vec3::new(max_r * a1.cos(), -max_y, max_r * a1.sin()));
-                            let b2 = transform_point(Vec3::new(max_r * a2.cos(), -max_y, max_r * a2.sin()));
-                            painter.line_segment([project(t1).0, project(t2).0], coll_stroke);
-                            painter.line_segment([project(b1).0, project(b2).0], coll_stroke);
-                            if i % 4 == 0 {
-                                painter.line_segment([project(t1).0, project(b1).0], coll_stroke);
+                        // Draw the actual projected convex silhouette from the same
+                        // source vertices sent to Jolt; never substitute a cylinder.
+                        let mut projected = points.iter()
+                            .map(|point| project(transform_point(Vec3::from_array(*point))).0)
+                            .collect::<Vec<_>>();
+                        projected.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)));
+                        projected.dedup_by(|a, b| (a.x - b.x).abs() < 0.25 && (a.y - b.y).abs() < 0.25);
+                        if projected.len() >= 3 {
+                            let cross = |o: Pos2, a: Pos2, b: Pos2| {
+                                (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x)
+                            };
+                            let mut hull = Vec::with_capacity(projected.len() * 2);
+                            for &point in &projected {
+                                while hull.len() >= 2
+                                    && cross(hull[hull.len() - 2], hull[hull.len() - 1], point) <= 0.0
+                                {
+                                    hull.pop();
+                                }
+                                hull.push(point);
                             }
+                            let lower_len = hull.len();
+                            for &point in projected.iter().rev().skip(1) {
+                                while hull.len() > lower_len
+                                    && cross(hull[hull.len() - 2], hull[hull.len() - 1], point) <= 0.0
+                                {
+                                    hull.pop();
+                                }
+                                hull.push(point);
+                            }
+                            if hull.len() > 1 { hull.pop(); }
+                            if hull.len() >= 3 {
+                                painter.add(Shape::closed_line(hull, coll_stroke));
+                            }
+                        } else if let Some(point) = projected.first() {
+                            painter.circle_filled(*point, 3.0, coll_stroke.color);
+                        }
+                    }
+                    BodyShape::TriangleMesh { vertices, indices } => {
+                        for triangle in indices.chunks_exact(3) {
+                            let Some(&a) = vertices.get(triangle[0] as usize) else { continue };
+                            let Some(&b) = vertices.get(triangle[1] as usize) else { continue };
+                            let Some(&c) = vertices.get(triangle[2] as usize) else { continue };
+                            let points = [transform_point(Vec3::from_array(a)),
+                                          transform_point(Vec3::from_array(b)),
+                                          transform_point(Vec3::from_array(c))];
+                            painter.line_segment([project(points[0]).0, project(points[1]).0], coll_stroke);
+                            painter.line_segment([project(points[1]).0, project(points[2]).0], coll_stroke);
+                            painter.line_segment([project(points[2]).0, project(points[0]).0], coll_stroke);
                         }
                     }
                     BodyShape::Sphere { radius } => {

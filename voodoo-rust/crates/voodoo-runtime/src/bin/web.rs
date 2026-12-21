@@ -24,6 +24,7 @@ mod web {
     use voodoo_runtime::animation::RuntimeAnimation;
     use voodoo_runtime::cinematic::RuntimeCinematicPlayback;
     use voodoo_runtime::orbit_camera::OrbitCameraController;
+    use voodoo_runtime::softbody::SoftBodyRuntimeSystem;
     use voodoo_runtime::project::{SavedCinematicPath, SavedMaterial, SavedPrimitiveKind, SavedProjectFile};
 
     unsafe extern "C" {
@@ -334,7 +335,7 @@ mod web {
     fn load_project(
         rhi: &mut dyn RhiDevice,
         renderer: &mut VoodooRenderer,
-    ) -> Result<(Scene, u8, CompiledProgram, HashMap<EntityId, CompiledProgram>, OrbitCameraController, Vec<RuntimeAnimation>, Vec<SavedCinematicPath>), String> {
+    ) -> Result<(Scene, u8, CompiledProgram, HashMap<EntityId, CompiledProgram>, SoftBodyRuntimeSystem, OrbitCameraController, Vec<RuntimeAnimation>, Vec<SavedCinematicPath>), String> {
         let json = std::fs::read_to_string(PROJECT_PATH)
             .map_err(|error| format!("Could not read packaged project {PROJECT_PATH}: {error}"))?;
         let doc = SavedProjectFile::from_json(&json)?;
@@ -369,6 +370,7 @@ mod web {
         let mut entities_by_name = HashMap::new();
         let mut saved_entity_ids = Vec::with_capacity(doc.entities.len());
         let mut entity_sub_scripts = HashMap::new();
+        let mut soft_bodies = SoftBodyRuntimeSystem::default();
 
         for saved in &doc.entities {
             let entity = if saved.primitive == SavedPrimitiveKind::PlanarWater {
@@ -487,6 +489,19 @@ mod web {
             }
         }
         scene.transforms.propagate();
+        for (saved, entity) in doc.entities.iter().zip(saved_entity_ids.iter().copied()) {
+            let Some(settings) = saved.soft_body.clone() else { continue };
+            let Some(slot) = saved.mesh_slots.first() else {
+                log::warn!("[SoftBody] Saved component on '{}' has no mesh slot; skipping", saved.name);
+                continue;
+            };
+            let Some(&mesh) = uploaded_meshes.get(&slot.geometry_index) else { continue };
+            let Some(geometry) = buckets.get(slot.geometry_index) else { continue };
+            let world = scene.transforms.world(entity).unwrap_or(Mat4::IDENTITY);
+            if let Err(error) = soft_bodies.attach(entity, mesh, geometry, world, settings) {
+                log::warn!("[SoftBody] Could not restore '{}' in Web runtime: {error}", saved.name);
+            }
+        }
 
         let mut runtime_animations = Vec::with_capacity(doc.animations.len());
         for saved_animation in &doc.animations {
@@ -534,7 +549,7 @@ mod web {
         renderer.settings.bloom_strength = doc.render.bloom_strength;
         renderer.settings.motion_blur_strength = doc.render.motion_blur_strength;
         renderer.settings.exposure = doc.render.exposure;
-        Ok((scene, doc.camera_mode, script, entity_sub_scripts, orbit, runtime_animations, cinematic_paths))
+        Ok((scene, doc.camera_mode, script, entity_sub_scripts, soft_bodies, orbit, runtime_animations, cinematic_paths))
     }
 
     struct RuntimeScriptHost<'a> {
@@ -1230,6 +1245,7 @@ mod web {
         rhi: EmdawnRhiDevice,
         renderer: VoodooRenderer,
         scene: Scene,
+        soft_bodies: SoftBodyRuntimeSystem,
         animations: Vec<RuntimeAnimation>,
         cinematic_paths: Vec<SavedCinematicPath>,
         cinematic_playback: RuntimeCinematicPlayback,
@@ -1337,6 +1353,7 @@ mod web {
             animation.update(animation_time, &mut state.scene.transforms);
         }
         state.scene.transforms.propagate();
+        state.soft_bodies.step(dt, &state.scene, &mut state.renderer, &mut state.rhi);
 
         let forward = state.scene.camera.forward.normalize_or_zero();
         if state.camera_mode == 1 {
@@ -1440,7 +1457,7 @@ mod web {
             EmdawnRhiDevice::new("#canvas", 1280, 720).expect("initialize Voodoo Emscripten RHI");
         let (width, height) = rhi.surface_size();
         let mut renderer = VoodooRenderer::new(&mut rhi);
-        let (scene, camera_mode, script, entity_sub_scripts, orbit, animations, cinematic_paths) = match load_project(&mut rhi, &mut renderer) {
+        let (scene, camera_mode, script, entity_sub_scripts, soft_bodies, orbit, animations, cinematic_paths) = match load_project(&mut rhi, &mut renderer) {
             Ok(project) => project,
             Err(error) => {
                 panic!("Voodoo Runtime project startup failed: {error}");
@@ -1452,6 +1469,7 @@ mod web {
             rhi,
             renderer,
             scene,
+            soft_bodies,
             animations,
             cinematic_playback: RuntimeCinematicPlayback::default(),
             cinematic_paths,

@@ -57,14 +57,19 @@ extern "C" fn on_mouse_move(
     state.cursor = pos;
     let cursor_was_initialized = state.cursor_initialized;
     state.cursor_initialized = true;
-    let fps_look = state.app.controllers.active == CameraControlMode::FirstPerson
+    let fps_look = state.app.node_canvas.script_running
+        && state.app.controllers.active == CameraControlMode::FirstPerson
         && !state.app.is_pointer_over_ui();
     let look_active = cursor_was_initialized
         && (state.orbit_dragging || fps_look)
         && !state.app.gizmo.is_dragging();
-    if look_active && state.app.controllers.active != CameraControlMode::Ortho2D {
-        state.app.controllers.orbit.yaw -= delta.x * 0.005;
-        state.app.controllers.orbit.pitch = (state.app.controllers.orbit.pitch - delta.y * 0.005).clamp(-1.42, 1.42);
+    if look_active && (!state.app.node_canvas.script_running || state.app.controllers.active != CameraControlMode::Ortho2D) {
+        if state.app.node_canvas.script_running {
+            state.app.controllers.orbit.yaw -= delta.x * 0.005;
+            state.app.controllers.orbit.pitch = (state.app.controllers.orbit.pitch - delta.y * 0.005).clamp(-1.42, 1.42);
+        } else if state.orbit_dragging {
+            state.app.editor_camera.look_by(delta);
+        }
     }
     state.events.push(egui::Event::PointerMoved(pos));
     0
@@ -116,10 +121,15 @@ extern "C" fn on_wheel(
         modifiers: egui::Modifiers::default(),
     });
     if !state.app.is_pointer_over_ui() {
-        if state.app.controllers.active == CameraControlMode::Ortho2D {
-            state.app.controllers.ortho_height = (state.app.controllers.ortho_height - dy).clamp(4.0, 40.0);
+        if state.app.node_canvas.script_running {
+            if state.app.controllers.active == CameraControlMode::Ortho2D {
+                state.app.controllers.ortho_height = (state.app.controllers.ortho_height - dy).clamp(4.0, 40.0);
+            } else {
+                state.app.controllers.orbit.distance = (state.app.controllers.orbit.distance - dy).clamp(3.0, 60.0);
+            }
         } else {
-            state.app.controllers.orbit.distance = (state.app.controllers.orbit.distance - dy).clamp(3.0, 60.0);
+            state.app.editor_camera.move_speed =
+                (state.app.editor_camera.move_speed * (dy * 0.08).exp()).clamp(0.5, 100.0);
         }
     }
     0
