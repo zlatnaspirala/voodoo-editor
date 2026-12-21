@@ -4115,7 +4115,15 @@ impl VoodooEditorApp {
             tick_hook: None,
             gpu_tick_hook: None,
             hud_hook: None,
-        }
+        };
+        apply_editor_appearance(
+            &app.egui_ctx,
+            &app.editor_theme,
+            &app.editor_font,
+            app.editor_font_size,
+            app.editor_accent_rgb,
+        );
+        app
     }
 
     pub fn new(rhi: &mut dyn RhiDevice) -> Self {
