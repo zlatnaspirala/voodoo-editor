@@ -3112,6 +3112,9 @@ pub struct VoodooEditorApp {
     pub show_node_canvas: bool,
     node_canvas_panel_height: f32,
     pub show_assets_panel: bool,
+    output_panel_open: bool,
+    output_search: String,
+    output_level: log::LevelFilter,
     pub show_about_popup: bool,
     pub show_package_popup: bool,
     show_customize_editor_popup: bool,
@@ -3913,6 +3916,9 @@ impl VoodooEditorApp {
             show_node_canvas: true,
             node_canvas_panel_height: 285.0,
             show_assets_panel: true,
+            output_panel_open: true,
+            output_search: String::new(),
+            output_level: log::LevelFilter::Trace,
             show_about_popup: false,
             show_package_popup: false,
             show_customize_editor_popup: false,
@@ -4624,9 +4630,79 @@ impl VoodooEditorApp {
                 }
             }
 
+            if self.output_panel_open {
+                egui::TopBottomPanel::bottom("output_panel")
+                    .resizable(true)
+                    .default_height(190.0)
+                    .min_height(90.0)
+                    .show(ctx, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.strong("Output");
+                            ui.separator();
+                            for (label, level) in [
+                                ("All", log::LevelFilter::Trace),
+                                ("Errors", log::LevelFilter::Error),
+                                ("Warnings", log::LevelFilter::Warn),
+                                ("Info", log::LevelFilter::Info),
+                                ("Debug", log::LevelFilter::Debug),
+                            ] {
+                                ui.selectable_value(&mut self.output_level, level, label);
+                            }
+                            ui.separator();
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.output_search)
+                                    .hint_text("Search logs…")
+                                    .desired_width(180.0),
+                            );
+                            if ui.button("Copy All").clicked() {
+                                let text = voodoo_core::logging::snapshot()
+                                    .iter()
+                                    .map(|entry| format!("[{}] [{}] {}",
+                                        entry.level, entry.target, entry.message))
+                                    .collect::<Vec<_>>()
+                                    .join("\n");
+                                ctx.copy_text(text);
+                            }
+                            if ui.button("Clear").clicked() {
+                                voodoo_core::logging::clear();
+                            }
+                            if ui.button("Hide").clicked() {
+                                self.output_panel_open = false;
+                            }
+                        });
+                        ui.separator();
+                        let entries = voodoo_core::logging::snapshot();
+                        egui::ScrollArea::vertical()
+                            .stick_to_bottom(true)
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| {
+                                for entry in entries.iter().rev() {
+                                    if entry.level.to_level_filter() > self.output_level {
+                                        continue;
+                                    }
+                                    let line = format!("[{}] [{}] {}",
+                                        entry.level, entry.target, entry.message);
+                                    if !self.output_search.is_empty()
+                                        && !line.to_lowercase().contains(&self.output_search.to_lowercase())
+                                    {
+                                        continue;
+                                    }
+                                    let color = match entry.level {
+                                        log::Level::Error => egui::Color32::from_rgb(255, 105, 105),
+                                        log::Level::Warn => egui::Color32::from_rgb(255, 190, 90),
+                                        log::Level::Info => egui::Color32::from_rgb(150, 205, 255),
+                                        _ => ui.visuals().text_color(),
+                                    };
+                                    ui.colored_label(color, line);
+                                }
+                            });
+                    });
+            }
+
             egui::TopBottomPanel::top("top_bar").show(ctx, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     ui.strong("VOODOO RUST");
+                    if ui.button("Output").clicked() { self.output_panel_open = !self.output_panel_open; }
                     ui.separator();
 
                     ui.menu_button("File", |ui| {
