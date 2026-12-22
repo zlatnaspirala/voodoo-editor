@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-pub const PROTOCOL_VERSION: u16 = 2;
+pub const PROTOCOL_VERSION: u16 = 3;
 pub const MAX_PACKET_BYTES: usize = 64 * 1024;
 
 /// Per-entity bitmask controlling which scene channels a networked entity emits automatically.
@@ -93,6 +93,10 @@ pub enum SignalMessage {
     /// Server-authenticated relay envelope. `peer_id` is assigned from the
     /// WebSocket connection and is never trusted from client input.
     PeerPacket { peer_id: String, packet: ReplicationPacket },
+    /// Server-issued ownership state for a room-local entity slot.
+    ObjectOwner { entity_slot: u32, peer_id: String },
+    /// Server notification that an entity slot no longer has an owner.
+    ObjectOwnerReleased { entity_slot: u32, peer_id: String },
     /// Join a matchmaking queue. The server creates a room when max_players
     /// compatible clients have queued.
     FindMatch { queue: String, region: String, max_players: u16 },

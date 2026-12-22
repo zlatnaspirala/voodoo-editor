@@ -76,7 +76,7 @@ struct SignalingState {
     rooms: HashMap<String, HashMap<String, PeerTx>>,
     peer_rooms: HashMap<String, String>,
     queues: HashMap<String, VecDeque<QueuedPeer>>,
-    /// First writer owns a network entity slot for the lifetime of its room.
+    /// Server-issued ownership for network entity slots, scoped to a room.
     object_owners: HashMap<(String, u32), String>,
 }
 
@@ -481,9 +481,27 @@ async fn leave_room(state: &Arc<RwLock<RwLockState>>, peer_id: &str) {
     } else {
         false
     };
-    guard.object_owners.retain(|(owner_room, _), owner| {
-        owner_room != &room || owner != peer_id
-    });
+    let released_slots: Vec<u32> = guard.object_owners
+        .iter()
+        .filter_map(|((owner_room, slot), owner)| {
+            (owner_room == &room && owner == peer_id).then_some(*slot)
+        })
+        .collect();
+    for slot in &released_slots {
+        guard.object_owners.remove(&(room.clone(), *slot));
+        if let Some(peers) = guard.rooms.get(&room) {
+            let message = SignalMessage::ObjectOwnerReleased {
+                entity_slot: *slot,
+                peer_id: peer_id.to_string(),
+            };
+            if let Ok(json) = serde_json::to_string(&message) {
+                for tx in peers.values() {
+                    let _ = tx.try_send(Message::Text(json.clone().into()));
+                }
+            }
+        }
+        log::info!("Released network object owner peer={peer_id} room={room} entity_slot={slot}");
+    }
     if room_empty { guard.rooms.remove(&room); }
 }
 
@@ -516,8 +534,21 @@ async fn relay_packet(
         None => {
             guard.object_owners.insert(owner_key, sender.to_string());
             log::info!(
-                "Assigned network object owner peer={sender} room={room} entity_slot={entity_slot}"
+                "Granted network object ownership peer={sender} room={room} entity_slot={entity_slot}"
             );
+            // The server is the source of truth: every room member, including
+            // the owner, receives the same ownership decision.
+            let message = SignalMessage::ObjectOwner {
+                entity_slot,
+                peer_id: sender.to_string(),
+            };
+            if let Some(peers) = guard.rooms.get(&room) {
+                if let Ok(json) = serde_json::to_string(&message) {
+                    for tx in peers.values() {
+                        let _ = tx.try_send(Message::Text(json.clone().into()));
+                    }
+                }
+            }
         }
     }
     let Some(peers) = guard.rooms.get(&room) else { return; };
