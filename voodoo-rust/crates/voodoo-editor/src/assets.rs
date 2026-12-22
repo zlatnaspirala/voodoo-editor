@@ -305,6 +305,43 @@ impl AssetRegistry {
         Ok(rel_path)
     }
 
+    /// Save generated engine-owned data beneath Assets using a deterministic content hash.
+    /// Identical bytes and asset kinds resolve to the same project-relative path.
+    pub fn save_internal_asset(
+        &mut self,
+        category: &str,
+        extension: &str,
+        bytes: &[u8],
+    ) -> Result<String, String> {
+        let valid_pair = matches!((category, extension), ("meshes", "vmesh") | ("colliders", "vcol"));
+        if !valid_pair {
+            return Err("Internal assets must use meshes/.vmesh or colliders/.vcol".into());
+        }
+        let root = self.root_dir.as_ref()
+            .ok_or_else(|| "Assets folder is unavailable; cannot persist generated geometry".to_string())?;
+        let hash = stable_asset_hash(bytes);
+        let rel_path = format!("internal/{category}/{hash}.{extension}");
+        let destination = root.join(&rel_path);
+        let parent = destination.parent()
+            .ok_or_else(|| "Invalid internal asset destination".to_string())?;
+        std::fs::create_dir_all(parent)
+            .map_err(|error| format!("Could not create internal asset directory: {error}"))?;
+
+        if destination.exists() {
+            let existing = std::fs::read(&destination)
+                .map_err(|error| format!("Could not verify existing internal asset {}: {error}", destination.display()))?;
+            if existing != bytes {
+                return Err(format!("Content-hash collision while saving {}", destination.display()));
+            }
+        } else {
+            std::fs::write(&destination, bytes)
+                .map_err(|error| format!("Could not save internal asset {}: {error}", destination.display()))?;
+        }
+
+        self.rescan();
+        Ok(rel_path)
+    }
+
     /// Reads and decodes a project texture. Missing paths return None; corrupt or unsupported
     /// image data is returned as an ImageError so the editor can report the exact asset failure.
     pub fn decode_texture(&self, rel_path: &str) -> Result<Option<DecodedTexture>, image::ImageError> {
@@ -313,6 +350,16 @@ impl AssetRegistry {
         };
         decode_texture_rgba8(&bytes).map(Some)
     }
+}
+
+/// Stable FNV-1a 64-bit hash for deterministic internal asset filenames.
+fn stable_asset_hash(bytes: &[u8]) -> String {
+    let mut hash = 0xcbf29ce484222325u64;
+    for byte in bytes {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    format!("{hash:016x}")
 }
 
 fn legacy_alias(normalized: &str) -> Option<&'static str> {
@@ -432,6 +479,13 @@ fn scan_dir_recursive(root: &Path, dir: &Path, out: &mut BTreeMap<String, AssetE
 #[cfg(test)]
 mod texture_decode_tests {
     use super::decode_texture_rgba8;
+
+    #[test]
+    fn internal_asset_hash_is_stable_and_content_sensitive() {
+        assert_eq!(stable_asset_hash(b"geometry"), stable_asset_hash(b"geometry"));
+        assert_ne!(stable_asset_hash(b"geometry"), stable_asset_hash(b"other geometry"));
+        assert_eq!(stable_asset_hash(b""), "cbf29ce484222325");
+    }
 
     #[test]
     fn rejects_non_image_texture_bytes() {
