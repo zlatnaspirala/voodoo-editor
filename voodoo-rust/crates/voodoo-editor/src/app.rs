@@ -307,27 +307,44 @@ fn package_workspace_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-/// Clear only the editor crate's native release artifacts. Cargo resolves the
-/// executable name and platform-specific layout; dependency artifacts and the
-/// isolated Web Runtime/WebEditor target directories remain cached.
-fn clear_editor_release_build() -> Result<String, String> {
-    let workspace = package_workspace_root();
-    let output = Command::new("cargo")
-        .current_dir(&workspace)
-        .args(["clean", "-p", "voodoo-editor", "--release"])
-        .output()
-        .map_err(|error| format!("Could not start Cargo cleanup: {error}"))?;
-
-    if !output.status.success() {
-        return Err(format!(
-            "Cargo cleanup failed ({}).\n{}\n{}",
-            output.status,
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr),
-        ));
+/// Clear generated target caches without touching target/release, which may
+/// contain the currently running editor executable.
+fn clear_target_cache() -> Result<String, String> {
+    let target_root = package_workspace_root().join("target");
+    if !target_root.exists() {
+        return Ok("Target cache is already empty.".into());
     }
 
-    Ok("Editor release build cleared. Shared dependencies and Web build caches were preserved.".into())
+    let mut removed = Vec::new();
+    for entry in std::fs::read_dir(&target_root)
+        .map_err(|error| format!("Could not read {}: {error}", target_root.display()))?
+    {
+        let entry = entry.map_err(|error| format!("Could not inspect target cache: {error}"))?;
+        let path = entry.path();
+        // The editor runs from target/release on Windows. Never remove or
+        // modify this directory while the editor may be running.
+        if entry.file_name() == "release" {
+            continue;
+        }
+
+        if path.is_dir() {
+            std::fs::remove_dir_all(&path)
+                .map_err(|error| format!("Could not clear {}: {error}", path.display()))?;
+        } else {
+            std::fs::remove_file(&path)
+                .map_err(|error| format!("Could not clear {}: {error}", path.display()))?;
+        }
+        removed.push(entry.file_name().to_string_lossy().into_owned());
+    }
+
+    if removed.is_empty() {
+        Ok("Target cache is already clear. The editor release directory was preserved.".into())
+    } else {
+        Ok(format!(
+            "Target cache cleared: {}. The target/release editor build was preserved.",
+            removed.join(", ")
+        ))
+    }
 }
 
 fn windows_package_file_stem(name: &str) -> String {
@@ -5260,8 +5277,8 @@ impl VoodooEditorApp {
                     });
 
                     ui.menu_button("Packages", |ui| {
-                        if ui.button("Clear Editor Build").clicked() {
-                            self.package_status = match clear_editor_release_build() {
+                        if ui.button("Clear cache").clicked() {
+                            self.package_status = match clear_target_cache() {
                                 Ok(message) => message,
                                 Err(error) => error,
                             };
