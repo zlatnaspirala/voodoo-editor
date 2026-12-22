@@ -1326,9 +1326,9 @@ impl AppScriptHost<'_> {
         let Some(world) = self.scene.transforms.world(entity) else {
             return;
         };
-        let (_, rotation, position) = world.to_scale_rotation_translation();
+        let (scale, rotation, position) = world.to_scale_rotation_translation();
         if self.physics.has_body(entity) {
-            self.physics.teleport_body(entity, position, rotation);
+            self.physics.sync_body_transform(entity, Transform { translation: position, rotation, scale });
         }
         if self.controller_entity == Some(entity) {
             match self.controllers.active {
@@ -1540,6 +1540,7 @@ impl<'a> EngineScriptHost for AppScriptHost<'a> {
         if let Some(mut tr) = self.scene.transforms.local(eid) {
             tr.scale = scale;
             self.scene.transforms.set_local(eid, tr);
+            self.sync_physics_body_transform(eid);
         }
     }
 
@@ -1551,6 +1552,7 @@ impl<'a> EngineScriptHost for AppScriptHost<'a> {
         if let Some(mut tr) = self.scene.transforms.local(eid) {
             tr.scale *= factor;
             self.scene.transforms.set_local(eid, tr);
+            self.sync_physics_body_transform(eid);
         }
     }
 
@@ -1562,6 +1564,7 @@ impl<'a> EngineScriptHost for AppScriptHost<'a> {
         if let Some(mut tr) = self.scene.transforms.local(eid) {
             tr.scale = (tr.scale + delta).max(Vec3::splat(0.01));
             self.scene.transforms.set_local(eid, tr);
+            self.sync_physics_body_transform(eid);
         }
     }
 

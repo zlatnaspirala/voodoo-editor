@@ -118,6 +118,8 @@ unsafe extern "C" {
         qz: f32,
         qw: f32,
     );
+    pub fn voodoo_jolt_get_body_velocities(world: *mut VoodooJoltWorld, body_id: u32, out_linear: *mut f32, out_angular: *mut f32);
+    pub fn voodoo_jolt_set_body_velocities(world: *mut VoodooJoltWorld, body_id: u32, linear: *const f32, angular: *const f32);
     pub fn voodoo_jolt_step(world: *mut VoodooJoltWorld, dt: f32);
     pub fn voodoo_jolt_read_transforms(
         world: *mut VoodooJoltWorld,

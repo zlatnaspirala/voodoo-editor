@@ -369,6 +369,24 @@ void voodoo_jolt_set_position_and_rotation(
     }
 }
 
+void voodoo_jolt_get_body_velocities(VoodooJoltWorld* world, uint32_t body_id, float* out_linear, float* out_angular) {
+    if (!world || !out_linear || !out_angular || body_id == 0) return;
+    auto& bi = world->physics.GetBodyInterface();
+    const JPH::BodyID id(body_id);
+    const JPH::Vec3 linear = bi.GetLinearVelocity(id);
+    const JPH::Vec3 angular = bi.GetAngularVelocity(id);
+    out_linear[0] = linear.GetX(); out_linear[1] = linear.GetY(); out_linear[2] = linear.GetZ();
+    out_angular[0] = angular.GetX(); out_angular[1] = angular.GetY(); out_angular[2] = angular.GetZ();
+}
+
+void voodoo_jolt_set_body_velocities(VoodooJoltWorld* world, uint32_t body_id, const float* linear, const float* angular) {
+    if (!world || !linear || !angular || body_id == 0) return;
+    auto& bi = world->physics.GetBodyInterface();
+    const JPH::BodyID id(body_id);
+    if (bi.GetMotionType(id) != JPH::EMotionType::Dynamic) return;
+    bi.SetLinearAndAngularVelocity(id, JPH::Vec3(linear[0], linear[1], linear[2]), JPH::Vec3(angular[0], angular[1], angular[2]));
+}
+
 void voodoo_jolt_step(VoodooJoltWorld* world, float dt) {
     world->physics.Update(dt, 1, &world->temp_alloc, &world->job_system);
 }

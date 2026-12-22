@@ -565,7 +565,7 @@ impl SubScriptWindowState {
                 if changed {
                     scene.transforms.set_local(target_eid, tr);
                     if physics.has_body(target_eid) {
-                        physics.set_body_transform(target_eid, tr.translation, tr.rotation);
+                        physics.sync_body_transform(target_eid, tr);
                     }
                     self.is_saved = false;
                     self.save_status = "Unsaved Changes".into();

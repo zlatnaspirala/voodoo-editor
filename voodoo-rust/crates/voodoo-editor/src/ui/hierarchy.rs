@@ -714,10 +714,8 @@ impl HierarchyUiState {
 
                 if changed {
                     scene.transforms.set_local(eid, tr);
-
-
-                if physics.has_body(eid) {
-                        physics.set_body_transform(eid, tr.translation, tr.rotation);
+                    if physics.has_body(eid) {
+                        physics.sync_body_transform(eid, tr);
                     }
                     self.scene_modified = true;
                 }

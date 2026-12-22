@@ -84,6 +84,8 @@ void voodoo_jolt_set_position_and_rotation(
     float qz,
     float qw
 );
+void voodoo_jolt_get_body_velocities(VoodooJoltWorld* world, uint32_t body_id, float* out_linear, float* out_angular);
+void voodoo_jolt_set_body_velocities(VoodooJoltWorld* world, uint32_t body_id, const float* linear, const float* angular);
 void voodoo_jolt_step(VoodooJoltWorld* world, float dt);
 uint32_t voodoo_jolt_read_transforms(VoodooJoltWorld* world, VoodooJoltBodyTransform* out_buf, uint32_t max_count);
 uint32_t voodoo_jolt_poll_collisions(VoodooJoltWorld* world, VoodooJoltCollisionEvent* out_buf, uint32_t max_count);

@@ -544,8 +544,8 @@ use winit::{application::ApplicationHandler,dpi::{LogicalSize,PhysicalPosition},
             }
             self.scene.transforms.propagate();
             if let Some(world) = self.scene.transforms.world(entity) {
-                let (_, rotation, position) = world.to_scale_rotation_translation();
-                self.physics.teleport_body(entity, position, rotation);
+                let (scale, rotation, position) = world.to_scale_rotation_translation();
+                self.physics.sync_body_transform(entity, Transform { translation: position, rotation, scale });
             }
         }
 
@@ -912,6 +912,7 @@ use winit::{application::ApplicationHandler,dpi::{LogicalSize,PhysicalPosition},
                 if let Some(mut transform) = self.scene.transforms.local(entity) {
                     transform.scale = scale;
                     self.scene.transforms.set_local(entity, transform);
+                    self.sync_physics_body_transform(entity);
                 }
             }
         }
@@ -921,6 +922,7 @@ use winit::{application::ApplicationHandler,dpi::{LogicalSize,PhysicalPosition},
                 if let Some(mut transform) = self.scene.transforms.local(entity) {
                     transform.scale *= factor;
                     self.scene.transforms.set_local(entity, transform);
+                    self.sync_physics_body_transform(entity);
                 }
             }
         }
@@ -930,6 +932,7 @@ use winit::{application::ApplicationHandler,dpi::{LogicalSize,PhysicalPosition},
                 if let Some(mut transform) = self.scene.transforms.local(entity) {
                     transform.scale = (transform.scale + delta).max(Vec3::splat(0.01));
                     self.scene.transforms.set_local(entity, transform);
+                    self.sync_physics_body_transform(entity);
                 }
             }
         }

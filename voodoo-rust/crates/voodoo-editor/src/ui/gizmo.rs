@@ -475,11 +475,11 @@ impl GizmoState {
             scene.transforms.set_local(eid, tr);
             if has_body {
                 log::debug!(
-                    "[physics-debug][gizmo] syncing body via set_body_transform entity={:?} motion={:?}",
+                    "[physics-debug][gizmo] syncing body via sync_body_transform entity={:?} motion={:?}",
                     eid,
                     motion,
                 );
-                physics.set_body_transform(eid, tr.translation, tr.rotation);
+                physics.sync_body_transform(eid, tr);
             }
         }
 

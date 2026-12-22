@@ -123,6 +123,9 @@ pub struct PhysicsWorld {
     body_to_entity: HashMap<u32, EntityId>,
     entity_to_body: HashMap<EntityId, u32>,
     entity_motions: HashMap<EntityId, MotionType>,
+    entity_body_descs: HashMap<EntityId, BodyDesc>,
+    entity_physics_scales: HashMap<EntityId, Vec3>,
+    entity_applied_scales: HashMap<EntityId, Vec3>,
     kinematic_targets_scratch: Vec<(u32, Vec3, Quat)>,
     #[cfg(feature = "jolt-cpp")]
     jolt_ptr: *mut crate::ffi::VoodooJoltWorld,
@@ -155,6 +158,9 @@ impl PhysicsWorld {
             body_to_entity: HashMap::new(),
             entity_to_body: HashMap::new(),
             entity_motions: HashMap::new(),
+            entity_body_descs: HashMap::new(),
+            entity_physics_scales: HashMap::new(),
+            entity_applied_scales: HashMap::new(),
             kinematic_targets_scratch: Vec::new(),
             #[cfg(feature = "jolt-cpp")]
             jolt_ptr,
@@ -230,6 +236,9 @@ impl PhysicsWorld {
         self.body_to_entity.clear();
         self.entity_to_body.clear();
         self.entity_motions.clear();
+        self.entity_body_descs.clear();
+        self.entity_physics_scales.clear();
+        self.entity_applied_scales.clear();
     }
 
     /// Creates the world's single player character as a feet-origin capsule.
@@ -398,6 +407,9 @@ impl PhysicsWorld {
         self.body_to_entity.insert(bid, entity);
         self.entity_to_body.insert(entity, bid);
         self.entity_motions.insert(entity, body_motion);
+        self.entity_body_descs.insert(entity, desc);
+        self.entity_physics_scales.insert(entity, physics_scale);
+        self.entity_applied_scales.insert(entity, transform.scale);
         bid
     }
 
@@ -405,6 +417,9 @@ impl PhysicsWorld {
         if let Some(body_id) = self.entity_to_body.remove(&entity) {
             self.body_to_entity.remove(&body_id);
             self.entity_motions.remove(&entity);
+            self.entity_body_descs.remove(&entity);
+            self.entity_physics_scales.remove(&entity);
+            self.entity_applied_scales.remove(&entity);
             #[cfg(feature = "jolt-cpp")]
             unsafe { crate::ffi::voodoo_jolt_remove_body(self.jolt_ptr, body_id); }
             #[cfg(not(feature = "jolt-cpp"))]
@@ -437,6 +452,9 @@ impl PhysicsWorld {
             return;
         };
         self.entity_motions.insert(entity, motion);
+        if let Some(desc) = self.entity_body_descs.get_mut(&entity) {
+            desc.motion = motion;
+        }
         #[cfg(feature = "jolt-cpp")]
         unsafe {
             crate::ffi::voodoo_jolt_set_motion_type(self.jolt_ptr, bid, motion as u8);
@@ -497,6 +515,47 @@ impl PhysicsWorld {
             body.pos = pos;
             body.rot = q;
             body.vel = Vec3::ZERO;
+        }
+    }
+
+    /// Synchronizes an ECS transform with its physics body, rebuilding collider geometry
+    /// only when scale changes. The original BodyDesc is retained so scaling is never cumulative.
+    pub fn sync_body_transform(&mut self, entity: EntityId, transform: Transform) {
+        if !self.has_body(entity) { return; }
+        let Some(desc) = self.entity_body_descs.get(&entity).cloned() else {
+            self.teleport_body(entity, transform.translation, transform.rotation);
+            return;
+        };
+        if self.entity_applied_scales.get(&entity).copied() == Some(transform.scale) {
+            self.teleport_body(entity, transform.translation, transform.rotation);
+            return;
+        }
+        let physics_scale = self.entity_physics_scales.get(&entity).copied().unwrap_or(Vec3::ONE);
+        let old_body_id = self.entity_to_body.get(&entity).copied().unwrap_or(0);
+        #[cfg(feature = "jolt-cpp")]
+        let (linear_velocity, angular_velocity) = {
+            let mut linear = [0.0_f32; 3];
+            let mut angular = [0.0_f32; 3];
+            if old_body_id != 0 {
+                unsafe { crate::ffi::voodoo_jolt_get_body_velocities(self.jolt_ptr, old_body_id, linear.as_mut_ptr(), angular.as_mut_ptr()); }
+            }
+            (linear, angular)
+        };
+        #[cfg(not(feature = "jolt-cpp"))]
+        let fallback_velocity = self.fallback_bodies.get(old_body_id.saturating_sub(1) as usize)
+            .map(|body| body.vel).unwrap_or(Vec3::ZERO);
+
+        self.remove_entity(entity);
+        let new_body_id = self.add_body_with_scale(entity, transform, desc.clone(), physics_scale);
+        if desc.motion == MotionType::Dynamic {
+            #[cfg(feature = "jolt-cpp")]
+            if new_body_id != 0 {
+                unsafe { crate::ffi::voodoo_jolt_set_body_velocities(self.jolt_ptr, new_body_id, linear_velocity.as_ptr(), angular_velocity.as_ptr()); }
+            }
+            #[cfg(not(feature = "jolt-cpp"))]
+            if let Some(body) = self.fallback_bodies.get_mut(new_body_id.saturating_sub(1) as usize) {
+                body.vel = fallback_velocity;
+            }
         }
     }
 
