@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-pub const PROTOCOL_VERSION: u16 = 1;
+pub const PROTOCOL_VERSION: u16 = 2;
 pub const MAX_PACKET_BYTES: usize = 64 * 1024;
 
 /// Per-entity bitmask controlling which scene channels a networked entity emits automatically.
@@ -90,6 +90,9 @@ pub enum SignalMessage {
     /// Server-relayed gameplay packet. Used by native clients and as the
     /// cross-platform fallback when direct WebRTC is unavailable.
     Packet { packet: ReplicationPacket },
+    /// Server-authenticated relay envelope. `peer_id` is assigned from the
+    /// WebSocket connection and is never trusted from client input.
+    PeerPacket { peer_id: String, packet: ReplicationPacket },
     /// Join a matchmaking queue. The server creates a room when max_players
     /// compatible clients have queued.
     FindMatch { queue: String, region: String, max_players: u16 },

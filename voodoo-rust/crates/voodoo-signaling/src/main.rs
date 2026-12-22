@@ -76,6 +76,8 @@ struct SignalingState {
     rooms: HashMap<String, HashMap<String, PeerTx>>,
     peer_rooms: HashMap<String, String>,
     queues: HashMap<String, VecDeque<QueuedPeer>>,
+    /// First writer owns a network entity slot for the lifetime of its room.
+    object_owners: HashMap<(String, u32), String>,
 }
 
 #[derive(Debug, Clone)]
@@ -339,6 +341,10 @@ async fn handle_peer(socket: WebSocket, state: Arc<RwLock<SignalingState>>) {
             SignalMessage::Packet { packet } => {
                 relay_packet(&state, &peer_id, packet).await;
             }
+            SignalMessage::PeerPacket { .. } => {
+                // Never accept a client-supplied identity envelope.
+                log::warn!("Rejected client-supplied peer identity envelope peer={peer_id}");
+            }
             SignalMessage::Offer { to, sdp, .. } => {
                 relay_to_peer(&state, &peer_id, &to, SignalMessage::Offer {
                     from: Some(peer_id.clone()), to: to.clone(), sdp,
@@ -475,6 +481,9 @@ async fn leave_room(state: &Arc<RwLock<RwLockState>>, peer_id: &str) {
     } else {
         false
     };
+    guard.object_owners.retain(|(owner_room, _), owner| {
+        owner_room != &room || owner != peer_id
+    });
     if room_empty { guard.rooms.remove(&room); }
 }
 
@@ -483,10 +492,40 @@ async fn relay_packet(
     sender: &str,
     packet: voodoo_net::ReplicationPacket,
 ) {
-    let guard = state.read().await;
-    let Some(room) = guard.peer_rooms.get(sender) else { return; };
-    let Some(peers) = guard.rooms.get(room) else { return; };
-    let message = SignalMessage::Packet { packet };
+    let mut guard = state.write().await;
+    let Some(room) = guard.peer_rooms.get(sender).cloned() else { return; };
+    let Some(peers) = guard.rooms.get(&room) else { return; };
+    let entity_slot = match &packet {
+        voodoo_net::ReplicationPacket::TransformSnapshot { entity_slot, .. }
+        | voodoo_net::ReplicationPacket::PositionSync { entity_slot, .. }
+        | voodoo_net::ReplicationPacket::RotationSync { entity_slot, .. }
+        | voodoo_net::ReplicationPacket::ScaleSync { entity_slot, .. }
+        | voodoo_net::ReplicationPacket::VertexAnimSync { entity_slot, .. }
+        | voodoo_net::ReplicationPacket::SpriteAnimSync { entity_slot, .. }
+        | voodoo_net::ReplicationPacket::MaterialSync { entity_slot, .. }
+        | voodoo_net::ReplicationPacket::ApplyImpulseRpc { entity_slot, .. } => *entity_slot,
+    };
+    let owner_key = (room.clone(), entity_slot);
+    match guard.object_owners.get(&owner_key) {
+        Some(owner) if owner != sender => {
+            log::warn!(
+                "Rejected replication from non-owner peer={sender} room={room} entity_slot={entity_slot} owner={owner}"
+            );
+            return;
+        }
+        Some(_) => {}
+        None => {
+            guard.object_owners.insert(owner_key, sender.to_string());
+            log::info!(
+                "Assigned network object owner peer={sender} room={room} entity_slot={entity_slot}"
+            );
+        }
+    }
+    let Some(peers) = guard.rooms.get(&room) else { return; };
+    let message = SignalMessage::PeerPacket {
+        peer_id: sender.to_string(),
+        packet,
+    };
     if let Ok(json) = serde_json::to_string(&message) {
         for (peer_id, tx) in peers {
             if peer_id != sender {

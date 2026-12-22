@@ -609,7 +609,8 @@ fn spawn_native_socket(
                                 log::info!("A peer left the signaling room");
                                 let _ = peers.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| Some(n.saturating_sub(1)));
                             }
-                            crate::protocol::SignalMessage::Packet { packet } => {
+                            crate::protocol::SignalMessage::Packet { packet }
+                            | crate::protocol::SignalMessage::PeerPacket { packet, .. } => {
                                 if let Ok(mut queue) = inbox.lock() {
                                     if queue.len() < 4096 { queue.push_back(packet); }
                                 }
