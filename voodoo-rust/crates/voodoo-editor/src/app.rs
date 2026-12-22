@@ -8018,7 +8018,7 @@ impl VoodooEditorApp {
                 .filter(|instance| instance.entity == eid)
                 .enumerate()
                 .filter_map(|(slot_index, instance)| {
-                    let geometry = self.mesh_buckets.get(&instance.mesh)?;
+                    let _geometry = self.mesh_buckets.get(&instance.mesh)?;
                     let geometry_index = 0; // Legacy compatibility field; new projects use geometry_asset.
                     let geometry_asset = self.mesh_asset_refs.get(&instance.mesh)?.clone();
                     let material = self.renderer.material_snapshot(instance.material)
@@ -8111,7 +8111,7 @@ impl VoodooEditorApp {
             })
             .collect();
 
-        SavedProjectFile {
+        Ok(SavedProjectFile {
             version: 1,
             project_name: self.project.name.clone(),
             camera_mode: match self.controllers.active {
