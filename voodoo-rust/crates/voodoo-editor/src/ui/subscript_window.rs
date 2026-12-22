@@ -110,7 +110,7 @@ impl Default for SubScriptWindowState {
             active_root_entity: None,
             selected_child: None,
             node_canvas,
-            view_mode: SubScriptViewMode::SplitBoth,
+            view_mode: SubScriptViewMode::PreviewOnly,
             preview_yaw: 0.75,
             preview_pitch: 0.45,
             preview_zoom: 1.0,

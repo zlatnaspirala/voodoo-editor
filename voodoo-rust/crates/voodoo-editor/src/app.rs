@@ -6680,7 +6680,7 @@ impl VoodooEditorApp {
                         ui.separator();
                         ui.label("Controls:");
                         ui.small("• Right-Drag: Orbit Camera | Scroll: Zoom");
-                        ui.small("• Gizmo: Select entity in Scene Hierarchy, drag X/Y/Z handles");
+                        ui.small("• Select: Click an object in the 3D viewport or Scene Hierarchy; drag X/Y/Z gizmo handles");
                         ui.small("• Undo / Redo: Ctrl+Z / Ctrl+Y (or Edit menu)");
                         ui.separator();
                         ui.label("Licenses & Asset Attribution:");
@@ -6709,11 +6709,18 @@ impl VoodooEditorApp {
             let screen_rect = ctx.screen_rect();
             viewport_rect_out = Some(viewport_rect);
             screen_rect_out = Some(screen_rect);
+            // The transform gizmo is an editor-only overlay. Keep calling it during
+            // Play with no selection so any in-progress hover/drag state is cleared.
+            let gizmo_selection = if self.node_canvas.script_running {
+                None
+            } else {
+                self.hierarchy.selected_entity
+            };
             if !self.subscript_window.is_open && self.gizmo.draw_and_interact(
                 ctx,
                 viewport_rect,
                 screen_rect,
-                self.hierarchy.selected_entity,
+                gizmo_selection,
                 &mut self.scene,
                 &mut self.physics,
             ) {
@@ -6844,7 +6851,15 @@ impl VoodooEditorApp {
 
         if primary_clicked && pointer_in_viewport {
             if let Some(hit) = current_hit {
-                self.dispatch_pointer_script_event(rhi, dt, EventKind::OnRayHit, hit, false);
+                if self.node_canvas.script_running {
+                    // In Play, a viewport click remains a gameplay On Ray Hit event.
+                    self.dispatch_pointer_script_event(rhi, dt, EventKind::OnRayHit, hit, false);
+                } else {
+                    // In Edit mode, the same scene hit-test drives editor selection.
+                    // The hierarchy and inspector already read this shared selection.
+                    self.hierarchy.selected_entity = Some(hit.0);
+                    self.hierarchy.selected_ui_element = None;
+                }
             }
         }
 
