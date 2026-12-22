@@ -7992,6 +7992,8 @@ impl VoodooEditorApp {
         let mut saved_entities = Vec::new();
         let mut saved_entity_indices: HashMap<EntityId, usize> = HashMap::new();
         let saved_mesh_geometries = Vec::new();
+        // Keep stable per-snapshot mesh IDs for runtime caches and soft-body lookup.
+        let mut mesh_geometry_indices: HashMap<MeshId, usize> = HashMap::new();
         let mut linked_lights = Vec::new();
         for (eid, meta) in &self.scene.entities {
             saved_entity_indices.insert(eid, saved_entities.len());
@@ -8040,7 +8042,13 @@ impl VoodooEditorApp {
                 .enumerate()
                 .filter_map(|(slot_index, instance)| {
                     let _geometry = self.mesh_buckets.get(&instance.mesh)?;
-                    let geometry_index = 0; // Legacy compatibility field; new projects use geometry_asset.
+                    let geometry_index = if let Some(index) = mesh_geometry_indices.get(&instance.mesh) {
+                        *index
+                    } else {
+                        let index = mesh_geometry_indices.len();
+                        mesh_geometry_indices.insert(instance.mesh, index);
+                        index
+                    };
                     let geometry_asset = self.mesh_asset_refs.get(&instance.mesh)?.clone();
                     let material = self.renderer.material_snapshot(instance.material)
                         .map(|(base_color, metallic, roughness, emissive)| SavedMaterial {

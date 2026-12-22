@@ -4,7 +4,7 @@ use std::{collections::{BTreeSet,HashMap,HashSet},io::Write,sync::{Arc,Mutex},ti
 use glam::{EulerRot,Mat4,Quat,Vec3};
 use voodoo_core::{EntityId,ProjectionMode,Scene,Transform};
 use voodoo_runtime::physics::{BodyDesc,BodyShape,CollisionEvent,MotionType,PhysicsWorld};
-use voodoo_gltf::{PbrMaterialAsset,PbrMaterialTextureSet,SceneImport,create_box,create_icosphere,create_named_geometry,create_plane,load_glb_bytes,load_obj_bytes,load_ply_bytes};
+use voodoo_gltf::{GeometryBucket,PbrMaterialAsset,PbrMaterialTextureSet,SceneImport,create_box,create_icosphere,create_named_geometry,create_plane,load_glb_bytes,load_obj_bytes,load_ply_bytes};
 use voodoo_graph::{CompiledProgram,EngineScriptHost,ScriptVm,compile_visual_script,compile_visual_script_with_variables};
 use voodoo_net::{NetEmitMask,NetTransport,NetworkEvent,NetworkSession,ReplicationPacket};
 use voodoo_render::VoodooRenderer;
@@ -16,7 +16,7 @@ use voodoo_runtime::animation::RuntimeAnimation;
 use voodoo_runtime::cinematic::RuntimeCinematicPlayback;
 use voodoo_runtime::orbit_camera::OrbitCameraController;
 use voodoo_runtime::softbody::SoftBodyRuntimeSystem;
-use voodoo_runtime::project::{SavedCinematicPath,SavedMaterial,SavedPrimitiveKind,SavedProjectFile};
+use voodoo_runtime::project::{SavedCinematicPath,SavedGeometryRef,SavedMaterial,SavedMeshGeometry,SavedPrimitiveKind,SavedProjectFile};
 use winit::{application::ApplicationHandler,dpi::{LogicalSize,PhysicalPosition},event::{ElementState,MouseButton,MouseScrollDelta,WindowEvent},event_loop::{ActiveEventLoop,ControlFlow,EventLoop},keyboard::{KeyCode,PhysicalKey},window::{Fullscreen,Window,WindowId}};
     fn runtime_root()->std::path::PathBuf{std::env::current_exe().ok().and_then(|p|p.parent().map(std::path::Path::to_path_buf)).unwrap_or_else(||std::env::current_dir().unwrap_or_default())}
 
@@ -131,6 +131,30 @@ use winit::{application::ApplicationHandler,dpi::{LogicalSize,PhysicalPosition},
         let relative = runtime_asset_relative_path(path)?;
         std::fs::read(runtime_root().join("assets").join(&relative))
             .map_err(|error| format!("Could not read asset '{relative}': {error}"))
+    }
+
+    fn load_runtime_geometry_asset(reference: &SavedGeometryRef) -> Result<GeometryBucket, String> {
+        let bytes = read_runtime_asset_bytes(&reference.asset)?;
+        let extension = std::path::Path::new(&reference.asset)
+            .extension().and_then(|value| value.to_str()).unwrap_or("");
+        if extension.eq_ignore_ascii_case("vmesh") {
+            let geometry: SavedMeshGeometry = serde_json::from_slice(&bytes)
+                .map_err(|error| format!("Invalid geometry asset '{}': {error}", reference.asset))?;
+            return Ok(geometry.into_bucket());
+        }
+
+        let lower = reference.asset.to_ascii_lowercase();
+        let imported = if lower.ends_with(".obj") {
+            load_obj_bytes(&bytes)
+        } else if lower.ends_with(".ply") {
+            load_ply_bytes(&bytes)
+        } else {
+            load_glb_bytes(&bytes)
+        }.map_err(|error| format!("Could not decode geometry asset '{}': {error}", reference.asset))?;
+        let mesh_index = reference.mesh_index.unwrap_or(0);
+        imported.meshes.get(mesh_index)
+            .map(|mesh| mesh.geometry.clone())
+            .ok_or_else(|| format!("Geometry asset '{}' has no mesh at index {}", reference.asset, mesh_index))
     }
 
     fn load_runtime_material_document(path: &str) -> Option<RuntimeMaterialDocument> {
@@ -291,12 +315,15 @@ use winit::{application::ApplicationHandler,dpi::{LogicalSize,PhysicalPosition},
             scene.probes.insert(*probe);
         }
 
-        let buckets: Vec<_> = doc
-            .mesh_geometries
+        // Legacy projects still provide an indexed inline geometry table. New projects
+        // resolve every mesh slot through its source asset reference instead.
+        let mut buckets: HashMap<usize, GeometryBucket> = doc.mesh_geometries
             .iter()
             .cloned()
-            .map(|geometry| geometry.into_bucket())
+            .enumerate()
+            .map(|(index, geometry)| (index, geometry.into_bucket()))
             .collect();
+        let mut asset_geometry_indices = HashSet::new();
         let mut uploaded_meshes = HashMap::new();
         let mut material_textures = HashMap::new();
         let mut entities_by_name = HashMap::new();
@@ -336,12 +363,22 @@ use winit::{application::ApplicationHandler,dpi::{LogicalSize,PhysicalPosition},
             }
 
             for slot in &saved.mesh_slots {
-                let Some(bucket) = buckets.get(slot.geometry_index) else {
+                if let Some(reference) = slot.geometry_asset.as_ref() {
+                    if !asset_geometry_indices.contains(&slot.geometry_index) {
+                        let bucket = load_runtime_geometry_asset(reference)
+                            .map_err(|error| format!("Entity '{}': {error}", saved.name))?;
+                        buckets.insert(slot.geometry_index, bucket);
+                        asset_geometry_indices.insert(slot.geometry_index);
+                    }
+                } else if !buckets.contains_key(&slot.geometry_index) {
                     return Err(format!(
-                        "Entity '{}' references missing mesh geometry {}",
+                        "Entity '{}' references missing mesh geometry {} and has no geometry asset reference",
                         saved.name, slot.geometry_index
                     ));
-                };
+                }
+                let bucket = buckets.get(&slot.geometry_index).ok_or_else(|| {
+                    format!("Entity '{}' references unavailable mesh geometry {}", saved.name, slot.geometry_index)
+                })?;
                 let mesh = *uploaded_meshes
                     .entry(slot.geometry_index)
                     .or_insert_with(|| renderer.geometry.push_geometry(bucket));
@@ -423,7 +460,7 @@ use winit::{application::ApplicationHandler,dpi::{LogicalSize,PhysicalPosition},
                 continue;
             };
             let Some(&mesh) = uploaded_meshes.get(&slot.geometry_index) else { continue };
-            let Some(geometry) = buckets.get(slot.geometry_index) else { continue };
+            let Some(geometry) = buckets.get(&slot.geometry_index) else { continue };
             let world = scene.transforms.world(entity).unwrap_or(Mat4::IDENTITY);
             if let Err(error) = soft_bodies.attach(entity, mesh, geometry, world, settings) {
                 log::warn!("[SoftBody] Could not restore '{}' in native runtime: {error}", saved.name);
