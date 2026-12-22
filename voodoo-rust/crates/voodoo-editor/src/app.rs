@@ -1107,6 +1107,33 @@ fn asset_reference_path(raw: &str) -> String {
         .to_string()
 }
 
+fn has_usable_convex_hull(points: &[[f32; 3]]) -> bool {
+    if points.len() < 4 {
+        return false;
+    }
+    let origin = Vec3::from_array(points[0]);
+    let mut first_axis = None;
+    let mut normal = None;
+    for point in points.iter().skip(1) {
+        let axis = Vec3::from_array(*point) - origin;
+        if axis.length_squared() > 1.0e-10 {
+            if let Some(existing) = first_axis {
+                let cross = existing.cross(axis);
+                if cross.length_squared() > 1.0e-10 {
+                    normal = Some(cross);
+                    break;
+                }
+            } else {
+                first_axis = Some(axis);
+            }
+        }
+    }
+    let Some(normal) = normal else { return false; };
+    points.iter().skip(1).any(|point| {
+        normal.dot(Vec3::from_array(*point) - origin).abs() > 1.0e-6
+    })
+}
+
 fn decode_model_bytes(asset_path: &str, bytes: &[u8]) -> Result<SceneImport, GltfError> {
     let lower = asset_path.trim().to_ascii_lowercase();
     if lower.ends_with(".obj") {
@@ -8075,12 +8102,20 @@ impl VoodooEditorApp {
             let material = material_slots.first().and_then(|slot| slot.material.clone());
             let material_asset = material_slots.first().and_then(|slot| slot.material_asset.clone());
             let physics = self.entity_physics_desc.get(&eid).map(|desc| {
-                let (shape_kind, half_extents, radius, mesh_vertices, mesh_indices) = match &desc.shape {
-                    BodyShape::Sphere { radius } => (1, [*radius; 3], *radius, Vec::new(), Vec::new()),
-                    BodyShape::Box { half_extents } => (0, half_extents.to_array(), 0.75, Vec::new(), Vec::new()),
-                    BodyShape::Plane { half_extents } => (2, [half_extents.x, 0.0, half_extents.y], 0.0, Vec::new(), Vec::new()),
-                    BodyShape::TriangleMesh { vertices, indices } => (4, [0.0; 3], 0.0, vertices.clone(), indices.clone()),
-                    BodyShape::ConvexHull { points, .. } => (0, [0.75; 3], 0.75, Vec::new(), Vec::new()),
+                // Collider geometry always comes from the entity's parent/render mesh asset.
+                // No collider-local geometry is written into the project document.
+                let parent_geometry = mesh_slots.first()
+                    .and_then(|slot| slot.geometry_asset.clone());
+                let (shape_kind, half_extents, radius) = match &desc.shape {
+                    BodyShape::Sphere { radius } => (1, [*radius; 3], *radius),
+                    BodyShape::Box { half_extents } => (0, half_extents.to_array(), 0.75),
+                    BodyShape::Plane { half_extents } => (2, [half_extents.x, 0.0, half_extents.y], 0.0),
+                    BodyShape::TriangleMesh { .. } => {
+                        if parent_geometry.is_some() { (4, [0.75; 3], 0.0) } else { (0, [0.75; 3], 0.75) }
+                    }
+                    BodyShape::ConvexHull { .. } => {
+                        if parent_geometry.is_some() { (3, [0.75; 3], 0.75) } else { (0, [0.75; 3], 0.75) }
+                    }
                 };
                 let motion = match self.physics.motion_type(eid).unwrap_or(desc.motion) {
                     MotionType::Static => 0,
@@ -8088,7 +8123,8 @@ impl VoodooEditorApp {
                     MotionType::Dynamic => 2,
                 };
                 SavedPhysics {
-                    shape_kind, half_extents, radius, mesh_asset: None, mesh_vertices, mesh_indices,
+                    shape_kind, half_extents, radius, mesh_asset: parent_geometry,
+                    mesh_vertices: Vec::new(), mesh_indices: Vec::new(),
                     motion, mass: desc.mass, restitution: desc.restitution,
                 }
             });
@@ -8527,15 +8563,39 @@ impl VoodooEditorApp {
             }
 
             if let Some(sp) = se.physics.as_ref() {
+                let parent_bucket = self.scene.instances.iter()
+                    .find(|instance| instance.entity == eid)
+                    .and_then(|instance| self.mesh_buckets.get(&instance.mesh));
+                let parent_is_referenced = sp.mesh_asset.as_ref().is_some()
+                    || se.mesh_slots.iter().any(|slot| slot.geometry_asset.is_some());
                 let shape = match sp.shape_kind {
                     1 => BodyShape::Sphere { radius: sp.radius },
                     2 => BodyShape::Plane { half_extents: Vec2::new(sp.half_extents[0], sp.half_extents[2]) },
-                    4 if !sp.mesh_vertices.is_empty() && sp.mesh_indices.len() >= 3 => BodyShape::TriangleMesh {
-                        vertices: sp.mesh_vertices.clone(), indices: sp.mesh_indices.clone(),
-                    },
+                    3 => {
+                        let points = parent_bucket.map(|bucket| bucket.vertices.iter()
+                            .map(|vertex| vertex.position).collect::<Vec<_>>()).unwrap_or_default();
+                        if parent_is_referenced && has_usable_convex_hull(&points) {
+                            BodyShape::ConvexHull { points, max_convex_radius: 0.05 }
+                        } else {
+                            log::warn!("[ProjectLoad] Convex collider on '{}' has no compatible parent mesh; using cube guard", se.name);
+                            BodyShape::Box { half_extents: Vec3::splat(0.75) }
+                        }
+                    }
                     4 => {
-                        log::warn!("[ProjectLoad] Mesh collider on '{}' has no valid saved geometry; using box fallback", se.name);
-                        BodyShape::Box { half_extents: Vec3::from_array(sp.half_extents) }
+                        if let Some(bucket) = parent_bucket.filter(|bucket| {
+                            bucket.vertices.len() >= 3 && bucket.lod_indices[0].len() >= 3 && bucket.lod_indices[0].iter().all(|index| (*index as usize) < bucket.vertices.len())
+                        }) {
+                            BodyShape::TriangleMesh {
+                                vertices: bucket.vertices.iter().map(|vertex| vertex.position).collect(),
+                                indices: bucket.lod_indices[0].clone(),
+                            }
+                        } else if !sp.mesh_vertices.is_empty() && sp.mesh_indices.len() >= 3 {
+                            // Compatibility path for projects saved before parent-asset colliders.
+                            BodyShape::TriangleMesh { vertices: sp.mesh_vertices.clone(), indices: sp.mesh_indices.clone() }
+                        } else {
+                            log::warn!("[ProjectLoad] Mesh collider on '{}' has no compatible parent mesh; using cube guard", se.name);
+                            BodyShape::Box { half_extents: Vec3::splat(0.75) }
+                        }
                     }
                     _ => BodyShape::Box { half_extents: Vec3::from_array(sp.half_extents) },
                 };

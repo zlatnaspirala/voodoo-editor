@@ -195,7 +195,7 @@ pub struct SavedGeometryRef {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SavedPhysics {
-    /// 0 = Box, 1 = Sphere, 2 = finite Plane, 4 = static triangle mesh
+    /// 0 = Box, 1 = Sphere, 2 = finite Plane, 3 = parent-mesh convex hull, 4 = parent-mesh static triangle mesh
     pub shape_kind: u8,
     pub half_extents: [f32; 3],
     pub radius: f32,
@@ -496,14 +496,14 @@ mod tests {
         assert!(decoded.mesh_asset.is_none());
         let current = SavedPhysics {
             shape_kind: 4, half_extents: [0.0; 3], radius: 0.0,
-            mesh_asset: Some(SavedGeometryRef { asset: "internal/colliders/abc.vcol".into(), mesh_index: None }),
+            mesh_asset: Some(SavedGeometryRef { asset: "models/rock.glb".into(), mesh_index: Some(1) }),
             mesh_vertices: Vec::new(), mesh_indices: Vec::new(),
             motion: 0, mass: 1.0, restitution: 0.0,
         };
         let json = serde_json::to_string(&current).expect("serialize asset-backed collider");
         assert!(!json.contains("mesh_vertices"));
         assert!(!json.contains("mesh_indices"));
-        assert!(json.contains("internal/colliders/abc.vcol"));
+        assert!(json.contains("models/rock.glb"));
     }
 
     #[test]

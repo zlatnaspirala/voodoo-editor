@@ -133,6 +133,34 @@ use winit::{application::ApplicationHandler,dpi::{LogicalSize,PhysicalPosition},
             .map_err(|error| format!("Could not read asset '{relative}': {error}"))
     }
 
+    fn has_usable_convex_hull(points: &[[f32; 3]]) -> bool {
+        if points.len() < 4 {
+            return false;
+        }
+        let origin = Vec3::from_array(points[0]);
+        let mut first_axis = None;
+        let mut normal = None;
+        for point in points.iter().skip(1) {
+            let axis = Vec3::from_array(*point) - origin;
+            if axis.length_squared() > 1.0e-10 {
+                if let Some(existing) = first_axis {
+                    let cross = existing.cross(axis);
+                    if cross.length_squared() > 1.0e-10 {
+                        normal = Some(cross);
+                        break;
+                    }
+                } else {
+                    first_axis = Some(axis);
+                }
+            }
+        }
+        let Some(normal) = normal else { return false; };
+        points.iter().skip(1).any(|point| {
+            normal.dot(Vec3::from_array(*point) - origin).abs() > 1.0e-6
+        })
+    }
+    
+    
     fn load_runtime_geometry_asset(reference: &SavedGeometryRef) -> Result<GeometryBucket, String> {
         let bytes = read_runtime_asset_bytes(&reference.asset)?;
         let extension = std::path::Path::new(&reference.asset)
@@ -327,6 +355,7 @@ use winit::{application::ApplicationHandler,dpi::{LogicalSize,PhysicalPosition},
         let mut uploaded_meshes = HashMap::new();
         let mut material_textures = HashMap::new();
         let mut entities_by_name = HashMap::new();
+        let mut entity_geometry: HashMap<EntityId, GeometryBucket> = HashMap::new();
         let mut saved_entity_ids = Vec::with_capacity(doc.entities.len());
         let mut entity_sub_scripts = HashMap::new();
         let mut soft_bodies = SoftBodyRuntimeSystem::default();
@@ -379,6 +408,7 @@ use winit::{application::ApplicationHandler,dpi::{LogicalSize,PhysicalPosition},
                 let bucket = buckets.get(&slot.geometry_index).ok_or_else(|| {
                     format!("Entity '{}' references unavailable mesh geometry {}", saved.name, slot.geometry_index)
                 })?;
+                entity_geometry.entry(entity).or_insert_with(|| bucket.clone());
                 let mesh = *uploaded_meshes
                     .entry(slot.geometry_index)
                     .or_insert_with(|| renderer.geometry.push_geometry(bucket));
@@ -498,6 +528,17 @@ use winit::{application::ApplicationHandler,dpi::{LogicalSize,PhysicalPosition},
             let Some(world_matrix) = scene.transforms.world(entity) else { continue };
             let (world_scale, world_rotation, world_translation) = world_matrix.to_scale_rotation_translation();
             let transform = Transform { translation: world_translation, rotation: world_rotation, scale: world_scale };
+            let referenced_geometry = entity_geometry.get(&entity).cloned().or_else(|| {
+                saved_physics.mesh_asset.as_ref().and_then(|reference| {
+                    match load_runtime_geometry_asset(reference) {
+                        Ok(bucket) => Some(bucket),
+                        Err(error) => {
+                            log::warn!("[RuntimePhysics] Entity '{}': {error}", saved.name);
+                            None
+                        }
+                    }
+                })
+            });
             let shape = match saved_physics.shape_kind {
                 0 => BodyShape::Box {
                     half_extents: Vec3::from_array(saved_physics.half_extents),
@@ -509,13 +550,38 @@ use winit::{application::ApplicationHandler,dpi::{LogicalSize,PhysicalPosition},
                         saved_physics.half_extents[2].max(0.01),
                     ),
                 },
-                4 if !saved_physics.mesh_vertices.is_empty() && saved_physics.mesh_indices.len() >= 3 => BodyShape::TriangleMesh {
-                    vertices: saved_physics.mesh_vertices.clone(),
-                    indices: saved_physics.mesh_indices.clone(),
+                3 => {
+                    let points = referenced_geometry.as_ref().map(|bucket| bucket.vertices.iter()
+                        .map(|vertex| vertex.position).collect::<Vec<_>>()).unwrap_or_default();
+                    if has_usable_convex_hull(&points) {
+                        BodyShape::ConvexHull { points, max_convex_radius: 0.05 }
+                    } else {
+                        log::warn!("[RuntimePhysics] Convex collider on '{}' has no compatible parent mesh; using cube guard", saved.name);
+                        BodyShape::Box { half_extents: Vec3::splat(0.75) }
+                    }
+                },
+                4 => {
+                    if let Some(bucket) = referenced_geometry.as_ref().filter(|bucket| {
+                        bucket.vertices.len() >= 3 && bucket.lod_indices[0].len() >= 3 && bucket.lod_indices[0].iter().all(|index| (*index as usize) < bucket.vertices.len())
+                    }) {
+                        BodyShape::TriangleMesh {
+                            vertices: bucket.vertices.iter().map(|vertex| vertex.position).collect(),
+                            indices: bucket.lod_indices[0].clone(),
+                        }
+                    } else if !saved_physics.mesh_vertices.is_empty() && saved_physics.mesh_indices.len() >= 3 {
+                        // Compatibility path for legacy inline collider geometry.
+                        BodyShape::TriangleMesh {
+                            vertices: saved_physics.mesh_vertices.clone(),
+                            indices: saved_physics.mesh_indices.clone(),
+                        }
+                    } else {
+                        log::warn!("[RuntimePhysics] Mesh collider on '{}' has no compatible parent mesh; using cube guard", saved.name);
+                        BodyShape::Box { half_extents: Vec3::splat(0.75) }
+                    }
                 },
                 kind => {
-                    log::warn!("[RuntimePhysics] Unsupported or invalid saved collider shape {kind} on '{}'; skipping", saved.name);
-                    continue;
+                    log::warn!("[RuntimePhysics] Unsupported saved collider shape {kind} on '{}'; using cube guard", saved.name);
+                    BodyShape::Box { half_extents: Vec3::splat(0.75) }
                 }
             };
             let motion = match saved_physics.motion {
