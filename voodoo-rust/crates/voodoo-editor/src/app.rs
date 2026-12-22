@@ -8133,6 +8133,12 @@ impl VoodooEditorApp {
                 .parent(eid)
                 .and_then(|pid| self.scene.entities.get(pid).map(|m| m.name.clone()));
             let sub_script = self.entity_sub_scripts.get(&eid).cloned();
+            let network = self.scene.transforms.slot_of(eid)
+                .map(|slot| SavedNetworkSettings {
+                    mask: self.net.entity_sync_mask(slot as u32).0,
+                    rate_hz: self.net.entity_sync_rate_hz(slot as u32),
+                })
+                .unwrap_or_default();
             saved_entities.push(SavedEntity {
                 name: meta.name.clone(),
                 active: meta.active,
@@ -8146,6 +8152,7 @@ impl VoodooEditorApp {
                 mesh_slots,
                 physics,
                 soft_body: self.hierarchy.soft_body_settings.get(&eid).cloned(),
+                network,
                 vertex_anim: inst_opt.map(|i| i.vertex_anim),
                 sprite: inst_opt.map(|i| i.sprite),
                 parent_name,
@@ -8321,6 +8328,11 @@ impl VoodooEditorApp {
         doc: &SavedProjectFile,
         preserve_project_meta: bool,
     ) {
+        // Network tracks are keyed by transform-pool slot. Clear the previous
+        // project's tracks before rebuilding the scene so reused slots cannot inherit flags.
+        for (slot, _) in self.net.tracked_slots() {
+            self.net.set_entity_sync(slot, NetEmitMask::NONE, 20.0);
+        }
         self.scene = Scene::new();
         self.mesh_hull_points.clear();
         self.mesh_buckets.clear();
@@ -8627,6 +8639,15 @@ impl VoodooEditorApp {
         }
         self.scene.transforms.propagate();
         for (saved_entity, &entity) in doc.entities.iter().zip(restored_entity_ids.iter()) {
+            if saved_entity.network.mask != 0 {
+                if let Some(slot) = self.scene.transforms.slot_of(entity) {
+                    self.net.set_entity_sync(
+                        slot as u32,
+                        NetEmitMask(saved_entity.network.mask),
+                        saved_entity.network.rate_hz,
+                    );
+                }
+            }
             if let Some(settings) = saved_entity.soft_body.clone() {
                 let mesh = self.scene.instances.iter()
                     .find(|instance| instance.entity == entity)

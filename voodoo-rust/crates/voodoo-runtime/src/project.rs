@@ -254,6 +254,21 @@ impl SubScriptData {
     }
 }
 
+/// Small per-entity networking configuration. Runtime counters and ownership leases are transient.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SavedNetworkSettings {
+    /// NetEmitMask bit flags: position, rotation, scale, vertex animation, sprite animation, material.
+    pub mask: u32,
+    pub rate_hz: f32,
+}
+
+impl Default for SavedNetworkSettings {
+    fn default() -> Self {
+        Self { mask: 0, rate_hz: 20.0 }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SavedEntity {
     pub name: String,
@@ -277,6 +292,9 @@ pub struct SavedEntity {
     /// Optional XPBD cloth / volumetric soft-body simulation attached to a mesh slot.
     #[serde(default)]
     pub soft_body: Option<SoftBodySettings>,
+    /// Per-entity automatic replication channels; legacy projects default to disabled.
+    #[serde(default)]
+    pub network: SavedNetworkSettings,
     pub vertex_anim: Option<VertexAnimParams>,
     pub sprite: Option<SpriteSheetAnim>,
     #[serde(default)]
@@ -422,6 +440,26 @@ impl SavedProjectFile {
 mod tests {
     use super::*;
     use voodoo_gltf::{AnimationChannel, AnimationValues};
+
+    #[test]
+    fn network_settings_round_trip_and_legacy_defaults() {
+        let legacy = r#"{
+            "name":"LegacyCube","active":true,
+            "transform":{"translation":[0.0,0.0,0.0],"rotation":[0.0,0.0,0.0,1.0],"scale":[1.0,1.0,1.0]},
+            "primitive":"Box","water":null,"light":null,"material":null,
+            "physics":null,"vertex_anim":null,"sprite":null
+        }"#;
+        let old_entity: SavedEntity = serde_json::from_str(legacy).unwrap();
+        assert_eq!(old_entity.network.mask, 0);
+        assert_eq!(old_entity.network.rate_hz, 20.0);
+
+        let mut entity = old_entity;
+        entity.network = SavedNetworkSettings { mask: 0b11_0101, rate_hz: 48.0 };
+        let json = serde_json::to_string(&entity).unwrap();
+        let decoded: SavedEntity = serde_json::from_str(&json).unwrap();
+        assert_eq!(decoded.network.mask, 0b11_0101);
+        assert_eq!(decoded.network.rate_hz, 48.0);
+    }
 
     #[test]
     fn legacy_entity_json_remains_compatible() {
