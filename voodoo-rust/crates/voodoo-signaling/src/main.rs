@@ -643,7 +643,7 @@ async fn relay_packet(
     sender: &str,
     packet: voodoo_net::ReplicationPacket,
 ) {
-    let mut guard = state.write().await;
+    let guard = state.read().await;
     let Some(room) = guard.peer_rooms.get(sender).cloned() else { return; };
     let entity_slot = match &packet {
         voodoo_net::ReplicationPacket::TransformSnapshot { entity_slot, .. }

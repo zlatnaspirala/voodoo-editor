@@ -317,6 +317,7 @@ impl NetworkSession {
         if self.local_peer_id.is_some() { let slots: Vec<u32> = self.tracked.keys().copied().collect(); for slot in slots { self.request_ownership(slot); } }
         events
     }
+    #[cfg(target_os = "emscripten")]
     fn handle_signal(&mut self, message: SignalMessage) {
         match message {
             SignalMessage::Welcome { peer_id, .. } => self.inbox.push(NetworkEvent::Connected { peer_id }),
