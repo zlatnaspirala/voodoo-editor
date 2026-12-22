@@ -7761,7 +7761,7 @@ impl VoodooEditorApp {
         if let Some(cached) = self.imported_asset_cache.get(&cache_key) {
             for (mesh_index, mesh_id) in cached.mesh_ids.iter().enumerate() {
                 self.mesh_asset_refs.insert(*mesh_id, SavedGeometryRef {
-                    asset: rel_path.replace('\\\\', "/"),
+                    asset: rel_path.replace('\\', "/"),
                     mesh_index: Some(mesh_index),
                 });
             }
@@ -7948,6 +7948,7 @@ impl VoodooEditorApp {
         // Every referenced mesh must resolve to an asset. Imported meshes reuse their
         // original model file; generated geometry is content-addressed under Assets/internal.
         let mesh_ids: Vec<MeshId> = self.scene.instances.iter().map(|instance| instance.mesh).collect();
+        let mut wrote_internal_assets = false;
         for mesh_id in mesh_ids {
             if self.mesh_asset_refs.contains_key(&mesh_id) {
                 continue;
@@ -7957,10 +7958,14 @@ impl VoodooEditorApp {
             let asset_data = serde_json::to_vec(&SavedMeshGeometry::from_bucket(geometry))
                 .map_err(|error| format!("Could not serialize generated mesh {:?}: {error}", mesh_id))?;
             let asset_path = self.assets.save_internal_asset("meshes", "vmesh", &asset_data)?;
+            wrote_internal_assets = true;
             self.mesh_asset_refs.insert(mesh_id, SavedGeometryRef {
                 asset: asset_path,
                 mesh_index: None,
             });
+        }
+        if wrote_internal_assets {
+            self.assets.rescan();
         }
 
         let mut saved_entities = Vec::new();

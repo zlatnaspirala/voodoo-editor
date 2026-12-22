@@ -338,7 +338,6 @@ impl AssetRegistry {
                 .map_err(|error| format!("Could not save internal asset {}: {error}", destination.display()))?;
         }
 
-        self.rescan();
         Ok(rel_path)
     }
 
