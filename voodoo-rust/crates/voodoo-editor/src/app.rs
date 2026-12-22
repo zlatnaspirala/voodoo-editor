@@ -3,7 +3,7 @@ use crate::egui_rhi::EguiRhiRenderer;
 use crate::input::{ControllerKind, ControllerRuntime, EditorCameraState, KeyboardState};
 use crate::project::{
     ProjectState, SavedAnimationClip, SavedEntity, SavedMaterial, SavedPhysics, SavedPrimitiveKind, SavedProjectFile,
-    SavedRenderSettings, SavedMeshGeometry, SavedMeshMaterial, SavedMeshSlot, SavedCinematicPath, SubScriptData,
+    SavedRenderSettings, SavedMeshGeometry, SavedMeshMaterial, SavedMeshSlot, SavedGeometryRef, SavedCinematicPath, SubScriptData,
 };
 use crate::ui::assets_panel::{AssetsPanelAction, AssetsPanelState};
 use crate::ui::game_ui::UiCanvasEditorExt;
@@ -3228,6 +3228,8 @@ pub struct VoodooEditorApp {
     pub assets: AssetRegistry,
     pub mesh_hull_points: HashMap<MeshId, Vec<[f32; 3]>>,
     pub mesh_buckets: HashMap<MeshId, GeometryBucket>,
+    /// Original asset source for imported mesh geometry; generated geometry is externalized on save.
+    pub mesh_asset_refs: HashMap<MeshId, SavedGeometryRef>,
     pub entity_primitives: HashMap<EntityId, SavedPrimitiveKind>,
     pub entity_physics_desc: HashMap<EntityId, BodyDesc>,
     pub soft_bodies: SoftBodyRuntimeSystem,
@@ -3714,7 +3716,8 @@ impl VoodooEditorApp {
             return;
         }
         let project_json = if matches!(target, PackageTarget::Web | PackageTarget::Windows) {
-            match self.capture_snapshot().to_json() { Ok(json)=>Some(json), Err(error)=>{self.package_status=format!("Could not serialize the open project for runtime packaging: {error}");return;} }
+            let doc = match self.capture_snapshot() { Ok(doc) => doc, Err(error) => { self.package_status = format!("Could not save project geometry assets: {error}"); return; } };
+            match doc.to_json() { Ok(json)=>Some(json), Err(error)=>{self.package_status=format!("Could not serialize the open project for runtime packaging: {error}");return;} }
         } else { None };
         let options = PackageBuildOptions {
             web_project_json: if target == PackageTarget::Web { project_json.clone() } else { None },
@@ -4071,6 +4074,7 @@ impl VoodooEditorApp {
             assets: AssetRegistry::new(),
             mesh_hull_points: HashMap::new(),
             mesh_buckets: HashMap::new(),
+            mesh_asset_refs: HashMap::new(),
             entity_primitives: HashMap::new(),
             entity_physics_desc: HashMap::new(),
             soft_bodies: SoftBodyRuntimeSystem::default(),
@@ -4317,7 +4321,7 @@ impl VoodooEditorApp {
             .insert(sun_eid, SavedPrimitiveKind::Light);
 
         app.hierarchy.selected_entity = Some(hero);
-        app.undo_baseline = Some(app.capture_snapshot());
+        app.undo_baseline = app.capture_snapshot().ok();
 
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -4794,7 +4798,7 @@ impl VoodooEditorApp {
         }
 
         if self.undo_baseline.is_none() {
-            self.undo_baseline = Some(self.capture_snapshot());
+            self.undo_baseline = self.capture_snapshot().ok();
         }
 
         // 3. Build pure-Rust egui UI
@@ -5215,7 +5219,7 @@ impl VoodooEditorApp {
                         {
                             self.undo_stack.clear();
                             self.redo_stack.clear();
-                            self.undo_baseline = Some(self.capture_snapshot());
+                            self.undo_baseline = self.capture_snapshot().ok();
                             self.has_uncommitted_edit = false;
                             ui.close_menu();
                         }
@@ -7680,7 +7684,7 @@ impl VoodooEditorApp {
         self.project.status_message = "New unsaved project".into();
         self.undo_stack.clear();
         self.redo_stack.clear();
-        self.undo_baseline = Some(self.capture_snapshot());
+        self.undo_baseline = self.capture_snapshot().ok();
         self.has_uncommitted_edit = false;
     }
 
@@ -7755,6 +7759,12 @@ impl VoodooEditorApp {
             );
         }
         if let Some(cached) = self.imported_asset_cache.get(&cache_key) {
+            for (mesh_index, mesh_id) in cached.mesh_ids.iter().enumerate() {
+                self.mesh_asset_refs.insert(*mesh_id, SavedGeometryRef {
+                    asset: rel_path.replace('\\\\', "/"),
+                    mesh_index: Some(mesh_index),
+                });
+            }
             let mut node_entities: Vec<Option<EntityId>> =
                 vec![None; cached.imported.nodes.len()];
             for (idx, node) in cached.imported.nodes.iter().enumerate() {
@@ -7810,7 +7820,10 @@ impl VoodooEditorApp {
     }
 
     fn commit_undo_step(&mut self) {
-        let current = self.capture_snapshot();
+        let current = match self.capture_snapshot() {
+            Ok(snapshot) => snapshot,
+            Err(error) => { self.project.status_message = error; return; }
+        };
         if let Some(prev) = self.undo_baseline.replace(current) {
             self.undo_stack.push(prev);
             if self.undo_stack.len() > 40 {
@@ -7825,10 +7838,14 @@ impl VoodooEditorApp {
         if self.has_uncommitted_edit {
             self.commit_undo_step();
         }
-        let Some(prev) = self.undo_stack.pop() else {
+        let Some(prev) = self.undo_stack.last().cloned() else {
             return;
         };
-        let current = self.capture_snapshot();
+        let current = match self.capture_snapshot() {
+            Ok(snapshot) => snapshot,
+            Err(error) => { self.project.status_message = error; return; }
+        };
+        self.undo_stack.pop();
         self.redo_stack.push(current);
         self.restore_snapshot(rhi, &prev, true);
         self.undo_baseline = Some(prev);
@@ -7837,10 +7854,14 @@ impl VoodooEditorApp {
     }
 
     fn perform_redo(&mut self, rhi: &mut dyn RhiDevice) {
-        let Some(next) = self.redo_stack.pop() else {
+        let Some(next) = self.redo_stack.last().cloned() else {
             return;
         };
-        let current = self.capture_snapshot();
+        let current = match self.capture_snapshot() {
+            Ok(snapshot) => snapshot,
+            Err(error) => { self.project.status_message = error; return; }
+        };
+        self.redo_stack.pop();
         self.undo_stack.push(current);
         self.restore_snapshot(rhi, &next, true);
         self.undo_baseline = Some(next);
@@ -7849,7 +7870,10 @@ impl VoodooEditorApp {
     }
 
     fn build_package_bundle(&mut self) {
-        let doc = self.capture_snapshot();
+        let doc = match self.capture_snapshot() {
+            Ok(doc) => doc,
+            Err(error) => { self.package_status = format!("Could not save project geometry assets: {error}"); return; }
+        };
         let safe_name = ProjectState::sanitize_name(&doc.project_name);
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -7920,11 +7944,28 @@ impl VoodooEditorApp {
         }
     }
 
-    pub fn capture_snapshot(&self) -> SavedProjectFile {
+    pub fn capture_snapshot(&mut self) -> Result<SavedProjectFile, String> {
+        // Every referenced mesh must resolve to an asset. Imported meshes reuse their
+        // original model file; generated geometry is content-addressed under Assets/internal.
+        let mesh_ids: Vec<MeshId> = self.scene.instances.iter().map(|instance| instance.mesh).collect();
+        for mesh_id in mesh_ids {
+            if self.mesh_asset_refs.contains_key(&mesh_id) {
+                continue;
+            }
+            let geometry = self.mesh_buckets.get(&mesh_id)
+                .ok_or_else(|| format!("Cannot save mesh {:?}: CPU geometry is unavailable", mesh_id))?;
+            let asset_data = serde_json::to_vec(&SavedMeshGeometry::from_bucket(geometry))
+                .map_err(|error| format!("Could not serialize generated mesh {:?}: {error}", mesh_id))?;
+            let asset_path = self.assets.save_internal_asset("meshes", "vmesh", &asset_data)?;
+            self.mesh_asset_refs.insert(mesh_id, SavedGeometryRef {
+                asset: asset_path,
+                mesh_index: None,
+            });
+        }
+
         let mut saved_entities = Vec::new();
         let mut saved_entity_indices: HashMap<EntityId, usize> = HashMap::new();
-        let mut saved_mesh_geometries = Vec::new();
-        let mut mesh_geometry_indices: HashMap<MeshId, usize> = HashMap::new();
+        let saved_mesh_geometries = Vec::new();
         let mut linked_lights = Vec::new();
         for (eid, meta) in &self.scene.entities {
             saved_entity_indices.insert(eid, saved_entities.len());
@@ -7973,14 +8014,8 @@ impl VoodooEditorApp {
                 .enumerate()
                 .filter_map(|(slot_index, instance)| {
                     let geometry = self.mesh_buckets.get(&instance.mesh)?;
-                    let geometry_index = if let Some(index) = mesh_geometry_indices.get(&instance.mesh) {
-                        *index
-                    } else {
-                        let index = saved_mesh_geometries.len();
-                        saved_mesh_geometries.push(SavedMeshGeometry::from_bucket(geometry));
-                        mesh_geometry_indices.insert(instance.mesh, index);
-                        index
-                    };
+                    let geometry_index = 0; // Legacy compatibility field; new projects use geometry_asset.
+                    let geometry_asset = self.mesh_asset_refs.get(&instance.mesh)?.clone();
                     let material = self.renderer.material_snapshot(instance.material)
                         .map(|(base_color, metallic, roughness, emissive)| SavedMaterial {
                             textures: self.hierarchy.material_textures.get(&instance.material).cloned().unwrap_or_default(),
@@ -7992,7 +8027,7 @@ impl VoodooEditorApp {
                     Some(SavedMeshSlot {
                         slot_index,
                         geometry_index,
-                        geometry_asset: None,
+                        geometry_asset: Some(geometry_asset),
                         material,
                         material_asset: self.hierarchy.material_assets.get(&(eid, instance.material)).cloned(),
                         vertex_anim: Some(instance.vertex_anim),
@@ -8127,11 +8162,14 @@ impl VoodooEditorApp {
             script_variables: self.node_canvas.script_variables.clone(),
             next_script_variable_id: self.node_canvas.next_script_variable_id,
             ui_canvas: Some(self.ui_canvas.clone()),
-        }
+        })
     }
 
     fn save_current_project(&mut self) {
-        let doc = self.capture_snapshot();
+        let doc = match self.capture_snapshot() {
+            Ok(doc) => doc,
+            Err(error) => { self.project.status_message = error; return; }
+        };
         match doc.to_json() {
             Ok(json) => {
                 if let Err(err) = self.project.save_json(&json) {
@@ -8216,6 +8254,7 @@ impl VoodooEditorApp {
         self.scene = Scene::new();
         self.mesh_hull_points.clear();
         self.mesh_buckets.clear();
+        self.mesh_asset_refs.clear();
         self.imported_asset_cache.clear();
         self.hierarchy.material_textures.clear();
         self.hierarchy.material_assets.clear();
@@ -8249,6 +8288,7 @@ impl VoodooEditorApp {
 
         let mut restored_material_ids: HashMap<String, MaterialId> = HashMap::new();
         let mut restored_mesh_ids: HashMap<usize, MeshId> = HashMap::new();
+        let mut restored_asset_mesh_ids: HashMap<(String, Option<usize>), MeshId> = HashMap::new();
         let mut name_to_eid = HashMap::new();
         let mut restored_entity_ids = Vec::with_capacity(doc.entities.len());
         let mut first_entity = None;
@@ -8325,24 +8365,70 @@ impl VoodooEditorApp {
                 let mut mesh_slots = se.mesh_slots.clone();
                 mesh_slots.sort_by_key(|slot| slot.slot_index);
                 for slot in mesh_slots {
-                    let Some(saved_geometry) = doc.mesh_geometries.get(slot.geometry_index) else {
-                        continue;
-                    };
-                    let (mesh, bounds) = if let Some(mesh) = restored_mesh_ids.get(&slot.geometry_index) {
-                        let bounds = self.mesh_buckets.get(mesh)
-                            .map(|bucket| bucket.bounds)
-                            .unwrap_or_default();
-                        (*mesh, bounds)
+                    let (mesh, bounds) = if let Some(reference) = slot.geometry_asset.as_ref() {
+                        let key = (reference.asset.clone(), reference.mesh_index);
+                        if let Some(mesh) = restored_asset_mesh_ids.get(&key) {
+                            let bounds = self.mesh_buckets.get(mesh)
+                                .map(|bucket| bucket.bounds)
+                                .unwrap_or_default();
+                            (*mesh, bounds)
+                        } else {
+                            let bytes = self.assets.read_bytes(&reference.asset)
+                                .ok_or_else(|| format!("Missing geometry asset {}", reference.asset));
+                            let bucket_result: Result<GeometryBucket, String> = bytes.and_then(|bytes| {
+                                let extension = Path::new(&reference.asset)
+                                    .extension().and_then(|ext| ext.to_str()).unwrap_or("");
+                                if extension.eq_ignore_ascii_case("vmesh") {
+                                    let geometry: SavedMeshGeometry = serde_json::from_slice(&bytes)
+                                        .map_err(|error| format!("Invalid geometry asset {}: {error}", reference.asset))?;
+                                    Ok(geometry.into_bucket())
+                                } else {
+                                    let imported = decode_model_bytes(&reference.asset, &bytes)
+                                        .map_err(|error| format!("Could not decode geometry asset {}: {error}", reference.asset))?;
+                                    let mesh_index = reference.mesh_index.unwrap_or(0);
+                                    imported.meshes.get(mesh_index)
+                                        .map(|mesh| mesh.geometry.clone())
+                                        .ok_or_else(|| format!("Geometry asset {} has no mesh at index {}", reference.asset, mesh_index))
+                                }
+                            });
+                            let bucket = match bucket_result {
+                                Ok(bucket) => bucket,
+                                Err(error) => {
+                                    log::error!("[ProjectLoad] Entity '{}': {error}", se.name);
+                                    continue;
+                                }
+                            };
+                            let mesh = self.renderer.geometry.push_geometry(&bucket);
+                            self.mesh_hull_points.insert(
+                                mesh,
+                                bucket.vertices.iter().map(|vertex| vertex.position).collect(),
+                            );
+                            self.mesh_buckets.insert(mesh, bucket.clone());
+                            self.mesh_asset_refs.insert(mesh, reference.clone());
+                            restored_asset_mesh_ids.insert(key, mesh);
+                            (mesh, bucket.bounds)
+                        }
+                    } else if let Some(saved_geometry) = doc.mesh_geometries.get(slot.geometry_index) {
+                        if let Some(mesh) = restored_mesh_ids.get(&slot.geometry_index) {
+                            let bounds = self.mesh_buckets.get(mesh)
+                                .map(|bucket| bucket.bounds)
+                                .unwrap_or_default();
+                            (*mesh, bounds)
+                        } else {
+                            let bucket = saved_geometry.clone().into_bucket();
+                            let mesh = self.renderer.geometry.push_geometry(&bucket);
+                            self.mesh_hull_points.insert(
+                                mesh,
+                                bucket.vertices.iter().map(|vertex| vertex.position).collect(),
+                            );
+                            self.mesh_buckets.insert(mesh, bucket.clone());
+                            restored_mesh_ids.insert(slot.geometry_index, mesh);
+                            (mesh, bucket.bounds)
+                        }
                     } else {
-                        let bucket = saved_geometry.clone().into_bucket();
-                        let mesh = self.renderer.geometry.push_geometry(&bucket);
-                        self.mesh_hull_points.insert(
-                            mesh,
-                            bucket.vertices.iter().map(|vertex| vertex.position).collect(),
-                        );
-                        self.mesh_buckets.insert(mesh, bucket.clone());
-                        restored_mesh_ids.insert(slot.geometry_index, mesh);
-                        (mesh, bucket.bounds)
+                        log::error!("[ProjectLoad] Entity '{}' mesh slot {} has no valid geometry asset or legacy geometry index {}",
+                            se.name, slot.slot_index, slot.geometry_index);
+                        continue;
                     };
                     let material = self.restore_mesh_material(
                         rhi,
