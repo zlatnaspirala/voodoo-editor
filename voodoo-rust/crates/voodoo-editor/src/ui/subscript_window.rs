@@ -137,6 +137,9 @@ impl SubScriptWindowState {
         self.is_maximized = true;
         self.active_root_entity = Some(root_eid);
         self.selected_child = Some(root_eid);
+        // Every new open starts in the model viewport, even if the previous
+        // session was left on the Visual Script tab.
+        self.view_mode = SubScriptViewMode::PreviewOnly;
         self.node_canvas.set_script_graph(sub_script.graph.clone());
         self.node_canvas.modified = false;
         self.is_saved = true;
