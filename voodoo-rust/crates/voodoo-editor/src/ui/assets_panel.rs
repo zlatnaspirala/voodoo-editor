@@ -1,4 +1,5 @@
 use crate::assets::{AssetEntry, AssetKind, AssetRegistry};
+use crate::project::SavedCinematicPath;
 use egui::{Color32, FontId, Pos2, Rect, RichText, Shape, Stroke, Vec2};
 use std::collections::HashMap;
 use std::path::Path;
@@ -11,6 +12,7 @@ pub enum AssetsPanelAction {
     None,
     SpawnAsset(String),
     AddScriptNode(String, AssetKind),
+    SelectCinematicPath(u64),
 }
 
 #[derive(Debug, Clone)]
@@ -88,10 +90,28 @@ pub fn kind_color(kind: AssetKind) -> Color32 {
     }
 }
 
-const OBJ_ICON: &[u8] = include_bytes!("../../../../assets/icons/assets-icons/file-icon-obj.webp");
-const GLB_ICON: &[u8] = include_bytes!("../../../../assets/icons/assets-icons/file-icon-glb.webp");
+// const OBJ_ICON: &[u8] = include_bytes!("../../../../assets/icons/assets-icons/file-icon-obj.webp");
+// const GLB_ICON: &[u8] = include_bytes!("../../../../assets/icons/assets-icons/file-icon-glb.webp");
+// const BVH_ICON: &[u8] = include_bytes!("../../../../assets/icons/assets-icons/file-icon-bvh.webp");
+// const MP3_ICON: &[u8] = include_bytes!("../../../../assets/icons/assets-icons/file-icon-mp3.webp");
+// const MP4_ICON: &[u8] = include_bytes!("../../../../assets/icons/assets-icons/file-icon-mp4.webp");
+const FONT_ICON: &[u8] = include_bytes!("../../../../assets/icons/assets-icons/file-icon-font.png");
+const UNKNOWN_ICON: &[u8] = include_bytes!("../../../../assets/icons/assets-icons/unknown.png");
+const TEXTURE_ICON: &[u8] = include_bytes!("../../../../assets/icons/assets-icons/file-icon-texture.png");
+
+fn asset_icon_texture_key(kind: AssetKind, ext: &str) -> &str {
+    match kind {
+        AssetKind::Texture => "texture",
+        AssetKind::Font => "font",
+        AssetKind::Other => "unknown",
+        _ => ext,
+    }
+}
+
+const OBJ_ICON: &[u8] = include_bytes!("../../../../assets/icons/assets-icons/file-icon-obj.png");
+const GLB_ICON: &[u8] = include_bytes!("../../../../assets/icons/assets-icons/file-icon-glb.png");
 const BVH_ICON: &[u8] = include_bytes!("../../../../assets/icons/assets-icons/file-icon-bvh.webp");
-const MP3_ICON: &[u8] = include_bytes!("../../../../assets/icons/assets-icons/file-icon-mp3.webp");
+const MP3_ICON: &[u8] = include_bytes!("../../../../assets/icons/assets-icons/file-icon-mp3.png");
 const MP4_ICON: &[u8] = include_bytes!("../../../../assets/icons/assets-icons/file-icon-mp4.webp");
 
 /// Paints a bundled format icon when one exists, retaining vector fallbacks for other assets.
@@ -342,6 +362,9 @@ impl AssetsPanelState {
             ("bvh", BVH_ICON),
             ("mp3", MP3_ICON),
             ("mp4", MP4_ICON),
+            ("texture", TEXTURE_ICON),
+            ("font", FONT_ICON),
+            ("unknown", UNKNOWN_ICON),
         ] {
             if self.icon_textures.contains_key(ext) {
                 continue;
@@ -366,7 +389,13 @@ impl AssetsPanelState {
         self.cached = None;
     }
 
-    pub fn draw(&mut self, ui: &mut egui::Ui, assets: &mut AssetRegistry) -> AssetsPanelAction {
+    pub fn draw(
+        &mut self,
+        ui: &mut egui::Ui,
+        assets: &mut AssetRegistry,
+        cinematic_paths: &[SavedCinematicPath],
+        active_cinematic_path_id: u64,
+    ) -> AssetsPanelAction {
         self.ensure_icon_textures(ui.ctx());
         let mut action = AssetsPanelAction::None;
 
@@ -402,6 +431,91 @@ impl AssetsPanelState {
                 ui.label(format!("{} total assets", assets.entries.len()));
             });
         });
+
+        // Project-owned cinematic paths live beside imported file assets. They are
+        // selectable project assets, not files in the external assets directory.
+        ui.horizontal(|ui| {
+            ui.strong("Cinematic Paths");
+            ui.label(format!("{} project assets", cinematic_paths.len()));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.small("Project");
+            });
+        });
+        if cinematic_paths.is_empty() {
+            ui.label(RichText::new("No cinematic paths yet. Create one from the Cinematic Path tool.").weak());
+        } else {
+            egui::ScrollArea::horizontal()
+                .id_salt("cinematic_path_assets_scroll")
+                .max_height(94.0)
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        for path in cinematic_paths {
+                            let selected = path.id == active_cinematic_path_id;
+                            let tile_size = Vec2::new(104.0, 86.0);
+                            let (rect, response) = ui.allocate_exact_size(tile_size, egui::Sense::click());
+                            if selected {
+                                ui.painter().rect_filled(rect, 5.0, Color32::from_rgb(33, 62, 102));
+                                ui.painter().rect_stroke(rect, 5.0, Stroke::new(1.0, Color32::from_rgb(60, 130, 230)));
+                            } else if response.hovered() {
+                                ui.painter().rect_filled(rect, 5.0, Color32::from_rgb(30, 36, 48));
+                            }
+
+                            // Camera-on-rails glyph: three keyframe points connected by a path.
+                            let center = Pos2::new(rect.center().x, rect.min.y + 25.0);
+                            let p0 = center + Vec2::new(-20.0, 7.0);
+                            let p1 = center + Vec2::new(0.0, -7.0);
+                            let p2 = center + Vec2::new(20.0, 5.0);
+                            let path_color = Color32::from_rgb(96, 210, 190);
+                            let path_stroke = Stroke::new(2.0, path_color);
+                            ui.painter().line_segment([p0, p1], path_stroke);
+                            ui.painter().line_segment([p1, p2], path_stroke);
+                            for point in [p0, p1, p2] {
+                                ui.painter().circle_filled(point, 3.5, Color32::from_rgb(20, 24, 34));
+                                ui.painter().circle_stroke(point, 3.5, Stroke::new(1.5, path_color));
+                            }
+                            let camera = Rect::from_center_size(center + Vec2::new(0.0, 0.0), Vec2::new(12.0, 8.0));
+                            ui.painter().rect_stroke(camera, 1.5, Stroke::new(1.2, Color32::from_rgb(190, 220, 255)));
+                            ui.painter().line_segment(
+                                [Pos2::new(camera.max.x, camera.center().y - 2.0), Pos2::new(camera.max.x + 4.0, camera.center().y - 4.0)],
+                                Stroke::new(1.2, Color32::from_rgb(190, 220, 255)),
+                            );
+
+                            let name_clip = Rect::from_min_max(
+                                Pos2::new(rect.min.x + 4.0, rect.min.y + 48.0),
+                                Pos2::new(rect.max.x - 4.0, rect.max.y - 17.0),
+                            );
+                            let name_color = if selected { Color32::WHITE } else { Color32::from_rgb(205, 211, 222) };
+                            let name_galley = ui.painter().layout(
+                                path.name.clone(),
+                                FontId::proportional(10.5),
+                                name_color,
+                                name_clip.width(),
+                            );
+                            ui.painter()
+                                .with_clip_rect(name_clip)
+                                .galley(Pos2::new(rect.center().x - name_galley.size().x * 0.5, name_clip.min.y), name_galley, name_color);
+                            ui.painter().text(
+                                Pos2::new(rect.center().x, rect.max.y - 8.0),
+                                egui::Align2::CENTER_CENTER,
+                                format!("{} keys", path.path.keyframes.len()),
+                                FontId::proportional(9.0),
+                                Color32::from_rgb(145, 160, 180),
+                            );
+                            let clicked = response.clicked();
+                            response.on_hover_text(format!(
+                                "{}  •  ID {}  •  {} keyframes",
+                                path.name,
+                                path.id,
+                                path.path.keyframes.len()
+                            ));
+                            if clicked && !selected {
+                                action = AssetsPanelAction::SelectCinematicPath(path.id);
+                            }
+                        }
+                    });
+                });
+        }
+        ui.separator();
 
         // Category Filter Chips
         let total_all = assets.entries.len();
@@ -560,139 +674,86 @@ impl AssetsPanelState {
             }
         });
 
-        // Scrollable List with Vector Icons and Badges
+        // Compact icon-only asset grid. Full file details remain available on hover
+        // and in the selected asset preview below.
         egui::ScrollArea::vertical()
             .id_salt("assets_list_scroll")
-            .max_height(160.0)
+            .max_height(220.0)
             .show(ui, |ui| {
-                for &entry_index in &self.matching_index_scratch {
-                    let entry = &assets.entries[entry_index];
-                    let is_selected =
-                        self.selected_rel_path.as_deref() == Some(entry.rel_path.as_str());
-                    let row_height = 34.0;
-                    let (row_rect, row_resp) = ui.allocate_exact_size(
-                        Vec2::new(ui.available_width(), row_height),
-                        egui::Sense::click(),
-                    );
+                let icon_size = Vec2::splat(48.0);
+                let item_size = Vec2::new(96.0, 104.0);
+                let available_width = ui.available_width().max(item_size.x);
+                let columns = ((available_width / item_size.x).floor() as usize).max(1);
+                egui::Grid::new("assets_icon_grid")
+                    .num_columns(columns)
+                    .spacing(Vec2::splat(4.0))
+                    .show(ui, |ui| {
+                        for (item_index, &entry_index) in self.matching_index_scratch.iter().enumerate() {
+                            let entry = &assets.entries[entry_index];
+                            let is_selected =
+                                self.selected_rel_path.as_deref() == Some(entry.rel_path.as_str());
+                            let (item_rect, item_response) =
+                                ui.allocate_exact_size(item_size, egui::Sense::click());
 
-                    if row_resp.clicked() && !is_selected {
-                        self.selected_rel_path = Some(entry.rel_path.clone());
-                        self.cached = None;
-                    }
+                            if item_response.clicked() && !is_selected {
+                                self.selected_rel_path = Some(entry.rel_path.clone());
+                                self.cached = None;
+                            }
 
-                    let is_hovered = row_resp.hovered();
+                            if is_selected {
+                                ui.painter().rect_filled(
+                                    item_rect,
+                                    5.0,
+                                    Color32::from_rgb(33, 62, 102),
+                                );
+                                ui.painter().rect_stroke(
+                                    item_rect,
+                                    5.0,
+                                    Stroke::new(1.0, Color32::from_rgb(60, 130, 230)),
+                                );
+                            } else if item_response.hovered() {
+                                ui.painter().rect_filled(
+                                    item_rect,
+                                    5.0,
+                                    Color32::from_rgb(30, 36, 48),
+                                );
+                            }
 
-                    // Row background
-                    if is_selected {
-                        ui.painter().rect_filled(
-                            row_rect,
-                            3.0,
-                            Color32::from_rgb(33, 62, 102),
-                        );
-                        ui.painter().rect_stroke(
-                            row_rect,
-                            3.0,
-                            Stroke::new(1.0_f32, Color32::from_rgb(60, 130, 230)),
-                        );
-                    } else if is_hovered {
-                        ui.painter().rect_filled(
-                            row_rect,
-                            3.0,
-                            Color32::from_rgb(30, 36, 48),
-                        );
-                    }
-
-                    // 1. Icon (18x18)
-                    let icon_rect = Rect::from_min_size(
-                        Pos2::new(row_rect.min.x + 4.0, row_rect.min.y + 4.0),
-                        Vec2::new(36.0, 36.0),
-                    );
-                    let ext = entry.extension();
-                    paint_asset_icon(ui.painter(), icon_rect, entry.kind, &ext, self.icon_textures.get(&ext));
-
-                    // 2. Format Badge (e.g. GLB, PNG, BVH)
-                    let badge_rect = Rect::from_min_size(
-                        Pos2::new(row_rect.min.x + 34.0, row_rect.min.y + 9.0),
-                        Vec2::new(38.0, 16.0),
-                    );
-                    let kcol = kind_color(entry.kind);
-                    let badge_bg = Color32::from_rgba_unmultiplied(
-                        kcol.r() / 5,
-                        kcol.g() / 5,
-                        kcol.b() / 5,
-                        255,
-                    );
-                    ui.painter().rect_filled(badge_rect, 2.0, badge_bg);
-                    ui.painter().rect_stroke(
-                        badge_rect,
-                        2.0,
-                        Stroke::new(1.0_f32, kcol.linear_multiply(0.7)),
-                    );
-                    ui.painter().text(
-                        badge_rect.center(),
-                        egui::Align2::CENTER_CENTER,
-                        entry.kind.label(),
-                        FontId::monospace(9.0),
-                        kcol,
-                    );
-
-                    // 3. Filename & Folder tag
-                    let name = entry.file_name();
-                    let folder = entry.folder();
-                    let text_pos = Pos2::new(row_rect.min.x + 78.0, row_rect.center().y);
-                    let text_color = if is_selected {
-                        Color32::WHITE
-                    } else {
-                        Color32::from_rgb(220, 225, 235)
-                    };
-
-                    let label_text = if folder.is_empty() {
-                        name.to_string()
-                    } else {
-                        format!("{name}  [{folder}]")
-                    };
-
-                    // Size text right-aligned
-                    let size_kb = entry.byte_len as f32 / 1024.0;
-                    let size_text = if size_kb > 1024.0 {
-                        format!("{:.1} MB", size_kb / 1024.0)
-                    } else {
-                        format!("{size_kb:.1} KB")
-                    };
-                    let right_x = row_rect.max.x - 6.0;
-                    ui.painter().text(
-                        Pos2::new(right_x, row_rect.center().y),
-                        egui::Align2::RIGHT_CENTER,
-                        size_text,
-                        FontId::monospace(10.0),
-                        Color32::from_rgb(130, 140, 160),
-                    );
-
-                    // Truncated display text
-                    let max_chars = (((right_x - (row_rect.min.x + 82.0) - 50.0).max(10.0))
-                        / 7.0) as usize;
-                    let display_label = if label_text.len() > max_chars && max_chars > 3 {
-                        format!("{}...", &label_text[..max_chars - 3])
-                    } else {
-                        label_text
-                    };
-                    ui.painter().text(
-                        text_pos,
-                        egui::Align2::LEFT_CENTER,
-                        display_label,
-                        FontId::proportional(12.0),
-                        text_color,
-                    );
-
-                    // Tooltip on hover
-                    row_resp.on_hover_ui(|ui| {
-                        ui.horizontal(|ui| {
-                            let (tip_icon_rect, _) = ui.allocate_exact_size(
-                                Vec2::new(22.0, 22.0),
-                                egui::Sense::hover(),
+                            let icon_center = Pos2::new(item_rect.center().x, item_rect.min.y + 27.0);
+                            let icon_rect = Rect::from_center_size(icon_center, icon_size);
+                            let ext = entry.extension();
+                            paint_asset_icon(
+                                ui.painter(),
+                                icon_rect,
+                                entry.kind,
+                                &ext,
+                                self.icon_textures.get(asset_icon_texture_key(entry.kind, &ext)),
                             );
-                            paint_asset_icon(ui.painter(), tip_icon_rect, entry.kind, &ext, self.icon_textures.get(&ext));
-                            ui.vertical(|ui| {
+
+                            let filename_color = if is_selected {
+                                Color32::WHITE
+                            } else {
+                                Color32::from_rgb(205, 211, 222)
+                            };
+                            let filename_clip = Rect::from_min_max(
+                                Pos2::new(item_rect.min.x + 4.0, item_rect.min.y + 53.0),
+                                Pos2::new(item_rect.max.x - 4.0, item_rect.max.y - 3.0),
+                            );
+                            let filename_galley = ui.painter().layout(
+                                entry.file_name().to_owned(),
+                                FontId::proportional(10.5),
+                                filename_color,
+                                filename_clip.width(),
+                            );
+                            let filename_pos = Pos2::new(
+                                item_rect.center().x - filename_galley.size().x * 0.5,
+                                filename_clip.min.y,
+                            );
+                            ui.painter()
+                                .with_clip_rect(filename_clip)
+                                .galley(filename_pos, filename_galley, filename_color);
+
+                            item_response.on_hover_ui(|ui| {
                                 ui.strong(&entry.rel_path);
                                 ui.small(format!(
                                     "Format: {} | Size: {} bytes ({:.2} KB)",
@@ -700,13 +761,13 @@ impl AssetsPanelState {
                                     entry.byte_len,
                                     entry.byte_len as f32 / 1024.0
                                 ));
-                                if !entry.folder().is_empty() {
-                                    ui.small(format!("Folder: assets/{}/", entry.folder()));
-                                }
                             });
-                        });
+
+                            if (item_index + 1) % columns == 0 {
+                                ui.end_row();
+                            }
+                        }
                     });
-                }
             });
 
         ui.separator();
@@ -737,7 +798,7 @@ impl AssetsPanelState {
                                 .and_then(|e| e.to_str())
                                 .map(|s| s.to_ascii_lowercase())
                                 .unwrap_or_default();
-                            paint_asset_icon(ui.painter(), preview_icon_rect, preview.kind, &ext, self.icon_textures.get(&ext));
+                            paint_asset_icon(ui.painter(), preview_icon_rect, preview.kind, &ext, self.icon_textures.get(asset_icon_texture_key(preview.kind, &ext)));
 
                             let kind_col = kind_color(preview.kind);
                             ui.colored_label(

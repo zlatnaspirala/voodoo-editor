@@ -345,6 +345,17 @@ pub enum OpCode {
         speed_reg: u16,
         looping_reg: u16,
     },
+    AnimationControl {
+        clip_reg: u16,
+        action_reg: u16,
+        speed_reg: u16,
+        looping_reg: u16,
+        start_position_reg: u16,
+    },
+    CinematicPathControl {
+        path_id_reg: u16,
+        action_reg: u16,
+    },
 
     // Render Feature Passes, Lighting, Shadows, Water & PostFX
     AddHZB { enabled_reg: u16 },
@@ -377,7 +388,8 @@ pub enum OpCode {
     // Camera, Granular Multiplayer WebRTC Sync/Emit & Debug
     SetCameraFov { fov_deg_reg: u16 },
     SendImpulseRpc { slot_reg: u16, impulse_reg: u16 },
-    NetConnect { url_reg: u16, room_reg: u16 },
+    NetConnect { url_reg: u16, room_reg: u16, matchmaking_reg: u16, queue_reg: u16, region_reg: u16, max_players_reg: u16 },
+    NetDisconnect,
     FetchUrl {
         method_reg: u16,
         url_reg: u16,

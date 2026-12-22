@@ -114,6 +114,58 @@ fn catmull_rom(p0: Vec3, p1: Vec3, p2: Vec3, p3: Vec3, t: f32) -> Vec3 {
         + (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t3)
 }
 
+/// Camera used only by the editor viewport while the Play VM is stopped.
+/// It deliberately does not share state with the player's runtime controller.
+#[derive(Debug, Clone)]
+pub struct EditorCameraState {
+    pub position: Vec3,
+    pub yaw: f32,
+    pub pitch: f32,
+    pub move_speed: f32,
+}
+
+impl Default for EditorCameraState {
+    fn default() -> Self {
+        Self {
+            position: Vec3::new(0.0, 4.5, 12.0),
+            yaw: std::f32::consts::PI,
+            pitch: -0.25268,
+            move_speed: 8.0,
+        }
+    }
+}
+
+impl EditorCameraState {
+    pub fn forward(&self) -> Vec3 {
+        Vec3::new(
+            self.pitch.cos() * self.yaw.sin(),
+            self.pitch.sin(),
+            self.pitch.cos() * self.yaw.cos(),
+        ).normalize_or_zero()
+    }
+
+    pub fn look_by(&mut self, delta: egui::Vec2) {
+        self.yaw -= delta.x * 0.005;
+        self.pitch = (self.pitch - delta.y * 0.005).clamp(-1.42, 1.42);
+    }
+
+    pub fn move_by_keys(&mut self, dt: f32, keys: &KeyboardState) {
+        let dt = dt.clamp(0.0, 0.1);
+        if dt <= 0.0 {
+            return;
+        }
+        let forward = self.forward();
+        let right = forward.cross(Vec3::Y).normalize_or_zero();
+        let vertical = (if keys.e { 1.0 } else { 0.0 })
+            - (if keys.q { 1.0 } else { 0.0 });
+        let movement = (forward * keys.move_z()
+            + right * keys.move_x()
+            + Vec3::Y * vertical).normalize_or_zero();
+        let speed = self.move_speed * if keys.shift { 2.5 } else { 1.0 };
+        self.position += movement * speed * dt;
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct OrbitControllerState {
     pub yaw: f32,
@@ -167,6 +219,7 @@ pub struct KeyboardState {
     pub space: bool,
     pub shift: bool,
     pub e: bool,
+    pub q: bool,
     pub f: bool,
     pub r: bool,
     pub escape: bool,
@@ -195,6 +248,7 @@ impl KeyboardState {
             }
             "Escape" => self.escape = pressed,
             "ShiftLeft" | "ShiftRight" => self.shift = pressed,
+            "KeyQ" => self.q = pressed,
             "KeyE" => {
                 if pressed && !self.e {
                     self.just_e = true;

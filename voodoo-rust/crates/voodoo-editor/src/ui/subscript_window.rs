@@ -29,6 +29,52 @@ pub fn cylinder_convex_points(radius: f32, half_height: f32) -> Vec<[f32; 3]> {
     points
 }
 
+
+/// Collect all mesh triangles in an entity subtree into the selected entity's
+/// local space. Static triangle-mesh colliders must use the same transform space
+/// as the BodyDesc transform supplied to PhysicsWorld.
+fn collect_subtree_triangle_mesh(
+    scene: &Scene,
+    root: EntityId,
+    mesh_buckets: &HashMap<MeshId, GeometryBucket>,
+) -> Option<(Vec<[f32; 3]>, Vec<u32>)> {
+    let mut entities = vec![root];
+    let mut cursor = 0;
+    while cursor < entities.len() {
+        let parent = entities[cursor];
+        entities.extend(scene.children_of(parent));
+        cursor += 1;
+    }
+
+    let root_world = scene.transforms.world(root).unwrap_or(Mat4::IDENTITY);
+    let root_inverse = root_world.inverse();
+    let mut vertices = Vec::new();
+    let mut indices = Vec::new();
+
+    for instance in scene.instances.iter().filter(|instance| entities.contains(&instance.entity)) {
+        let Some(geometry) = mesh_buckets.get(&instance.mesh) else { continue };
+        let Some(lod_indices) = geometry.lod_indices.first() else { continue };
+        let world = scene.transforms.world(instance.entity).unwrap_or(Mat4::IDENTITY);
+        let to_root = root_inverse * world;
+        let base = u32::try_from(vertices.len()).ok()?;
+        vertices.extend(geometry.vertices.iter().map(|vertex| {
+            to_root.transform_point3(Vec3::from_array(vertex.position)).to_array()
+        }));
+        for &index in lod_indices {
+            if index as usize >= geometry.vertices.len() {
+                continue;
+            }
+            indices.push(base.checked_add(index)?);
+        }
+    }
+
+    if vertices.len() < 3 || indices.len() < 3 {
+        None
+    } else {
+        Some((vertices, indices))
+    }
+}
+
 pub struct SubScriptWindowState {
     pub is_open: bool,
     pub is_maximized: bool,
@@ -49,6 +95,7 @@ pub struct SubScriptWindowState {
     pub pending_add_child: Option<PendingSpawnKind>,
     pub pending_add_child_light: bool,
     pub pending_close: bool,
+    pub pending_compile: bool,
     pub pending_delete_child: Option<EntityId>,
     pub controller_notice: Option<String>,
 }
@@ -63,7 +110,7 @@ impl Default for SubScriptWindowState {
             active_root_entity: None,
             selected_child: None,
             node_canvas,
-            view_mode: SubScriptViewMode::SplitBoth,
+            view_mode: SubScriptViewMode::PreviewOnly,
             preview_yaw: 0.75,
             preview_pitch: 0.45,
             preview_zoom: 1.0,
@@ -77,6 +124,7 @@ impl Default for SubScriptWindowState {
             pending_add_child: None,
             pending_add_child_light: false,
             pending_close: false,
+            pending_compile: false,
             pending_delete_child: None,
             controller_notice: None,
         }
@@ -89,6 +137,9 @@ impl SubScriptWindowState {
         self.is_maximized = true;
         self.active_root_entity = Some(root_eid);
         self.selected_child = Some(root_eid);
+        // Every new open starts in the model viewport, even if the previous
+        // session was left on the Visual Script tab.
+        self.view_mode = SubScriptViewMode::PreviewOnly;
         self.node_canvas.set_script_graph(sub_script.graph.clone());
         self.node_canvas.modified = false;
         self.is_saved = true;
@@ -243,7 +294,7 @@ impl SubScriptWindowState {
                             left.set_min_size(Vec2::new(left_width, panel_height));
                             self.draw_left_hierarchy(
                                 left, root_eid, root_name, scene, physics, entity_physics_desc,
-                                controllers,
+                                mesh_buckets, controllers,
                                 sub_scripts.get(&root_eid).map(|ss| ss.is_controller).unwrap_or(false),
                             );
                         },
@@ -334,6 +385,7 @@ impl SubScriptWindowState {
                 if let Some(ss) = sub_scripts.get_mut(&root_eid) {
                     ss.graph = self.node_canvas.script_graph.clone();
                     self.node_canvas.recompile_script();
+                    self.pending_compile = true;
                     self.node_canvas.modified = false;
                     self.is_saved = true;
                     self.save_status = "Saved".into();
@@ -379,6 +431,7 @@ impl SubScriptWindowState {
         scene: &mut Scene,
         physics: &mut PhysicsWorld,
         entity_physics_desc: &mut HashMap<EntityId, BodyDesc>,
+        mesh_buckets: &HashMap<MeshId, GeometryBucket>,
         controllers: &mut crate::input::ControllerRuntime,
         is_controller: bool,
     ) {
@@ -390,6 +443,9 @@ impl SubScriptWindowState {
         ui.small("Objects created here belong to this parent root.");
 
         ui.horizontal_wrapped(|ui| {
+            if ui.small_button("+ Child Entity").clicked() {
+                self.pending_add_child = Some(PendingSpawnKind::SceneEntity);
+            }
             if ui.small_button("+ Child Cube").clicked() {
                 self.pending_add_child = Some(PendingSpawnKind::Cube);
             }
@@ -512,7 +568,7 @@ impl SubScriptWindowState {
                 if changed {
                     scene.transforms.set_local(target_eid, tr);
                     if physics.has_body(target_eid) {
-                        physics.set_body_transform(target_eid, tr.translation, tr.rotation);
+                        physics.sync_body_transform(target_eid, tr);
                     }
                     self.is_saved = false;
                     self.save_status = "Unsaved Changes".into();
@@ -538,16 +594,19 @@ impl SubScriptWindowState {
             {
                 if has_physics && !prev_has_physics {
                     let tr = scene.transforms.local(target_eid).unwrap_or_default();
-                    let scale = tr.scale;
+                    // Imported mesh objects (ramps, platforms, environment pieces)
+                    // should collide against their real triangles by default. Triangle
+                    // meshes are static; use Convex Hull for moving mesh-shaped bodies.
+                    let mesh_shape = collect_subtree_triangle_mesh(scene, target_eid, mesh_buckets)
+                        .map(|(vertices, indices)| BodyShape::TriangleMesh { vertices, indices });
+                    let is_mesh = mesh_shape.is_some();
                     let desc = BodyDesc {
-                        shape: BodyShape::Box {
-                            half_extents: Vec3::new(
-                                (scale.x * 0.75).max(0.2),
-                                (scale.y * 0.75).max(0.2),
-                                (scale.z * 0.75).max(0.2),
-                            ),
-                        },
-                        motion: if is_root {
+                        shape: mesh_shape.unwrap_or(BodyShape::Box {
+                            half_extents: Vec3::new(0.75, 0.75, 0.75),
+                        }),
+                        motion: if is_mesh {
+                            MotionType::Static
+                        } else if is_root {
                             MotionType::Dynamic
                         } else {
                             MotionType::Kinematic
@@ -570,13 +629,13 @@ impl SubScriptWindowState {
                     // Shape choice: Box/Cube, Cylinder, Sphere
                     let mut shape_choice = match &desc.shape {
                         BodyShape::Box { .. } => 0,
-                        BodyShape::ConvexHull { .. } => 1, // Cylinder
+                        BodyShape::ConvexHull { .. } => 1, // Convex Hull (cylinder preset)
                         BodyShape::Sphere { .. } => 2,
                         BodyShape::Plane { .. } => 3,
-                        BodyShape::TriangleMesh { .. } => 0,
+                        BodyShape::TriangleMesh { .. } => 4,
                     };
 
-                    let shape_labels = ["Cube / Box", "Cylinder", "Sphere", "Plane"];
+                    let shape_labels = ["Cube / Box", "Convex Hull", "Sphere", "Plane", "Mesh (Static)"];
                     let mut shape_changed = false;
                     ui.horizontal(|ui| {
                         ui.label("Shape:");
@@ -592,36 +651,54 @@ impl SubScriptWindowState {
                     });
 
                     if shape_changed {
-                        let scale = scene
-                            .transforms
-                            .local(target_eid)
-                            .map(|t| t.scale)
-                            .unwrap_or(Vec3::ONE);
-
                         desc.shape = match shape_choice {
                             0 => BodyShape::Box {
                                 half_extents: Vec3::new(
-                                    (scale.x * 0.75).max(0.2),
-                                    (scale.y * 0.75).max(0.2),
-                                    (scale.z * 0.75).max(0.2),
+                                    0.75,
+                                    0.75,
+                                    0.75,
                                 ),
                             },
                             1 => {
-                                let radius = (scale.x.max(scale.z) * 0.75).max(0.2);
-                                let half_height = (scale.y * 0.9).max(0.2);
-                                BodyShape::ConvexHull {
-                                    points: cylinder_convex_points(radius, half_height),
-                                    max_convex_radius: 0.05,
+                                if let Some((vertices, _)) =
+                                    collect_subtree_triangle_mesh(scene, target_eid, mesh_buckets)
+                                {
+                                    desc.motion = if desc.motion == MotionType::Static {
+                                        MotionType::Dynamic
+                                    } else {
+                                        desc.motion
+                                    };
+                                    BodyShape::ConvexHull {
+                                        points: vertices,
+                                        max_convex_radius: 0.05,
+                                    }
+                                } else {
+                                    self.controller_notice = Some(
+                                        "Convex Hull requires mesh geometry on this entity or its children.".into()
+                                    );
+                                    desc.shape.clone()
                                 }
                             }
                             2 => BodyShape::Sphere {
-                                radius: (scale.x.max(scale.y).max(scale.z) * 0.85).max(0.2),
+                                radius: 0.85,
                             },
                             3 => {
                                 desc.motion = MotionType::Static;
                                 BodyShape::Plane {
-                                    // half_extents: Vec2::new((scale.x * 5.0).max(1.0), (scale.z * 5.0).max(1.0)),
-                                    half_extents: glam::Vec2::new(    (scale.x * 5.0).max(1.0),    (scale.z * 5.0).max(1.0)),
+                                    half_extents: glam::Vec2::splat(5.0),
+                                }
+                            }
+                            4 => {
+                                if let Some((vertices, indices)) =
+                                    collect_subtree_triangle_mesh(scene, target_eid, mesh_buckets)
+                                {
+                                    desc.motion = MotionType::Static;
+                                    BodyShape::TriangleMesh { vertices, indices }
+                                } else {
+                                    self.controller_notice = Some(
+                                        "No mesh geometry found on this entity or its children.".into()
+                                    );
+                                    desc.shape.clone()
                                 }
                             }
                             _ => desc.shape.clone(),
@@ -1334,88 +1411,124 @@ impl SubScriptWindowState {
             );
         }
 
-        // 7. 3D Real-Time Physics Collider Wireframes (Cube, Cylinder, Sphere)
+        // 7. Physics collider wireframes use the complete composed transform.
+        // Keep the preview in root-local space, but retain the root's scale so
+        // child collider offsets and dimensions inherit the parent scale.
         if self.preview_show_colliders {
             let coll_stroke = Stroke::new(2.0_f32, Color32::from_rgb(34, 197, 94));
-            let all_entities = std::iter::once(&root_eid).chain(children.iter());
+            let root_scale = Mat4::from_scale(parent_scale);
+            let root_transform = scene.transforms.local(root_eid).unwrap_or_default();
 
-            for &eid in all_entities {
-                if let Some(desc) = entity_physics_desc.get(&eid) {
-                    let is_root_ent = eid == root_eid;
-                    let tr = scene.transforms.local(eid).unwrap_or_default();
-                    let pos = if is_root_ent { parent_center } else { tr.translation };
-                    let rot = tr.rotation;
+            for &eid in &subtree_entities {
+                let Some(desc) = entity_physics_desc.get(&eid) else {
+                    continue;
+                };
 
-                    match &desc.shape {
-                        BodyShape::Box { half_extents } => {
-                            // 3D Box / Cube Collision Cage
-                            let h = *half_extents;
-                            let corners = [
-                                pos + rot * Vec3::new(-h.x, -h.y, -h.z),
-                                pos + rot * Vec3::new(h.x, -h.y, -h.z),
-                                pos + rot * Vec3::new(h.x, h.y, -h.z),
-                                pos + rot * Vec3::new(-h.x, h.y, -h.z),
-                                pos + rot * Vec3::new(-h.x, -h.y, h.z),
-                                pos + rot * Vec3::new(h.x, -h.y, h.z),
-                                pos + rot * Vec3::new(h.x, h.y, h.z),
-                                pos + rot * Vec3::new(-h.x, h.y, h.z),
-                            ];
-                            let edges = [
-                                (0, 1), (1, 2), (2, 3), (3, 0),
-                                (4, 5), (5, 6), (6, 7), (7, 4),
-                                (0, 4), (1, 5), (2, 6), (3, 7),
-                            ];
-                            for (a, b) in edges {
-                                let (p0, _) = project(corners[a]);
-                                let (p1, _) = project(corners[b]);
-                                painter.line_segment([p0, p1], coll_stroke);
-                            }
+                let collider_transform = if eid == root_eid {
+                    Mat4::from_scale_rotation_translation(
+                        root_transform.scale,
+                        root_transform.rotation,
+                        parent_center,
+                    )
+                } else {
+                    let world = scene.transforms.world(eid).unwrap_or(Mat4::IDENTITY);
+                    root_scale * root_inverse * world
+                };
+                let transform_point = |point: Vec3| collider_transform.transform_point3(point);
+
+                match &desc.shape {
+                    BodyShape::Box { half_extents } => {
+                        let h = *half_extents;
+                        let corners = [
+                            Vec3::new(-h.x, -h.y, -h.z),
+                            Vec3::new(h.x, -h.y, -h.z),
+                            Vec3::new(h.x, h.y, -h.z),
+                            Vec3::new(-h.x, h.y, -h.z),
+                            Vec3::new(-h.x, -h.y, h.z),
+                            Vec3::new(h.x, -h.y, h.z),
+                            Vec3::new(h.x, h.y, h.z),
+                            Vec3::new(-h.x, h.y, h.z),
+                        ].map(transform_point);
+                        let edges = [
+                            (0, 1), (1, 2), (2, 3), (3, 0),
+                            (4, 5), (5, 6), (6, 7), (7, 4),
+                            (0, 4), (1, 5), (2, 6), (3, 7),
+                        ];
+                        for (a, b) in edges {
+                            painter.line_segment([project(corners[a]).0, project(corners[b]).0], coll_stroke);
                         }
-                        BodyShape::ConvexHull { points, .. } => {
-                            // 3D Cylinder Collision Cage
-                            let max_y = points.iter().map(|p| p[1]).fold(f32::NEG_INFINITY, f32::max).max(0.2);
-                            let max_r = points.iter().map(|p| (p[0] * p[0] + p[2] * p[2]).sqrt()).fold(0.0_f32, f32::max).max(0.2);
-                            let segs = 16;
-                            for i in 0..segs {
-                                let a1 = (i as f32 / segs as f32) * std::f32::consts::TAU;
-                                let a2 = ((i + 1) as f32 / segs as f32) * std::f32::consts::TAU;
-                                let t1 = pos + rot * Vec3::new(max_r * a1.cos(), max_y, max_r * a1.sin());
-                                let t2 = pos + rot * Vec3::new(max_r * a2.cos(), max_y, max_r * a2.sin());
-                                let b1 = pos + rot * Vec3::new(max_r * a1.cos(), -max_y, max_r * a1.sin());
-                                let b2 = pos + rot * Vec3::new(max_r * a2.cos(), -max_y, max_r * a2.sin());
-                                painter.line_segment([project(t1).0, project(t2).0], coll_stroke);
-                                painter.line_segment([project(b1).0, project(b2).0], coll_stroke);
-                                if i % 4 == 0 {
-                                    painter.line_segment([project(t1).0, project(b1).0], coll_stroke);
-                                }
-                            }
-                        }
-                        BodyShape::Sphere { radius } => {
-                            // 3D Sphere Collision Cage (3 orthogonal equatorial circles)
-                            let r = *radius;
-                            let segs = 16;
-                            for i in 0..segs {
-                                let a1 = (i as f32 / segs as f32) * std::f32::consts::TAU;
-                                let a2 = ((i + 1) as f32 / segs as f32) * std::f32::consts::TAU;
-
-                                // XZ Ring
-                                let p1 = pos + rot * Vec3::new(r * a1.cos(), 0.0, r * a1.sin());
-                                let p2 = pos + rot * Vec3::new(r * a2.cos(), 0.0, r * a2.sin());
-                                painter.line_segment([project(p1).0, project(p2).0], coll_stroke);
-
-                                // XY Ring
-                                let p3 = pos + rot * Vec3::new(r * a1.cos(), r * a1.sin(), 0.0);
-                                let p4 = pos + rot * Vec3::new(r * a2.cos(), r * a2.sin(), 0.0);
-                                painter.line_segment([project(p3).0, project(p4).0], coll_stroke);
-
-                                // YZ Ring
-                                let p5 = pos + rot * Vec3::new(0.0, r * a1.cos(), r * a1.sin());
-                                let p6 = pos + rot * Vec3::new(0.0, r * a2.cos(), r * a2.sin());
-                                painter.line_segment([project(p5).0, project(p6).0], coll_stroke);
-                            }
-                        }
-                        _ => {}
                     }
+                    BodyShape::ConvexHull { points, .. } => {
+                        // Draw the actual projected convex silhouette from the same
+                        // source vertices sent to Jolt; never substitute a cylinder.
+                        let mut projected = points.iter()
+                            .map(|point| project(transform_point(Vec3::from_array(*point))).0)
+                            .collect::<Vec<_>>();
+                        projected.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)));
+                        projected.dedup_by(|a, b| (a.x - b.x).abs() < 0.25 && (a.y - b.y).abs() < 0.25);
+                        if projected.len() >= 3 {
+                            let cross = |o: Pos2, a: Pos2, b: Pos2| {
+                                (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x)
+                            };
+                            let mut hull = Vec::with_capacity(projected.len() * 2);
+                            for &point in &projected {
+                                while hull.len() >= 2
+                                    && cross(hull[hull.len() - 2], hull[hull.len() - 1], point) <= 0.0
+                                {
+                                    hull.pop();
+                                }
+                                hull.push(point);
+                            }
+                            let lower_len = hull.len();
+                            for &point in projected.iter().rev().skip(1) {
+                                while hull.len() > lower_len
+                                    && cross(hull[hull.len() - 2], hull[hull.len() - 1], point) <= 0.0
+                                {
+                                    hull.pop();
+                                }
+                                hull.push(point);
+                            }
+                            if hull.len() > 1 { hull.pop(); }
+                            if hull.len() >= 3 {
+                                painter.add(Shape::closed_line(hull, coll_stroke));
+                            }
+                        } else if let Some(point) = projected.first() {
+                            painter.circle_filled(*point, 3.0, coll_stroke.color);
+                        }
+                    }
+                    BodyShape::TriangleMesh { vertices, indices } => {
+                        for triangle in indices.chunks_exact(3) {
+                            let Some(&a) = vertices.get(triangle[0] as usize) else { continue };
+                            let Some(&b) = vertices.get(triangle[1] as usize) else { continue };
+                            let Some(&c) = vertices.get(triangle[2] as usize) else { continue };
+                            let points = [transform_point(Vec3::from_array(a)),
+                                          transform_point(Vec3::from_array(b)),
+                                          transform_point(Vec3::from_array(c))];
+                            painter.line_segment([project(points[0]).0, project(points[1]).0], coll_stroke);
+                            painter.line_segment([project(points[1]).0, project(points[2]).0], coll_stroke);
+                            painter.line_segment([project(points[2]).0, project(points[0]).0], coll_stroke);
+                        }
+                    }
+                    BodyShape::Sphere { radius } => {
+                        let r = *radius;
+                        let segs = 16;
+                        for i in 0..segs {
+                            let a1 = (i as f32 / segs as f32) * std::f32::consts::TAU;
+                            let a2 = ((i + 1) as f32 / segs as f32) * std::f32::consts::TAU;
+                            let rings = [
+                                (Vec3::new(r * a1.cos(), 0.0, r * a1.sin()), Vec3::new(r * a2.cos(), 0.0, r * a2.sin())),
+                                (Vec3::new(r * a1.cos(), r * a1.sin(), 0.0), Vec3::new(r * a2.cos(), r * a2.sin(), 0.0)),
+                                (Vec3::new(0.0, r * a1.cos(), r * a1.sin()), Vec3::new(0.0, r * a2.cos(), r * a2.sin())),
+                            ];
+                            for (start, end) in rings {
+                                painter.line_segment(
+                                    [project(transform_point(start)).0, project(transform_point(end)).0],
+                                    coll_stroke,
+                                );
+                            }
+                        }
+                    }
+                    _ => {}
                 }
             }
         }

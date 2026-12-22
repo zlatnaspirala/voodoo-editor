@@ -27,6 +27,7 @@ unsafe extern "C" {
     pub fn voodoo_jolt_character_create(world: *mut VoodooJoltWorld, radius: f32, half_height: f32, px: f32, py: f32, pz: f32) -> u8;
     pub fn voodoo_jolt_character_exists(world: *mut VoodooJoltWorld) -> u8;
     pub fn voodoo_jolt_character_destroy(world: *mut VoodooJoltWorld);
+    pub fn voodoo_jolt_character_set_position(world: *mut VoodooJoltWorld, px: f32, py: f32, pz: f32) -> u8;
     pub fn voodoo_jolt_character_move(world: *mut VoodooJoltWorld, vx: f32, vy: f32, vz: f32, dt: f32, out_position: *mut f32, out_velocity: *mut f32, out_grounded: *mut u8) -> u8;
     pub fn voodoo_jolt_remove_body(world: *mut VoodooJoltWorld, body_id: u32);
     pub fn voodoo_jolt_add_box(
@@ -117,6 +118,8 @@ unsafe extern "C" {
         qz: f32,
         qw: f32,
     );
+    pub fn voodoo_jolt_get_body_velocities(world: *mut VoodooJoltWorld, body_id: u32, out_linear: *mut f32, out_angular: *mut f32);
+    pub fn voodoo_jolt_set_body_velocities(world: *mut VoodooJoltWorld, body_id: u32, linear: *const f32, angular: *const f32);
     pub fn voodoo_jolt_step(world: *mut VoodooJoltWorld, dt: f32);
     pub fn voodoo_jolt_read_transforms(
         world: *mut VoodooJoltWorld,

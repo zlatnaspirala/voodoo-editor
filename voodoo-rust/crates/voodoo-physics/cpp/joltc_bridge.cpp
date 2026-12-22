@@ -136,6 +136,14 @@ void voodoo_jolt_character_destroy(VoodooJoltWorld* world) {
     if (world) world->fps_character.reset();
 }
 
+uint8_t voodoo_jolt_character_set_position(VoodooJoltWorld* world, float px, float py, float pz) {
+    if (!world || !world->fps_character) return 0;
+    auto& character = *world->fps_character;
+    character.SetPosition(JPH::RVec3(px, py, pz));
+    character.SetLinearVelocity(JPH::Vec3::sZero());
+    return 1;
+}
+
 uint8_t voodoo_jolt_character_move(VoodooJoltWorld* world, float vx, float vy, float vz, float dt, float* out_position, float* out_velocity, uint8_t* out_grounded) {
     if (!world || !world->fps_character || !out_position || !out_velocity || !out_grounded) return 0;
     auto& character = *world->fps_character;
@@ -354,6 +362,29 @@ void voodoo_jolt_set_position_and_rotation(
         JPH::Quat(qx, qy, qz, qw).Normalized(),
         JPH::EActivation::Activate
     );
+    // Static bodies have no velocity; only Dynamic bodies accept velocity resets.
+    if (bi.GetMotionType(bid) == JPH::EMotionType::Dynamic) {
+        bi.SetLinearVelocity(bid, JPH::Vec3::sZero());
+        bi.SetAngularVelocity(bid, JPH::Vec3::sZero());
+    }
+}
+
+void voodoo_jolt_get_body_velocities(VoodooJoltWorld* world, uint32_t body_id, float* out_linear, float* out_angular) {
+    if (!world || !out_linear || !out_angular || body_id == 0) return;
+    auto& bi = world->physics.GetBodyInterface();
+    const JPH::BodyID id(body_id);
+    const JPH::Vec3 linear = bi.GetLinearVelocity(id);
+    const JPH::Vec3 angular = bi.GetAngularVelocity(id);
+    out_linear[0] = linear.GetX(); out_linear[1] = linear.GetY(); out_linear[2] = linear.GetZ();
+    out_angular[0] = angular.GetX(); out_angular[1] = angular.GetY(); out_angular[2] = angular.GetZ();
+}
+
+void voodoo_jolt_set_body_velocities(VoodooJoltWorld* world, uint32_t body_id, const float* linear, const float* angular) {
+    if (!world || !linear || !angular || body_id == 0) return;
+    auto& bi = world->physics.GetBodyInterface();
+    const JPH::BodyID id(body_id);
+    if (bi.GetMotionType(id) != JPH::EMotionType::Dynamic) return;
+    bi.SetLinearAndAngularVelocity(id, JPH::Vec3(linear[0], linear[1], linear[2]), JPH::Vec3(angular[0], angular[1], angular[2]));
 }
 
 void voodoo_jolt_step(VoodooJoltWorld* world, float dt) {

@@ -9,6 +9,7 @@ default = ["shader-authoring"]
 shader-authoring = ["dep:naga"]
 
 [dependencies]
+voodoo-core = { path = "../voodoo-core" }
 glam = { workspace = true }
 naga = { workspace = true, optional = true }
 serde = { workspace = true }

@@ -29,6 +29,7 @@ pub fn apply_replication_packets(
                         transform.translation = Vec3::from_array(*pos);
                         transform.rotation = Quat::from_array(*rot).normalize();
                         scene.transforms.set_local(entity, transform);
+                        physics.teleport_body(entity, Vec3::from_array(*pos), Quat::from_array(*rot).normalize());
                     }
                 }
             }
@@ -39,6 +40,8 @@ pub fn apply_replication_packets(
                     if let Some(mut transform) = scene.transforms.local(entity) {
                         transform.translation = Vec3::from_array(*pos);
                         scene.transforms.set_local(entity, transform);
+                        let rotation = scene.transforms.local(entity).map(|t| t.rotation).unwrap_or(Quat::IDENTITY);
+                        physics.teleport_body(entity, Vec3::from_array(*pos), rotation);
                     }
                 }
             }
@@ -49,6 +52,8 @@ pub fn apply_replication_packets(
                     if let Some(mut transform) = scene.transforms.local(entity) {
                         transform.rotation = Quat::from_array(*rot).normalize();
                         scene.transforms.set_local(entity, transform);
+                        let position = scene.transforms.local(entity).map(|t| t.translation).unwrap_or(Vec3::ZERO);
+                        physics.teleport_body(entity, position, Quat::from_array(*rot).normalize());
                     }
                 }
             }

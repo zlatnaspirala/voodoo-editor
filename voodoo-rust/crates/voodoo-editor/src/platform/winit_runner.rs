@@ -74,6 +74,7 @@ fn winit_keycode_str(code: KeyCode) -> Option<&'static str> {
         KeyCode::Escape => Some("Escape"),
         KeyCode::ShiftLeft | KeyCode::ShiftRight => Some("ShiftLeft"),
         KeyCode::KeyE => Some("KeyE"),
+        KeyCode::KeyQ => Some("KeyQ"),
         KeyCode::KeyF => Some("KeyF"),
         KeyCode::KeyR => Some("KeyR"),
         _ => None,
@@ -305,14 +306,19 @@ impl ApplicationHandler for WinitAppRunner {
                 let cursor_was_initialized = self.cursor_initialized;
                 self.cursor_initialized = true;
                 if let Some(app) = self.app.as_mut() {
-                    let fps_look = app.controllers.active == CameraControlMode::FirstPerson
+                    let fps_look = app.node_canvas.script_running
+                        && app.controllers.active == CameraControlMode::FirstPerson
                         && !app.is_pointer_over_ui();
                     let look_active = cursor_was_initialized
                         && (self.orbit_dragging || fps_look)
                         && !app.gizmo.is_dragging();
-                    if look_active && app.controllers.active != CameraControlMode::Ortho2D {
-                        app.controllers.orbit.yaw -= delta.x * 0.005;
-                        app.controllers.orbit.pitch = (app.controllers.orbit.pitch - delta.y * 0.005).clamp(-1.42, 1.42);
+                    if look_active && (!app.node_canvas.script_running || app.controllers.active != CameraControlMode::Ortho2D) {
+                        if app.node_canvas.script_running {
+                            app.controllers.orbit.yaw -= delta.x * 0.005;
+                            app.controllers.orbit.pitch = (app.controllers.orbit.pitch - delta.y * 0.005).clamp(-1.42, 1.42);
+                        } else if self.orbit_dragging {
+                            app.editor_camera.look_by(delta);
+                        }
                     }
                 }
                 self.events.push(egui::Event::PointerMoved(pos));
@@ -370,9 +376,13 @@ impl ApplicationHandler for WinitAppRunner {
                         if self.orbit_dragging {
                             if let Some(app) = self.app.as_mut() {
                                 if !app.gizmo.is_dragging() {
-                                    app.controllers.orbit.yaw -= delta.x * 0.005;
-                                    app.controllers.orbit.pitch =
-                                        (app.controllers.orbit.pitch - delta.y * 0.005).clamp(-1.4, 1.4);
+                                    if app.node_canvas.script_running {
+                                        app.controllers.orbit.yaw -= delta.x * 0.005;
+                                        app.controllers.orbit.pitch =
+                                            (app.controllers.orbit.pitch - delta.y * 0.005).clamp(-1.4, 1.4);
+                                    } else {
+                                        app.editor_camera.look_by(delta);
+                                    }
                                 }
                             }
                         } else if self.active_touch_id == Some(touch.id) {
@@ -406,10 +416,15 @@ impl ApplicationHandler for WinitAppRunner {
                 let zoom_delta = dy * 1.2;
                 if let Some(app) = self.app.as_mut() {
                     if !app.is_pointer_over_ui() {
-                        if app.controllers.active == CameraControlMode::Ortho2D {
-                            app.controllers.ortho_height = (app.controllers.ortho_height - zoom_delta).clamp(4.0, 40.0);
+                        if app.node_canvas.script_running {
+                            if app.controllers.active == CameraControlMode::Ortho2D {
+                                app.controllers.ortho_height = (app.controllers.ortho_height - zoom_delta).clamp(4.0, 40.0);
+                            } else {
+                                app.controllers.orbit.distance = (app.controllers.orbit.distance - zoom_delta).clamp(3.0, 60.0);
+                            }
                         } else {
-                            app.controllers.orbit.distance = (app.controllers.orbit.distance - zoom_delta).clamp(3.0, 60.0);
+                            app.editor_camera.move_speed =
+                                (app.editor_camera.move_speed * (zoom_delta * 0.08).exp()).clamp(0.5, 100.0);
                         }
                     }
                 }

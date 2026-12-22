@@ -310,6 +310,8 @@ pub enum ScriptNodeKind {
     SetSpriteAnim,
     SetTexture,
     LoadBvhAnim,
+    AnimationControl,
+    CinematicPathControl,
 
     // Render Passes, Lighting, Shadows, Water & PostFX
     AddHZB,
@@ -334,6 +336,7 @@ pub enum ScriptNodeKind {
     SetCameraFov,
     SendImpulseRpc,
     NetConnect,
+    NetDisconnect,
     NetGetPeers,
     NetActivateFullPosRot,
     NetSetEntitySync,
@@ -402,6 +405,8 @@ pub fn script_node_category(kind: ScriptNodeKind) -> ScriptNodeCategory {
         | ScriptNodeKind::AddJsonTerrain
         | ScriptNodeKind::SetTexture
         | ScriptNodeKind::LoadBvhAnim
+        | ScriptNodeKind::AnimationControl
+        | ScriptNodeKind::CinematicPathControl
         | ScriptNodeKind::DespawnEntity
         | ScriptNodeKind::AddVolumetricLight
         | ScriptNodeKind::AddReflectionProbe => ScriptNodeCategory::SceneAndAssets,
@@ -500,6 +505,7 @@ pub fn script_node_category(kind: ScriptNodeKind) -> ScriptNodeCategory {
         | ScriptNodeKind::ConfigurePostProcessing
         | ScriptNodeKind::SendImpulseRpc
         | ScriptNodeKind::NetConnect
+        | ScriptNodeKind::NetDisconnect
         | ScriptNodeKind::NetGetPeers
         | ScriptNodeKind::NetActivateFullPosRot
         | ScriptNodeKind::NetSetEntitySync
@@ -573,6 +579,8 @@ pub fn script_node_catalog() -> &'static [ScriptNodeKind] {
         ScriptNodeKind::AddJsonTerrain,
         ScriptNodeKind::SetTexture,
         ScriptNodeKind::LoadBvhAnim,
+        ScriptNodeKind::AnimationControl,
+        ScriptNodeKind::CinematicPathControl,
         ScriptNodeKind::DespawnEntity,
         ScriptNodeKind::AddVolumetricLight,
         ScriptNodeKind::AddReflectionProbe,
@@ -669,6 +677,7 @@ pub fn script_node_catalog() -> &'static [ScriptNodeKind] {
         ScriptNodeKind::SetCameraFov,
         // Granular WebRTC Net & Debug
         ScriptNodeKind::NetConnect,
+        ScriptNodeKind::NetDisconnect,
         ScriptNodeKind::NetGetPeers,
         ScriptNodeKind::NetActivateFullPosRot,
         ScriptNodeKind::NetSetEntitySync,
@@ -1797,6 +1806,27 @@ pub fn script_node_spec(kind: ScriptNodeKind) -> (&'static str, Vec<PinDef>, Vec
                 PinDef::output("duration", PinType::Float),
             ],
         ),
+        ScriptNodeKind::AnimationControl => (
+            "Animation Control",
+            vec![
+                PinDef::input_exec("exec"),
+                PinDef::input("clip_name", PinType::String, PinDefault::String("*".into())),
+                PinDef::input("action", PinType::String, PinDefault::String("Play".into())),
+                PinDef::input("speed", PinType::Float, PinDefault::Float(1.0)),
+                PinDef::input("looping", PinType::Bool, PinDefault::Bool(true)),
+                PinDef::input("start_position", PinType::Float, PinDefault::Float(0.0)),
+            ],
+            vec![PinDef::output("exec", PinType::Exec)],
+        ),
+        ScriptNodeKind::CinematicPathControl => (
+            "Cinematic Path Control",
+            vec![
+                PinDef::input_exec("exec"),
+                PinDef::input("path_id", PinType::String, PinDefault::String("1".into())),
+                PinDef::input("action", PinType::String, PinDefault::String("Play".into())),
+            ],
+            vec![PinDef::output("exec", PinType::Exec)],
+        ),
         ScriptNodeKind::SendImpulseRpc => (
             "Net Send Impulse",
             vec![
@@ -1820,7 +1850,16 @@ pub fn script_node_spec(kind: ScriptNodeKind) -> (&'static str, Vec<PinDef>, Vec
                     PinDefault::String("ws://127.0.0.1:9090/ws".into()),
                 ),
                 PinDef::input("room", PinType::String, PinDefault::String("arena-01".into())),
+                PinDef::input("use_matchmaking", PinType::Bool, PinDefault::Bool(false)),
+                PinDef::input("queue", PinType::String, PinDefault::String("default".into())),
+                PinDef::input("region", PinType::String, PinDefault::String("global".into())),
+                PinDef::input("max_players", PinType::Float, PinDefault::Float(2.0)),
             ],
+            vec![PinDef::output("exec", PinType::Exec)],
+        ),
+        ScriptNodeKind::NetDisconnect => (
+            "Net Disconnect",
+            vec![PinDef::input_exec("exec")],
             vec![PinDef::output("exec", PinType::Exec)],
         ),
         ScriptNodeKind::FetchUrl => (
@@ -3445,11 +3484,35 @@ fn emit_exec_node(
                 looping_reg,
             });
         }
+        ScriptNodeKind::AnimationControl => {
+            let clip_reg = resolve_in(node_id, 1);
+            let action_reg = resolve_in(node_id, 2);
+            let speed_reg = resolve_in(node_id, 3);
+            let looping_reg = resolve_in(node_id, 4);
+            let start_position_reg = resolve_in(node_id, 5);
+            ops.push(OpCode::AnimationControl {
+                clip_reg,
+                action_reg,
+                speed_reg,
+                looping_reg,
+                start_position_reg,
+            });
+        }
+        ScriptNodeKind::CinematicPathControl => {
+            let path_id_reg = resolve_in(node_id, 1);
+            let action_reg = resolve_in(node_id, 2);
+            ops.push(OpCode::CinematicPathControl { path_id_reg, action_reg });
+        }
         ScriptNodeKind::NetConnect => {
             let url_reg = resolve_in(node_id, 1);
             let room_reg = resolve_in(node_id, 2);
-            ops.push(OpCode::NetConnect { url_reg, room_reg });
+            let matchmaking_reg = resolve_in(node_id, 3);
+            let queue_reg = resolve_in(node_id, 4);
+            let region_reg = resolve_in(node_id, 5);
+            let max_players_reg = resolve_in(node_id, 6);
+            ops.push(OpCode::NetConnect { url_reg, room_reg, matchmaking_reg, queue_reg, region_reg, max_players_reg });
         }
+        ScriptNodeKind::NetDisconnect => ops.push(OpCode::NetDisconnect),
         ScriptNodeKind::FetchUrl => {
             let method_reg = resolve_in(node_id, 1);
             let url_reg = resolve_in(node_id, 2);

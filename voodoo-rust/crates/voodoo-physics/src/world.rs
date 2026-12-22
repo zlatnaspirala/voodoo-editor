@@ -61,6 +61,28 @@ pub struct BodyDesc {
     pub restitution: f32,
 }
 
+
+/// Applies entity/world scale and an additional caller-controlled physics multiplier.
+/// Non-uniform sphere scale uses the largest axis as a conservative spherical bound.
+pub fn scaled_body_shape(shape: &BodyShape, scale: Vec3) -> BodyShape {
+    let scale = scale.abs();
+    match shape {
+        BodyShape::Box { half_extents } => BodyShape::Box { half_extents: *half_extents * scale },
+        BodyShape::Sphere { radius } => BodyShape::Sphere { radius: *radius * scale.max_element() },
+        BodyShape::ConvexHull { points, max_convex_radius } => BodyShape::ConvexHull {
+            points: points.iter().map(|p| [p[0] * scale.x, p[1] * scale.y, p[2] * scale.z]).collect(),
+            max_convex_radius: *max_convex_radius * scale.max_element(),
+        },
+        BodyShape::TriangleMesh { vertices, indices } => BodyShape::TriangleMesh {
+            vertices: vertices.iter().map(|v| [v[0] * scale.x, v[1] * scale.y, v[2] * scale.z]).collect(),
+            indices: indices.clone(),
+        },
+        BodyShape::Plane { half_extents } => BodyShape::Plane {
+            half_extents: glam::Vec2::new(half_extents.x * scale.x, half_extents.y * scale.z),
+        },
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct CollisionEvent {
     pub entity_a: EntityId,
@@ -101,6 +123,9 @@ pub struct PhysicsWorld {
     body_to_entity: HashMap<u32, EntityId>,
     entity_to_body: HashMap<EntityId, u32>,
     entity_motions: HashMap<EntityId, MotionType>,
+    entity_body_descs: HashMap<EntityId, BodyDesc>,
+    entity_physics_scales: HashMap<EntityId, Vec3>,
+    entity_applied_scales: HashMap<EntityId, Vec3>,
     kinematic_targets_scratch: Vec<(u32, Vec3, Quat)>,
     #[cfg(feature = "jolt-cpp")]
     jolt_ptr: *mut crate::ffi::VoodooJoltWorld,
@@ -133,6 +158,9 @@ impl PhysicsWorld {
             body_to_entity: HashMap::new(),
             entity_to_body: HashMap::new(),
             entity_motions: HashMap::new(),
+            entity_body_descs: HashMap::new(),
+            entity_physics_scales: HashMap::new(),
+            entity_applied_scales: HashMap::new(),
             kinematic_targets_scratch: Vec::new(),
             #[cfg(feature = "jolt-cpp")]
             jolt_ptr,
@@ -208,6 +236,9 @@ impl PhysicsWorld {
         self.body_to_entity.clear();
         self.entity_to_body.clear();
         self.entity_motions.clear();
+        self.entity_body_descs.clear();
+        self.entity_physics_scales.clear();
+        self.entity_applied_scales.clear();
     }
 
     /// Creates the world's single player character as a feet-origin capsule.
@@ -225,6 +256,27 @@ impl PhysicsWorld {
             self.fallback_character = Some(CharacterState {
                 position: feet_position, velocity: Vec3::ZERO, grounded: feet_position.y <= 0.001,
             });
+            true
+        }
+    }
+
+    /// Teleports the physics-owned player capsule to a feet-origin world position.
+    /// The teleport clears accumulated velocity so the next move starts at the new location.
+    pub fn teleport_character(&mut self, feet_position: Vec3) -> bool {
+        #[cfg(feature = "jolt-cpp")]
+        unsafe {
+            crate::ffi::voodoo_jolt_character_set_position(
+                self.jolt_ptr, feet_position.x, feet_position.y, feet_position.z,
+            ) != 0
+        }
+        #[cfg(not(feature = "jolt-cpp"))]
+        {
+            let Some(character) = self.fallback_character.as_mut() else {
+                return false;
+            };
+            character.position = feet_position;
+            character.velocity = Vec3::ZERO;
+            character.grounded = false;
             true
         }
     }
@@ -281,139 +333,83 @@ impl PhysicsWorld {
         }
     }
 
+    /// Creates a body using entity scale and no additional physics-only scaling.
     pub fn add_body(&mut self, entity: EntityId, transform: Transform, desc: BodyDesc) -> u32 {
-        // Plane and triangle-mesh colliders are static geometry in Jolt.
-        let body_motion = if matches!(&desc.shape, BodyShape::Plane { .. } | BodyShape::TriangleMesh { .. }) {
-            MotionType::Static
-        } else { desc.motion };
+        self.add_body_with_scale(entity, transform, desc, Vec3::ONE)
+    }
+
+    /// Applies transform.scale automatically, then applies this additional collider multiplier.
+    pub fn add_body_with_scale(&mut self, entity: EntityId, transform: Transform, desc: BodyDesc, physics_scale: Vec3) -> u32 {
+        let scaled_shape = scaled_body_shape(&desc.shape, transform.scale * physics_scale);
+        let body_motion = if matches!(&scaled_shape, BodyShape::Plane { .. } | BodyShape::TriangleMesh { .. }) { MotionType::Static } else { desc.motion };
         #[cfg(feature = "jolt-cpp")]
         let bid = unsafe {
-            match &desc.shape {
+            match &scaled_shape {
                 BodyShape::Box { half_extents } => crate::ffi::voodoo_jolt_add_box(
-                    self.jolt_ptr,
-                    half_extents.x,
-                    half_extents.y,
-                    half_extents.z,
-                    transform.translation.x,
-                    transform.translation.y,
-                    transform.translation.z,
-                    transform.rotation.x,
-                    transform.rotation.y,
-                    transform.rotation.z,
-                    transform.rotation.w,
-                    desc.motion as u8,
-                    desc.mass,
-                ),
-                BodyShape::Sphere { radius } => crate::ffi::voodoo_jolt_add_sphere(
-                    self.jolt_ptr,
-                    *radius,
-                    transform.translation.x,
-                    transform.translation.y,
-                    transform.translation.z,
-                    desc.motion as u8,
-                    desc.mass,
-                ),
-                BodyShape::ConvexHull {
-                    points,
-                    max_convex_radius,
-                } => crate::ffi::voodoo_jolt_add_convex_hull(
-                    self.jolt_ptr,
-                    points.as_ptr() as *const f32,
-                    points.len() as u32,
-                    transform.translation.x,
-                    transform.translation.y,
-                    transform.translation.z,
-                    transform.rotation.x,
-                    transform.rotation.y,
-                    transform.rotation.z,
-                    transform.rotation.w,
-                    desc.motion as u8,
-                    desc.mass,
-                    *max_convex_radius,
-                ),
-                BodyShape::TriangleMesh { vertices, indices } => crate::ffi::voodoo_jolt_add_mesh(
-                    self.jolt_ptr,
-                    vertices.as_ptr() as *const f32,
-                    vertices.len() as u32,
-                    indices.as_ptr(),
-                    indices.len() as u32,
+                    self.jolt_ptr, half_extents.x, half_extents.y, half_extents.z,
                     transform.translation.x, transform.translation.y, transform.translation.z,
-                    transform.rotation.x, transform.rotation.y, transform.rotation.z, transform.rotation.w,
-                ),
+                    transform.rotation.x, transform.rotation.y, transform.rotation.z, transform.rotation.w, body_motion as u8, desc.mass),
+                BodyShape::Sphere { radius } => crate::ffi::voodoo_jolt_add_sphere(
+                    self.jolt_ptr, *radius, transform.translation.x, transform.translation.y, transform.translation.z, body_motion as u8, desc.mass),
+                BodyShape::ConvexHull { points, max_convex_radius } => crate::ffi::voodoo_jolt_add_convex_hull(
+                    self.jolt_ptr, points.as_ptr() as *const f32, points.len() as u32,
+                    transform.translation.x, transform.translation.y, transform.translation.z,
+                    transform.rotation.x, transform.rotation.y, transform.rotation.z, transform.rotation.w, body_motion as u8, desc.mass, *max_convex_radius),
+                BodyShape::TriangleMesh { vertices, indices } => crate::ffi::voodoo_jolt_add_mesh(
+                    self.jolt_ptr, vertices.as_ptr() as *const f32, vertices.len() as u32, indices.as_ptr(), indices.len() as u32,
+                    transform.translation.x, transform.translation.y, transform.translation.z,
+                    transform.rotation.x, transform.rotation.y, transform.rotation.z, transform.rotation.w),
                 BodyShape::Plane { half_extents } => {
-                    let hx = half_extents.x * transform.scale.x.abs();
-                    let hz = half_extents.y * transform.scale.z.abs();
+                    let hx = half_extents.x; let hz = half_extents.y;
                     let vertices = [-hx, 0.0, -hz, hx, 0.0, -hz, hx, 0.0, hz, -hx, 0.0, hz];
                     let indices = [0_u32, 2, 1, 0, 3, 2];
-                    crate::ffi::voodoo_jolt_add_mesh(
-                        self.jolt_ptr, vertices.as_ptr(), 4, indices.as_ptr(), 6,
+                    crate::ffi::voodoo_jolt_add_mesh(self.jolt_ptr, vertices.as_ptr(), 4, indices.as_ptr(), 6,
                         transform.translation.x, transform.translation.y, transform.translation.z,
-                        transform.rotation.x, transform.rotation.y, transform.rotation.z, transform.rotation.w,
-                    )
-                },
+                        transform.rotation.x, transform.rotation.y, transform.rotation.z, transform.rotation.w)
+                }
             }
         };
-
         #[cfg(not(feature = "jolt-cpp"))]
         let bid = {
             if body_motion == MotionType::Static {
-                if let BodyShape::Plane { half_extents } = &desc.shape {
-                    let hx = half_extents.x * transform.scale.x.abs();
-                    let hz = half_extents.y * transform.scale.z.abs();
-                    let corners = [Vec3::new(-hx, 0.0, -hz), Vec3::new(hx, 0.0, -hz), Vec3::new(hx, 0.0, hz), Vec3::new(-hx, 0.0, hz)]
-                        .map(|p| transform.rotation * p + transform.translation);
-                    self.fallback_terrain_tris.push(FallbackTerrainTri { entity, a: corners[0], b: corners[2], c: corners[1] });
-                    self.fallback_terrain_tris.push(FallbackTerrainTri { entity, a: corners[0], b: corners[3], c: corners[2] });
-                } else if let BodyShape::TriangleMesh { vertices, indices } = &desc.shape {
-                    for tri in indices.chunks_exact(3) {
-                        if let (Some(&a), Some(&b), Some(&c)) = (
-                            vertices.get(tri[0] as usize),
-                            vertices.get(tri[1] as usize),
-                            vertices.get(tri[2] as usize),
-                        ) {
-                            let offset = transform.translation;
-                            self.fallback_terrain_tris.push(FallbackTerrainTri {
-                                entity,
-                                a: Vec3::from_array(a) + offset,
-                                b: Vec3::from_array(b) + offset,
-                                c: Vec3::from_array(c) + offset,
-                            });
+                match &scaled_shape {
+                    BodyShape::Plane { half_extents } => {
+                        let hx = half_extents.x; let hz = half_extents.y;
+                        let corners = [Vec3::new(-hx,0.0,-hz),Vec3::new(hx,0.0,-hz),Vec3::new(hx,0.0,hz),Vec3::new(-hx,0.0,hz)]
+                            .map(|p| transform.rotation * p + transform.translation);
+                        self.fallback_terrain_tris.push(FallbackTerrainTri { entity, a: corners[0], b: corners[2], c: corners[1] });
+                        self.fallback_terrain_tris.push(FallbackTerrainTri { entity, a: corners[0], b: corners[3], c: corners[2] });
+                    }
+                    BodyShape::TriangleMesh { vertices, indices } => {
+                        let world = |p: [f32;3]| transform.rotation * Vec3::from_array(p) + transform.translation;
+                        for tri in indices.chunks_exact(3) {
+                            if let (Some(&a),Some(&b),Some(&c)) = (vertices.get(tri[0] as usize),vertices.get(tri[1] as usize),vertices.get(tri[2] as usize)) {
+                                self.fallback_terrain_tris.push(FallbackTerrainTri { entity, a: world(a), b: world(b), c: world(c) });
+                            }
                         }
                     }
-                } else if let BodyShape::ConvexHull { points, .. } = &desc.shape {
-                    // Register hull upper envelope triangles for fallback height sampling
-                    if points.len() >= 3 {
-                        let offset = transform.translation;
-                        for w in points.windows(3) {
-                            self.fallback_terrain_tris.push(FallbackTerrainTri {
-                                entity,
-                                a: Vec3::from_array(w[0]) + offset,
-                                b: Vec3::from_array(w[1]) + offset,
-                                c: Vec3::from_array(w[2]) + offset,
-                            });
+                    BodyShape::ConvexHull { points, .. } if points.len() >= 3 => {
+                        let world = |p: [f32;3]| transform.rotation * Vec3::from_array(p) + transform.translation;
+                        for tri in points.windows(3) {
+                            self.fallback_terrain_tris.push(FallbackTerrainTri { entity, a: world(tri[0]), b: world(tri[1]), c: world(tri[2]) });
                         }
                     }
+                    _ => {}
                 }
             }
             let id = self.fallback_bodies.len() as u32 + 1;
-            self.fallback_bodies.push(FallbackBody {
-                entity,
-                shape: desc.shape,
-                motion: body_motion,
-                mass: desc.mass,
-                restitution: desc.restitution,
-                pos: transform.translation,
-                rot: transform.rotation,
-                vel: Vec3::ZERO,
-            });
+            self.fallback_bodies.push(FallbackBody { entity, shape: scaled_shape, motion: body_motion,
+                mass: desc.mass, restitution: desc.restitution, pos: transform.translation, rot: transform.rotation, vel: Vec3::ZERO });
             id
         };
-
         #[cfg(not(feature = "jolt-cpp"))]
         rebuild_terrain_grid(&self.fallback_terrain_tris, &mut self.fallback_terrain_grid);
         self.body_to_entity.insert(bid, entity);
         self.entity_to_body.insert(entity, bid);
         self.entity_motions.insert(entity, body_motion);
+        self.entity_body_descs.insert(entity, desc);
+        self.entity_physics_scales.insert(entity, physics_scale);
+        self.entity_applied_scales.insert(entity, transform.scale);
         bid
     }
 
@@ -421,6 +417,9 @@ impl PhysicsWorld {
         if let Some(body_id) = self.entity_to_body.remove(&entity) {
             self.body_to_entity.remove(&body_id);
             self.entity_motions.remove(&entity);
+            self.entity_body_descs.remove(&entity);
+            self.entity_physics_scales.remove(&entity);
+            self.entity_applied_scales.remove(&entity);
             #[cfg(feature = "jolt-cpp")]
             unsafe { crate::ffi::voodoo_jolt_remove_body(self.jolt_ptr, body_id); }
             #[cfg(not(feature = "jolt-cpp"))]
@@ -453,6 +452,9 @@ impl PhysicsWorld {
             return;
         };
         self.entity_motions.insert(entity, motion);
+        if let Some(desc) = self.entity_body_descs.get_mut(&entity) {
+            desc.motion = motion;
+        }
         #[cfg(feature = "jolt-cpp")]
         unsafe {
             crate::ffi::voodoo_jolt_set_motion_type(self.jolt_ptr, bid, motion as u8);
@@ -496,8 +498,8 @@ impl PhysicsWorld {
         self.switch_to_static(entity);
     }
 
-    /// Directly teleports/updates a physics body's world position and rotation.
-    pub fn set_body_transform(&mut self, entity: EntityId, pos: Vec3, rot: Quat) {
+    /// Teleports a Static, Kinematic, or Dynamic body in world space and clears stale velocity.
+    pub fn teleport_body(&mut self, entity: EntityId, pos: Vec3, rot: Quat) {
         let Some(&bid) = self.entity_to_body.get(&entity) else {
             return;
         };
@@ -505,22 +507,61 @@ impl PhysicsWorld {
         #[cfg(feature = "jolt-cpp")]
         unsafe {
             crate::ffi::voodoo_jolt_set_position_and_rotation(
-                self.jolt_ptr,
-                bid,
-                pos.x,
-                pos.y,
-                pos.z,
-                q.x,
-                q.y,
-                q.z,
-                q.w,
+                self.jolt_ptr, bid, pos.x, pos.y, pos.z, q.x, q.y, q.z, q.w,
             );
         }
         #[cfg(not(feature = "jolt-cpp"))]
         if let Some(body) = self.fallback_bodies.get_mut((bid - 1) as usize) {
             body.pos = pos;
             body.rot = q;
+            body.vel = Vec3::ZERO;
         }
+    }
+
+    /// Synchronizes an ECS transform with its physics body, rebuilding collider geometry
+    /// only when scale changes. The original BodyDesc is retained so scaling is never cumulative.
+    pub fn sync_body_transform(&mut self, entity: EntityId, transform: Transform) {
+        if !self.has_body(entity) { return; }
+        let Some(desc) = self.entity_body_descs.get(&entity).cloned() else {
+            self.teleport_body(entity, transform.translation, transform.rotation);
+            return;
+        };
+        if self.entity_applied_scales.get(&entity).copied() == Some(transform.scale) {
+            self.teleport_body(entity, transform.translation, transform.rotation);
+            return;
+        }
+        let physics_scale = self.entity_physics_scales.get(&entity).copied().unwrap_or(Vec3::ONE);
+        let old_body_id = self.entity_to_body.get(&entity).copied().unwrap_or(0);
+        #[cfg(feature = "jolt-cpp")]
+        let (linear_velocity, angular_velocity) = {
+            let mut linear = [0.0_f32; 3];
+            let mut angular = [0.0_f32; 3];
+            if old_body_id != 0 {
+                unsafe { crate::ffi::voodoo_jolt_get_body_velocities(self.jolt_ptr, old_body_id, linear.as_mut_ptr(), angular.as_mut_ptr()); }
+            }
+            (linear, angular)
+        };
+        #[cfg(not(feature = "jolt-cpp"))]
+        let fallback_velocity = self.fallback_bodies.get(old_body_id.saturating_sub(1) as usize)
+            .map(|body| body.vel).unwrap_or(Vec3::ZERO);
+
+        self.remove_entity(entity);
+        let new_body_id = self.add_body_with_scale(entity, transform, desc.clone(), physics_scale);
+        if desc.motion == MotionType::Dynamic {
+            #[cfg(feature = "jolt-cpp")]
+            if new_body_id != 0 {
+                unsafe { crate::ffi::voodoo_jolt_set_body_velocities(self.jolt_ptr, new_body_id, linear_velocity.as_ptr(), angular_velocity.as_ptr()); }
+            }
+            #[cfg(not(feature = "jolt-cpp"))]
+            if let Some(body) = self.fallback_bodies.get_mut(new_body_id.saturating_sub(1) as usize) {
+                body.vel = fallback_velocity;
+            }
+        }
+    }
+
+    /// Backwards-compatible alias for script-authored transform teleports.
+    pub fn set_body_transform(&mut self, entity: EntityId, pos: Vec3, rot: Quat) {
+        self.teleport_body(entity, pos, rot);
     }
 
     /// Moves a `Kinematic` physics body toward `(pos, rot)` over `dt` seconds so Jolt computes sweep velocity against dynamic bodies.
@@ -602,7 +643,9 @@ impl PhysicsWorld {
             return;
         }
 
-        // Push Kinematic body transforms from ECS/VisualScript into PhysicsWorld before stepping
+        // Kinematic targets are world-space, matching the physics body's coordinate system.
+        transforms.propagate();
+        // Push Kinematic body transforms from ECS/VisualScript into PhysicsWorld before stepping.
         self.kinematic_targets_scratch.clear();
         for (&eid, &motion) in &self.entity_motions {
             if motion != MotionType::Kinematic {
@@ -611,11 +654,12 @@ impl PhysicsWorld {
             let Some(&bid) = self.entity_to_body.get(&eid) else {
                 continue;
             };
-            let Some(tr) = transforms.local(eid) else {
+            let Some(world) = transforms.world(eid) else {
                 continue;
             };
+            let (_, rotation, position) = world.to_scale_rotation_translation();
             self.kinematic_targets_scratch
-                .push((bid, tr.translation, tr.rotation.normalize()));
+                .push((bid, position, rotation.normalize()));
         }
 
         #[cfg(feature = "jolt-cpp")]
@@ -799,6 +843,29 @@ fn sample_tri_xz_height(a: Vec3, b: Vec3, c: Vec3, x: f32, z: f32) -> Option<f32
         Some(w * a.y + v * b.y + u * c.y)
     } else {
         None
+    }
+}
+
+
+#[cfg(test)]
+mod scale_tests {
+    use super::{scaled_body_shape, BodyShape};
+    use glam::{Vec2, Vec3};
+
+    #[test]
+    fn scales_each_collider_geometry_once() {
+        let scale = Vec3::new(2.0, 3.0, 4.0);
+        assert!(matches!(scaled_body_shape(&BodyShape::Box { half_extents: Vec3::ONE }, scale), BodyShape::Box { half_extents } if half_extents == scale));
+        assert!(matches!(scaled_body_shape(&BodyShape::Sphere { radius: 2.0 }, scale), BodyShape::Sphere { radius } if radius == 8.0));
+        assert!(matches!(scaled_body_shape(&BodyShape::Plane { half_extents: Vec2::ONE }, scale), BodyShape::Plane { half_extents } if half_extents == Vec2::new(2.0, 4.0)));
+        assert!(matches!(scaled_body_shape(&BodyShape::ConvexHull { points: vec![[1.0, 1.0, 1.0]], max_convex_radius: 0.1 }, scale), BodyShape::ConvexHull { points, max_convex_radius } if points[0] == [2.0, 3.0, 4.0] && max_convex_radius == 0.4));
+        assert!(matches!(scaled_body_shape(&BodyShape::TriangleMesh { vertices: vec![[1.0, 1.0, 1.0]], indices: vec![0, 0, 0] }, scale), BodyShape::TriangleMesh { vertices, .. } if vertices[0] == [2.0, 3.0, 4.0]));
+    }
+
+    #[test]
+    fn physics_multiplier_is_composable_and_sign_safe() {
+        let scaled = scaled_body_shape(&BodyShape::Box { half_extents: Vec3::ONE }, Vec3::new(-2.0, 3.0, 4.0) * Vec3::splat(0.5));
+        assert!(matches!(scaled, BodyShape::Box { half_extents } if half_extents == Vec3::new(1.0, 1.5, 2.0)));
     }
 }
 

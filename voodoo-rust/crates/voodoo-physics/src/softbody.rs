@@ -8,6 +8,70 @@ pub enum SoftBodyKind {
     Cloth,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SoftBodySettings {
+    #[serde(default = "default_soft_body_kind")]
+    pub kind: SoftBodyKind,
+    #[serde(default = "default_soft_body_compliance")]
+    pub compliance: f32,
+    #[serde(default = "default_soft_body_volume_stiffness")]
+    pub volume_stiffness: f32,
+    #[serde(default = "default_soft_body_damping")]
+    pub damping: f32,
+    #[serde(default = "default_soft_body_floor")]
+    pub floor_y: f32,
+    #[serde(default = "default_soft_body_restitution")]
+    pub restitution: f32,
+    #[serde(default = "default_soft_body_friction")]
+    pub friction: f32,
+    #[serde(default)]
+    pub wind: [f32; 3],
+    #[serde(default)]
+    pub pin_top_row: bool,
+    #[serde(default)]
+    pub pin_top_corners: bool,
+    #[serde(default = "default_soft_body_corner_span")]
+    pub corner_span_ratio: f32,
+    #[serde(default = "default_soft_body_pin_tolerance")]
+    pub pin_tolerance: f32,
+    #[serde(default)]
+    pub pinned_particle_indices: Vec<u32>,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+}
+
+fn default_soft_body_kind() -> SoftBodyKind { SoftBodyKind::Cloth }
+fn default_soft_body_compliance() -> f32 { 1.0e-6 }
+fn default_soft_body_volume_stiffness() -> f32 { 0.14 }
+fn default_soft_body_damping() -> f32 { 0.35 }
+fn default_soft_body_floor() -> f32 { 0.02 }
+fn default_soft_body_restitution() -> f32 { 0.55 }
+fn default_soft_body_friction() -> f32 { 0.72 }
+fn default_soft_body_corner_span() -> f32 { 0.8 }
+fn default_soft_body_pin_tolerance() -> f32 { 0.05 }
+fn default_true() -> bool { true }
+
+impl Default for SoftBodySettings {
+    fn default() -> Self {
+        Self {
+            kind: default_soft_body_kind(),
+            compliance: default_soft_body_compliance(),
+            volume_stiffness: default_soft_body_volume_stiffness(),
+            damping: default_soft_body_damping(),
+            floor_y: default_soft_body_floor(),
+            restitution: default_soft_body_restitution(),
+            friction: default_soft_body_friction(),
+            wind: [0.0; 3],
+            pin_top_row: false,
+            pin_top_corners: false,
+            corner_span_ratio: default_soft_body_corner_span(),
+            pin_tolerance: default_soft_body_pin_tolerance(),
+            pinned_particle_indices: Vec::new(),
+            enabled: true,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct SoftParticle {
     pub pos: Vec3,
@@ -50,6 +114,32 @@ pub struct SoftBodyMesh {
     pub wind: Vec3,
     pub obstacles: Vec<SphereObstacle>,
     normal_scratch: Vec<Vec3>,
+}
+
+impl SoftBodySettings {
+    /// Applies authoring settings to a newly constructed simulation mesh.
+    pub fn apply_to(&self, mesh: &mut SoftBodyMesh) {
+        mesh.kind = self.kind;
+        mesh.set_compliance(self.compliance.max(0.0));
+        mesh.volume_stiffness = self.volume_stiffness.clamp(0.0, 1.0);
+        mesh.damping = self.damping.max(0.0);
+        mesh.floor_y = self.floor_y;
+        mesh.restitution = self.restitution.clamp(0.0, 1.0);
+        mesh.friction = self.friction.clamp(0.0, 1.0);
+        mesh.wind = Vec3::from_array(self.wind);
+        if self.pin_top_row {
+            mesh.pin_top_row(self.pin_tolerance.max(0.0));
+        }
+        if self.pin_top_corners {
+            mesh.pin_top_corners(self.corner_span_ratio.clamp(0.0, 1.0));
+        }
+        for &index in &self.pinned_particle_indices {
+            if let Some(particle) = mesh.particles.get_mut(index as usize) {
+                particle.inv_mass = 0.0;
+                particle.vel = Vec3::ZERO;
+            }
+        }
+    }
 }
 
 impl SoftBodyMesh {
@@ -396,5 +486,41 @@ impl SoftBodyMesh {
             let n = self.normal_scratch[pid];
             write_vertex(vi, p.to_array(), n.to_array());
         }
+    }
+}
+
+
+#[cfg(test)]
+mod settings_tests {
+    use super::*;
+
+    #[test]
+    fn settings_apply_solver_parameters_and_custom_pins() {
+        let positions = [
+            [-0.5, 0.0, 0.0],
+            [0.5, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+        ];
+        let indices = [0, 1, 2];
+        let mut mesh = SoftBodyMesh::from_indexed_mesh(
+            &positions,
+            &indices,
+            Vec3::ZERO,
+            SoftBodyKind::Cloth,
+            1.0e-6,
+        );
+        let settings = SoftBodySettings {
+            damping: 0.6,
+            wind: [1.0, 2.0, 3.0],
+            pinned_particle_indices: vec![0],
+            ..SoftBodySettings::default()
+        };
+
+        settings.apply_to(&mut mesh);
+
+        assert!((mesh.damping - 0.6).abs() < 1.0e-6);
+        assert_eq!(mesh.wind, Vec3::new(1.0, 2.0, 3.0));
+        assert_eq!(mesh.particles[0].inv_mass, 0.0);
+        assert_eq!(mesh.particles[1].inv_mass, 1.0);
     }
 }

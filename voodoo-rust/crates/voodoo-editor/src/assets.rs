@@ -410,10 +410,8 @@ fn scan_dir_recursive(root: &Path, dir: &Path, out: &mut BTreeMap<String, AssetE
             .and_then(|ext| ext.to_str())
             .unwrap_or_default()
             .to_ascii_lowercase();
-        // Audio/video assets are previewable even though they are not scene-importable.
-        if kind == AssetKind::Other && !matches!(extension.as_str(), "mp3" | "mp4") {
-            continue;
-        }
+        // Keep unrecognized extensions visible in the asset browser. They use the
+        // dedicated unknown-file icon and remain available for inspection.
         let Ok(rel) = path.strip_prefix(root) else {
             continue;
         };

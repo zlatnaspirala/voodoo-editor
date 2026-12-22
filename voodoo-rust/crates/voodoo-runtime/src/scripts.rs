@@ -37,30 +37,45 @@ pub fn execute_sub_script_frame<H: EngineScriptHost>(
     vms: &mut HashMap<EntityId, ScriptVm>,
     loaded: &mut HashSet<EntityId>,
     active_entities: &[EntityId],
-    has_collisions: bool,
-    has_net_events: bool,
+    collision_entities: &[EntityId],
+    net_entities: &[EntityId],
     host: &mut H,
 ) {
-    for &entity in active_entities {
+    let mut ordered_entities = active_entities.to_vec();
+    ordered_entities.sort_unstable();
+    ordered_entities.dedup();
+    for entity in ordered_entities {
         let Some(program) = programs.get(&entity) else {
             continue;
         };
         let vm = vms.entry(entity).or_insert_with(ScriptVm::new);
+        host.set_script_entity_context(Some(entity));
 
         if !loaded.contains(&entity) {
             vm.execute(program, EventKind::LoadedInScene, host);
             vm.execute(program, EventKind::OnStart, host);
             loaded.insert(entity);
+            log::info!("[SubScript] LoadedInScene/OnStart dispatched");
         }
 
         vm.execute(program, EventKind::OnTick, host);
-        if has_collisions {
+        if collision_entities.contains(&entity) {
             vm.execute(program, EventKind::OnCollision, host);
         }
-        if has_net_events {
+        if net_entities.contains(&entity) {
             vm.execute(program, EventKind::OnNetEvent, host);
         }
     }
+    host.set_script_entity_context(None);
+}
+
+/// Resets all entity VM state at a Play/Stop boundary.
+pub fn reset_sub_script_runtime(
+    vms: &mut HashMap<EntityId, ScriptVm>,
+    loaded: &mut HashSet<EntityId>,
+) {
+    vms.clear();
+    loaded.clear();
 }
 
 /// Dispatches one event to active entity-attached scripts.
@@ -71,13 +86,18 @@ pub fn execute_sub_script_event<H: EngineScriptHost>(
     event: EventKind,
     host: &mut H,
 ) {
-    for &entity in active_entities {
+    let mut ordered_entities = active_entities.to_vec();
+    ordered_entities.sort_unstable();
+    ordered_entities.dedup();
+    for entity in ordered_entities {
         let Some(program) = programs.get(&entity) else {
             continue;
         };
         let vm = vms.entry(entity).or_insert_with(ScriptVm::new);
+        host.set_script_entity_context(Some(entity));
         vm.execute(program, event, host);
     }
+    host.set_script_entity_context(None);
 }
 
 #[cfg(test)]

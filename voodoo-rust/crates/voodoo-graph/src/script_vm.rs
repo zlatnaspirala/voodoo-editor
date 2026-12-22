@@ -1,6 +1,7 @@
 use crate::script_bytecode::{CompiledProgram, EventKind, OpCode, Value};
 use std::collections::HashMap;
 use glam::{Vec2, Vec3, Vec4};
+use voodoo_core::EntityId;
 
 fn parse_components(text: &str, expected: usize) -> Option<Vec<f32>> {
     let trimmed = text.trim().trim_start_matches('(').trim_end_matches(')')
@@ -35,6 +36,10 @@ fn normalize_variable_value(raw: Value, default: &Value, validate_json: bool) ->
 pub trait EngineScriptHost {
     fn time_sec(&self) -> f32;
     fn delta_time(&self) -> f32;
+
+    /// Identifies the entity whose attached sub-script is currently executing.
+    /// Main scripts run with no entity context.
+    fn set_script_entity_context(&mut self, _entity: Option<EntityId>) {}
 
     // Scene Object & Transform Getters
     fn get_scene_object(&self, _name: &str) -> (usize, bool) {
@@ -217,6 +222,16 @@ pub trait EngineScriptHost {
     ) -> f32 {
         0.0
     }
+    fn control_animation(
+        &mut self,
+        _clip_name: &str,
+        _action: &str,
+        _speed: f32,
+        _looping: bool,
+        _start_position: f32,
+    ) {}
+    /// Control a project cinematic path by its stable asset ID.
+    fn control_cinematic_path(&mut self, _path_id: u64, _action: &str) {}
 
     // Render Features, Lighting, Water & Camera
     fn set_hiz_enabled(&mut self, _enabled: bool) {}
@@ -248,6 +263,8 @@ pub trait EngineScriptHost {
     // Multiplayer Granular Replication & RPCs
     fn send_impulse_rpc(&mut self, _slot: usize, _impulse: Vec3) {}
     fn net_connect(&mut self, _url: &str, _room: &str) {}
+    fn net_connect_matchmaking(&mut self, _url: &str, _queue: &str, _region: &str, _max_players: u16) {}
+    fn net_disconnect(&mut self) {}
     fn fetch_url(&mut self, _method: &str, _url: &str, _body: &str, _content_type: &str) {}
     fn get_http_response(&self) -> (u16, String, bool, bool) {
         (0, String::new(), false, false)
@@ -1035,6 +1052,26 @@ impl ScriptVm {
                     let dur = host.load_bvh_anim(slot, &asset_path, speed, looping);
                     self.registers[*dst_duration as usize] = Value::Float(dur);
                 }
+                OpCode::AnimationControl {
+                    clip_reg,
+                    action_reg,
+                    speed_reg,
+                    looping_reg,
+                    start_position_reg,
+                } => {
+                    let clip_name = self.registers[*clip_reg as usize].as_str();
+                    let action = self.registers[*action_reg as usize].as_str();
+                    let speed = self.registers[*speed_reg as usize].as_f32();
+                    let looping = self.registers[*looping_reg as usize].as_bool();
+                    let start_position = self.registers[*start_position_reg as usize].as_f32();
+                    host.control_animation(&clip_name, &action, speed, looping, start_position);
+                }
+                OpCode::CinematicPathControl { path_id_reg, action_reg } => {
+                    let path_id = self.registers[*path_id_reg as usize]
+                        .as_str().trim().parse::<u64>().unwrap_or(0);
+                    let action = self.registers[*action_reg as usize].as_str();
+                    host.control_cinematic_path(path_id, &action);
+                }
                 OpCode::AddHZB { enabled_reg } => {
                     host.set_hiz_enabled(self.registers[*enabled_reg as usize].as_bool());
                 }
@@ -1129,11 +1166,19 @@ impl ScriptVm {
                     let imp = self.registers[*impulse_reg as usize].as_vec3();
                     host.send_impulse_rpc(slot, imp);
                 }
-                OpCode::NetConnect { url_reg, room_reg } => {
+                OpCode::NetConnect { url_reg, room_reg, matchmaking_reg, queue_reg, region_reg, max_players_reg } => {
                     let url = self.registers[*url_reg as usize].as_str();
                     let room = self.registers[*room_reg as usize].as_str();
-                    host.net_connect(&url, &room);
+                    if self.registers[*matchmaking_reg as usize].as_bool() {
+                        let queue = self.registers[*queue_reg as usize].as_str();
+                        let region = self.registers[*region_reg as usize].as_str();
+                        let max_players = self.registers[*max_players_reg as usize].as_f32().round().clamp(2.0, 256.0) as u16;
+                        host.net_connect_matchmaking(&url, &queue, &region, max_players);
+                    } else {
+                        host.net_connect(&url, &room);
+                    }
                 }
+                OpCode::NetDisconnect => host.net_disconnect(),
                 OpCode::FetchUrl {
                     method_reg,
                     url_reg,

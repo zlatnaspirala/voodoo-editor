@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-pub const PROTOCOL_VERSION: u16 = 1;
+pub const PROTOCOL_VERSION: u16 = 5;
 pub const MAX_PACKET_BYTES: usize = 64 * 1024;
 
 /// Per-entity bitmask controlling which scene channels a networked entity emits automatically.
@@ -90,10 +90,41 @@ pub enum SignalMessage {
     /// Server-relayed gameplay packet. Used by native clients and as the
     /// cross-platform fallback when direct WebRTC is unavailable.
     Packet { packet: ReplicationPacket },
+    /// Server-authenticated relay envelope. `peer_id` is assigned from the
+    /// WebSocket connection and is never trusted from client input.
+    PeerPacket { peer_id: String, packet: ReplicationPacket },
+    /// Request a server-issued network identity and room-wide spawn for a prefab.
+    SpawnEntity {
+        request_id: u64,
+        prefab_key: String,
+        position: [f32; 3],
+        rotation: [f32; 4],
+        scale: [f32; 3],
+    },
+    /// Server-assigned stable identity for a spawned network entity.
+    EntitySpawned {
+        request_id: u64,
+        network_entity_id: u64,
+        owner_peer_id: String,
+        prefab_key: String,
+        position: [f32; 3],
+        rotation: [f32; 4],
+        scale: [f32; 3],
+    },
+    /// Server notification that an entity was removed (currently on owner disconnect).
+    EntityDespawned { network_entity_id: u64, owner_peer_id: String },
+    /// Server rejected a spawn request before allocating an identity.
+    SpawnRejected { request_id: u64, reason: String },
+    /// Request legacy ownership of a room-local scene slot.
+    ClaimObject { entity_slot: u32 },
+    /// Server-issued ownership state for a room-local entity slot.
+    ObjectOwner { entity_slot: u32, peer_id: String },
+    /// Server notification that an entity slot no longer has an owner.
+    ObjectOwnerReleased { entity_slot: u32, peer_id: String },
     /// Join a matchmaking queue. The server creates a room when max_players
     /// compatible clients have queued.
     FindMatch { queue: String, region: String, max_players: u16 },
-    MatchFound { room: String, peers: Vec<String> },
+    MatchFound { peer_id: String, room: String, peers: Vec<String> },
     QueueStatus { position: usize },
     LeaveQueue,
     Error { message: String },

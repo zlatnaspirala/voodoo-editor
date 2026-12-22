@@ -1,9 +1,9 @@
 use crate::assets::{AssetKind, AssetRegistry, PbrMaterialDocument};
 use crate::egui_rhi::EguiRhiRenderer;
-use crate::input::{ControllerKind, ControllerRuntime, KeyboardState};
+use crate::input::{ControllerKind, ControllerRuntime, EditorCameraState, KeyboardState};
 use crate::project::{
-    ProjectState, SavedEntity, SavedMaterial, SavedPhysics, SavedPrimitiveKind, SavedProjectFile,
-    SavedRenderSettings, SavedMeshGeometry, SavedMeshMaterial, SavedMeshSlot, SubScriptData,
+    ProjectState, SavedAnimationClip, SavedEntity, SavedMaterial, SavedPhysics, SavedPrimitiveKind, SavedProjectFile,
+    SavedRenderSettings, SavedMeshGeometry, SavedMeshMaterial, SavedMeshSlot, SavedCinematicPath, SubScriptData,
 };
 use crate::ui::assets_panel::{AssetsPanelAction, AssetsPanelState};
 use crate::ui::game_ui::UiCanvasEditorExt;
@@ -29,16 +29,17 @@ use voodoo_gltf::{
     AnimationClip, BlockingVolumesDocument, GeometryBucket, GltfError, PbrMaterialAsset,
     RgbColorJson, SceneImport, VolumeJson, VolumePhysicsJson, build_blocking_volumes_document,
     build_morph_to_target, create_box, create_capsule, create_cone, create_cylinder,
-    create_icosphere, create_named_geometry, create_pbr_sphere, create_plane, create_sprite_quad,
+    create_icosphere, create_named_geometry, create_pbr_sphere, create_plane, create_subdivided_box, create_sprite_quad,
     create_terrain_grid, create_torus, create_torus_knot, export_blocking_volumes_json,
     import_blocking_volumes_json, load_glb_bytes, load_obj_bytes, load_ply_bytes,
     parse_bvh_animation, terrain_entry_to_geometry,
 };
 use voodoo_graph::{EngineScriptHost, EventKind, ScriptVm};
 use voodoo_net::{NetEmitMask, NetTransport, NetworkSession, ReplicationPacket};
-use voodoo_physics::{BodyDesc, BodyShape, CollisionEvent, MotionType, PhysicsWorld};
+use voodoo_physics::{BodyDesc, BodyShape, CollisionEvent, MotionType, PhysicsWorld, SoftBodyKind, SoftBodySettings};
 use voodoo_render::{CullModeKind, VoodooRenderer};
 use voodoo_rhi::RhiDevice;
+use voodoo_runtime::softbody::SoftBodyRuntimeSystem;
 use std::collections::{HashMap, HashSet};
 #[cfg(target_os = "emscripten")]
 use std::ffi::{c_char, CStr};
@@ -306,27 +307,44 @@ fn package_workspace_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-/// Clear only the editor crate's native release artifacts. Cargo resolves the
-/// executable name and platform-specific layout; dependency artifacts and the
-/// isolated Web Runtime/WebEditor target directories remain cached.
-fn clear_editor_release_build() -> Result<String, String> {
-    let workspace = package_workspace_root();
-    let output = Command::new("cargo")
-        .current_dir(&workspace)
-        .args(["clean", "-p", "voodoo-editor", "--release"])
-        .output()
-        .map_err(|error| format!("Could not start Cargo cleanup: {error}"))?;
-
-    if !output.status.success() {
-        return Err(format!(
-            "Cargo cleanup failed ({}).\n{}\n{}",
-            output.status,
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr),
-        ));
+/// Clear generated target caches without touching target/release, which may
+/// contain the currently running editor executable.
+fn clear_target_cache() -> Result<String, String> {
+    let target_root = package_workspace_root().join("target");
+    if !target_root.exists() {
+        return Ok("Target cache is already empty.".into());
     }
 
-    Ok("Editor release build cleared. Shared dependencies and Web build caches were preserved.".into())
+    let mut removed = Vec::new();
+    for entry in std::fs::read_dir(&target_root)
+        .map_err(|error| format!("Could not read {}: {error}", target_root.display()))?
+    {
+        let entry = entry.map_err(|error| format!("Could not inspect target cache: {error}"))?;
+        let path = entry.path();
+        // The editor runs from target/release on Windows. Never remove or
+        // modify this directory while the editor may be running.
+        if entry.file_name() == "release" {
+            continue;
+        }
+
+        if path.is_dir() {
+            std::fs::remove_dir_all(&path)
+                .map_err(|error| format!("Could not clear {}: {error}", path.display()))?;
+        } else {
+            std::fs::remove_file(&path)
+                .map_err(|error| format!("Could not clear {}: {error}", path.display()))?;
+        }
+        removed.push(entry.file_name().to_string_lossy().into_owned());
+    }
+
+    if removed.is_empty() {
+        Ok("Target cache is already clear. The editor release directory was preserved.".into())
+    } else {
+        Ok(format!(
+            "Target cache cleared: {}. The target/release editor build was preserved.",
+            removed.join(", ")
+        ))
+    }
 }
 
 fn windows_package_file_stem(name: &str) -> String {
@@ -1101,7 +1119,8 @@ struct AppScriptHost<'a> {
     physics: &'a mut PhysicsWorld,
     renderer: &'a mut VoodooRenderer,
     rhi: &'a mut dyn RhiDevice,
-    imported_animations: &'a mut Vec<(AnimationClip, Vec<EntityId>)>,
+    imported_animations: &'a mut Vec<(AnimationClip, Vec<EntityId>, bool, f32, f32, f32, bool)>,
+    cinematic_paths: &'a [SavedCinematicPath],
     hierarchy_hidden_entities: &'a mut HashSet<EntityId>,
     imported_asset_cache: &'a mut HashMap<String, CachedModelAsset>,
     mesh_hull_points: &'a mut HashMap<MeshId, Vec<[f32; 3]>>,
@@ -1109,6 +1128,8 @@ struct AppScriptHost<'a> {
     assets: &'a AssetRegistry,
     net: &'a mut NetworkSession,
     http_response: Arc<Mutex<HttpResponseState>>,
+    controller_entity: Option<EntityId>,
+    active_script_entity: Option<EntityId>,
     controllers: &'a mut ControllerRuntime,
     ui_canvas: &'a mut UiCanvas,
     last_ui_event_name: &'a str,
@@ -1289,7 +1310,7 @@ impl<'a> AppScriptHost<'a> {
         }
         for clip in &cached.imported.animations {
             self.imported_animations
-                .push((clip.clone(), resolved_entities.clone()));
+                .push((clip.clone(), resolved_entities.clone(), true, 0.0, 1.0, 0.0, true));
         }
 
         root_eid
@@ -1298,7 +1319,39 @@ impl<'a> AppScriptHost<'a> {
     }
 }
 
+impl AppScriptHost<'_> {
+    /// Apply script-authored transforms to physics and the active scene controller.
+    fn sync_physics_body_transform(&mut self, entity: EntityId) {
+        self.scene.transforms.propagate();
+        let Some(world) = self.scene.transforms.world(entity) else {
+            return;
+        };
+        let (scale, rotation, position) = world.to_scale_rotation_translation();
+        if self.physics.has_body(entity) {
+            self.physics.sync_body_transform(entity, Transform { translation: position, rotation, scale });
+        }
+        if self.controller_entity == Some(entity) {
+            match self.controllers.active {
+                ControllerKind::FirstPerson | ControllerKind::FlyMachine => {
+                    self.controllers.fps.feet_pos = position;
+                    self.controllers.fps.vel = Vec3::ZERO;
+                    self.controllers.fps.grounded = false;
+                    self.controllers.fps.bob_phase = 0.0;
+                    if self.controllers.active == ControllerKind::FirstPerson {
+                        self.physics.teleport_character(position);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
 impl<'a> EngineScriptHost for AppScriptHost<'a> {
+    fn set_script_entity_context(&mut self, entity: Option<EntityId>) {
+        self.active_script_entity = entity;
+    }
+
     fn time_sec(&self) -> f32 {
         self.scene.time_sec
     }
@@ -1309,6 +1362,11 @@ impl<'a> EngineScriptHost for AppScriptHost<'a> {
     fn get_scene_object(&self, name: &str) -> (usize, bool) {
         let trimmed = name.trim();
         if trimmed.is_empty() || trimmed == "*" {
+            if let Some(entity) = self.active_script_entity {
+                if let Some(slot) = self.scene.transforms.slot_of(entity) {
+                    return (slot, true);
+                }
+            }
             return (0, !self.scene.transforms.is_empty());
         }
         if let Some(eid) = self.scene.find_entity_by_name(trimmed) {
@@ -1391,6 +1449,7 @@ impl<'a> EngineScriptHost for AppScriptHost<'a> {
         if let Some(mut tr) = self.scene.transforms.local(eid) {
             tr.translation = pos;
             self.scene.transforms.set_local(eid, tr);
+            self.sync_physics_body_transform(eid);
         }
     }
 
@@ -1402,6 +1461,7 @@ impl<'a> EngineScriptHost for AppScriptHost<'a> {
         if let Some(mut tr) = self.scene.transforms.local(eid) {
             tr.translation += delta;
             self.scene.transforms.set_local(eid, tr);
+            self.sync_physics_body_transform(eid);
         }
     }
 
@@ -1415,6 +1475,7 @@ impl<'a> EngineScriptHost for AppScriptHost<'a> {
             if n.length_squared() > 1e-6 {
                 tr.rotation = (Quat::from_axis_angle(n, angle_rad) * tr.rotation).normalize();
                 self.scene.transforms.set_local(eid, tr);
+                self.sync_physics_body_transform(eid);
             }
         }
     }
@@ -1432,6 +1493,7 @@ impl<'a> EngineScriptHost for AppScriptHost<'a> {
                 deg.z.to_radians(),
             );
             self.scene.transforms.set_local(eid, tr);
+            self.sync_physics_body_transform(eid);
         }
     }
 
@@ -1449,6 +1511,7 @@ impl<'a> EngineScriptHost for AppScriptHost<'a> {
             );
             tr.rotation = (dq * tr.rotation).normalize();
             self.scene.transforms.set_local(eid, tr);
+            self.sync_physics_body_transform(eid);
         }
     }
 
@@ -1464,6 +1527,7 @@ impl<'a> EngineScriptHost for AppScriptHost<'a> {
                 let (_, rot, _) = mat.to_scale_rotation_translation();
                 tr.rotation = rot.normalize();
                 self.scene.transforms.set_local(eid, tr);
+                self.sync_physics_body_transform(eid);
             }
         }
     }
@@ -1476,6 +1540,7 @@ impl<'a> EngineScriptHost for AppScriptHost<'a> {
         if let Some(mut tr) = self.scene.transforms.local(eid) {
             tr.scale = scale;
             self.scene.transforms.set_local(eid, tr);
+            self.sync_physics_body_transform(eid);
         }
     }
 
@@ -1487,6 +1552,7 @@ impl<'a> EngineScriptHost for AppScriptHost<'a> {
         if let Some(mut tr) = self.scene.transforms.local(eid) {
             tr.scale *= factor;
             self.scene.transforms.set_local(eid, tr);
+            self.sync_physics_body_transform(eid);
         }
     }
 
@@ -1498,6 +1564,7 @@ impl<'a> EngineScriptHost for AppScriptHost<'a> {
         if let Some(mut tr) = self.scene.transforms.local(eid) {
             tr.scale = (tr.scale + delta).max(Vec3::splat(0.01));
             self.scene.transforms.set_local(eid, tr);
+            self.sync_physics_body_transform(eid);
         }
     }
 
@@ -2163,7 +2230,7 @@ impl<'a> EngineScriptHost for AppScriptHost<'a> {
         slot: usize,
         asset_path: &str,
         speed: f32,
-        _looping: bool,
+        looping: bool,
     ) -> f32 {
         let Some(bvh_text) = self.assets.read_text(asset_path) else {
             log::warn!("[VisualScript] BVH asset not found in assets/: {asset_path}");
@@ -2203,8 +2270,93 @@ impl<'a> EngineScriptHost for AppScriptHost<'a> {
                     .unwrap_or_else(|| if idx == 0 { root_eid } else { EntityId::default() })
             })
             .collect();
-        self.imported_animations.push((clip, resolved_entities));
+        self.imported_animations.push((clip, resolved_entities, looping, self.scene.time_sec, 1.0, 0.0, true));
         duration
+    }
+
+    fn control_animation(
+        &mut self,
+        clip_name: &str,
+        action: &str,
+        speed: f32,
+        looping: bool,
+        start_position: f32,
+    ) {
+        let name_filter = clip_name.trim();
+        let action = action.trim().to_ascii_lowercase();
+        let now = self.scene.time_sec;
+        let target = self.active_script_entity;
+        let playback_speed = if speed.is_finite() { speed.abs().max(0.01) } else { 1.0 };
+        for (clip, entities, clip_looping, started_at, clip_speed, paused_elapsed, playing) in
+            self.imported_animations.iter_mut()
+        {
+            if name_filter != "*" && !name_filter.is_empty()
+                && !clip.name.eq_ignore_ascii_case(name_filter)
+            {
+                continue;
+            }
+            if target.is_some_and(|entity| !entities.contains(&entity)) {
+                continue;
+            }
+            match action.as_str() {
+                "play" => {
+                    if *playing {
+                        *paused_elapsed += (now - *started_at).max(0.0) * *clip_speed;
+                    } else {
+                        *paused_elapsed = start_position.clamp(0.0, 1.0) * clip.duration_sec;
+                    }
+                    *clip_looping = looping;
+                    *clip_speed = playback_speed;
+                    *started_at = now;
+                    *playing = true;
+                }
+                "stop" => {
+                    *playing = false;
+                    *paused_elapsed = 0.0;
+                    *started_at = now;
+                    clip.sample_with_looping(
+                        0.0,
+                        &mut self.scene.transforms,
+                        entities,
+                        *clip_looping,
+                    );
+                }
+                "pause" => {
+                    if *playing {
+                        *paused_elapsed += (now - *started_at).max(0.0) * *clip_speed;
+                        *playing = false;
+                    }
+                }
+                "resume" => {
+                    if !*playing {
+                        *started_at = now;
+                        *playing = true;
+                    }
+                    *clip_looping = looping;
+                    *clip_speed = playback_speed;
+                }
+                _ => log::warn!("[VisualScript] Unknown animation action '{action}'"),
+            }
+        }
+    }
+    fn control_cinematic_path(&mut self, path_id: u64, action: &str) {
+        let Some(asset) = self.cinematic_paths.iter().find(|asset| asset.id == path_id) else {
+            log::warn!("[CinematicPath] Project path asset {path_id} was not found");
+            return;
+        };
+        match action.trim().to_ascii_lowercase().as_str() {
+            "play" => {
+                self.controllers.cinematic.path = asset.path.clone();
+                self.controllers.active = ControllerKind::Cinematic;
+                self.controllers.cinematic.play();
+            }
+            "stop" => self.controllers.cinematic.stop(),
+            "set" | "select" => {
+                self.controllers.cinematic.stop();
+                self.controllers.cinematic.path = asset.path.clone();
+            }
+            other => log::warn!("[CinematicPath] Unsupported action '{other}' (use Play, Stop, or Set)"),
+        }
     }
 
     fn set_hiz_enabled(&mut self, enabled: bool) {
@@ -2937,6 +3089,124 @@ fn spawn_blocking_volumes_document(
     first_slot
 }
 
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+struct EditorAppearanceConfig {
+    theme: String,
+    font: String,
+    font_size: f32,
+    accent_rgb: [u8; 3],
+}
+
+impl Default for EditorAppearanceConfig {
+    fn default() -> Self {
+        Self { theme: "Dark".into(), font: "Proportional".into(), font_size: 14.0, accent_rgb: [90, 125, 185] }
+    }
+}
+
+fn editor_appearance_config_path() -> Option<PathBuf> {
+    #[cfg(target_os = "windows")]
+    let root = std::env::var_os("APPDATA").map(PathBuf::from);
+    #[cfg(target_os = "macos")]
+    let root = std::env::var_os("HOME").map(|home| PathBuf::from(home).join("Library/Application Support"));
+    #[cfg(all(not(target_os = "windows"), not(target_os = "macos"), not(target_arch = "wasm32")))]
+    let root = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")));
+    #[cfg(target_arch = "wasm32")]
+    let root: Option<PathBuf> = None;
+
+    root.map(|path| path.join("voodoo-rust").join("editor-appearance.json"))
+}
+
+fn load_editor_appearance() -> EditorAppearanceConfig {
+    editor_appearance_config_path()
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .and_then(|json| serde_json::from_str(&json).ok())
+        .unwrap_or_default()
+}
+
+fn save_editor_appearance(config: &EditorAppearanceConfig) {
+    let Some(path) = editor_appearance_config_path() else { return; };
+    if let Some(parent) = path.parent() {
+        if std::fs::create_dir_all(parent).is_err() { return; }
+    }
+    if let Ok(json) = serde_json::to_string_pretty(config) {
+        let _ = std::fs::write(path, json);
+    }
+}
+
+fn apply_editor_appearance(
+    ctx: &egui::Context,
+    theme: &str,
+    font: &str,
+    font_size: f32,
+    accent_rgb: [u8; 3],
+) {
+    let mut visuals = match theme {
+        "Light" => egui::Visuals::light(),
+        _ => egui::Visuals::dark(),
+    };
+    let accent = egui::Color32::from_rgb(accent_rgb[0], accent_rgb[1], accent_rgb[2]);
+    let hover = egui::Color32::from_rgb(
+        accent_rgb[0].saturating_mul(3) / 4,
+        accent_rgb[1].saturating_mul(3) / 4,
+        accent_rgb[2].saturating_mul(3) / 4,
+    );
+    let (panel, window, extreme, faint, text) = match theme {
+        "Light" => (
+            egui::Color32::from_rgb(226, 231, 239),
+            egui::Color32::from_rgb(239, 243, 249),
+            egui::Color32::from_rgb(250, 251, 253),
+            egui::Color32::from_rgb(215, 222, 232),
+            egui::Color32::from_rgb(28, 34, 45),
+        ),
+        "Red" => (
+            egui::Color32::from_rgb(34, 23, 28),
+            egui::Color32::from_rgb(43, 27, 33),
+            egui::Color32::from_rgb(17, 13, 17),
+            egui::Color32::from_rgb(52, 31, 38),
+            egui::Color32::from_rgb(245, 229, 232),
+        ),
+        "Sky Blue" => (
+            egui::Color32::from_rgb(20, 34, 49),
+            egui::Color32::from_rgb(25, 43, 62),
+            egui::Color32::from_rgb(11, 20, 31),
+            egui::Color32::from_rgb(31, 53, 74),
+            egui::Color32::from_rgb(225, 240, 250),
+        ),
+        _ => (
+            egui::Color32::from_rgb(21, 24, 31),
+            egui::Color32::from_rgb(24, 27, 35),
+            egui::Color32::from_rgb(14, 16, 22),
+            egui::Color32::from_rgb(30, 35, 45),
+            egui::Color32::from_rgb(232, 236, 244),
+        ),
+    };
+    visuals.panel_fill = panel;
+    visuals.window_fill = window;
+    visuals.extreme_bg_color = extreme;
+    visuals.faint_bg_color = faint;
+    visuals.widgets.inactive.bg_fill = faint;
+    visuals.widgets.hovered.bg_fill = hover;
+    visuals.widgets.active.bg_fill = accent;
+    visuals.selection.bg_fill = accent;
+    visuals.override_text_color = Some(text);
+    ctx.set_visuals(visuals);
+
+    let mut style = (*ctx.style()).clone();
+    let default_style = egui::Style::default();
+    let family = if font == "Monospace" { egui::FontFamily::Monospace } else { egui::FontFamily::Proportional };
+    let size_scale = font_size.clamp(9.0, 32.0) / 14.0;
+    for (text_style, font_id) in style.text_styles.iter_mut() {
+        font_id.family = family.clone();
+        if let Some(default_font) = default_style.text_styles.get(text_style) {
+            font_id.size = default_font.size * size_scale;
+        }
+    }
+    ctx.set_style(style);
+}
+
 pub type AppTickHook = Box<dyn FnMut(&mut VoodooEditorApp, f32)>;
 pub type AppGpuTickHook = Box<dyn FnMut(&mut VoodooEditorApp, &mut dyn RhiDevice, f32)>;
 pub type AppHudHook = Box<dyn FnMut(&mut VoodooEditorApp, &egui::Context)>;
@@ -2960,25 +3230,36 @@ pub struct VoodooEditorApp {
     pub mesh_buckets: HashMap<MeshId, GeometryBucket>,
     pub entity_primitives: HashMap<EntityId, SavedPrimitiveKind>,
     pub entity_physics_desc: HashMap<EntityId, BodyDesc>,
+    pub soft_bodies: SoftBodyRuntimeSystem,
     pub net: NetworkSession,
-    pub imported_animations: Vec<(AnimationClip, Vec<EntityId>)>,
+    pub imported_animations: Vec<(AnimationClip, Vec<EntityId>, bool, f32, f32, f32, bool)>,
+    pub cinematic_paths: Vec<SavedCinematicPath>,
+    pub active_cinematic_path_id: u64,
+    next_cinematic_path_id: u64,
     pub hierarchy_hidden_entities: HashSet<EntityId>,
     pub keys: KeyboardState,
+    pub editor_camera: EditorCameraState,
     pub controllers: ControllerRuntime,
     show_controller_editor: bool,
     controller_editor_kind: ControllerKind,
+    show_cinematic_path_popup: bool,
+    cinematic_preview_previous_controller: Option<ControllerKind>,
     pub show_panels: bool,
     pub show_hierarchy: bool,
     pub show_render_panel: bool,
     pub show_node_canvas: bool,
     node_canvas_panel_height: f32,
     pub show_assets_panel: bool,
+    output_panel_open: bool,
+    output_search: String,
+    output_level: log::LevelFilter,
     pub show_about_popup: bool,
     pub show_package_popup: bool,
     show_customize_editor_popup: bool,
     editor_theme: String,
     editor_font: String,
     editor_font_size: f32,
+    editor_accent_rgb: [u8; 3],
     pub should_exit: bool,
     pub package_output_dir: String,
     pub package_include_assets: bool,
@@ -3021,6 +3302,8 @@ pub struct VoodooEditorApp {
     pending_asset_action: AssetsPanelAction,
     pub on_start_dispatched: bool,
     script_runtime_baseline: Option<Vec<EntityId>>,
+    /// Edit-mode local TRS and parent state captured before Play.
+    script_runtime_transform_baseline: Option<Vec<(EntityId, Option<EntityId>, Transform)>>,
     script_runtime_light_baseline: Option<Vec<LightId>>,
     script_runtime_probe_baseline: Option<Vec<ProbeId>>,
     pointer_pos: Option<egui::Pos2>,
@@ -3280,6 +3563,8 @@ impl VoodooEditorApp {
         self.physics.remove_entity(eid);
         self.hierarchy_hidden_entities.remove(&eid);
         self.entity_physics_desc.remove(&eid);
+        self.hierarchy.soft_body_settings.remove(&eid);
+        self.soft_bodies.remove(eid);
         self.entity_primitives.remove(&eid);
         self.entity_sub_scripts.remove(&eid);
         self.entity_compiled_sub_scripts.remove(&eid);
@@ -3309,6 +3594,7 @@ impl VoodooEditorApp {
             renderer: &mut self.renderer,
             rhi,
             imported_animations: &mut self.imported_animations,
+            cinematic_paths: &self.cinematic_paths,
             hierarchy_hidden_entities: &mut self.hierarchy_hidden_entities,
             imported_asset_cache: &mut self.imported_asset_cache,
             mesh_hull_points: &mut self.mesh_hull_points,
@@ -3316,6 +3602,11 @@ impl VoodooEditorApp {
             assets: &self.assets,
             net: &mut self.net,
             http_response: Arc::clone(&self.http_response),
+            controller_entity: self.entity_sub_scripts.iter()
+                .find(|(_, sub_script)| sub_script.is_controller)
+                .map(|(entity, _)| *entity)
+                .or(self.hierarchy.selected_entity),
+            active_script_entity: None,
             controllers: &mut self.controllers,
             ui_canvas: &mut self.ui_canvas,
             last_ui_event_name: &self.last_ui_event_name,
@@ -3330,6 +3621,16 @@ impl VoodooEditorApp {
         };
         self.script_vm
             .execute(&self.node_canvas.compiled_script, event, &mut host);
+
+        // Pointer events belong to the hit entity, not every object-attached VM.
+        let target_entities = [hit.0];
+        execute_sub_script_event(
+            &self.entity_compiled_sub_scripts,
+            &mut self.entity_sub_script_vms,
+            &target_entities,
+            event,
+            &mut host,
+        );
     }
 
     fn dispatch_ui_script_event(
@@ -3354,6 +3655,7 @@ impl VoodooEditorApp {
             renderer: &mut self.renderer,
             rhi,
             imported_animations: &mut self.imported_animations,
+            cinematic_paths: &self.cinematic_paths,
             hierarchy_hidden_entities: &mut self.hierarchy_hidden_entities,
             imported_asset_cache: &mut self.imported_asset_cache,
             mesh_hull_points: &mut self.mesh_hull_points,
@@ -3361,6 +3663,11 @@ impl VoodooEditorApp {
             assets: &self.assets,
             net: &mut self.net,
             http_response: Arc::clone(&self.http_response),
+            controller_entity: self.entity_sub_scripts.iter()
+                .find(|(_, sub_script)| sub_script.is_controller)
+                .map(|(entity, _)| *entity)
+                .or(self.hierarchy.selected_entity),
+            active_script_entity: None,
             controllers: &mut self.controllers,
             ui_canvas: &mut self.ui_canvas,
             last_ui_event_name: &self.last_ui_event_name,
@@ -3376,19 +3683,9 @@ impl VoodooEditorApp {
         self.script_vm
             .execute(&self.node_canvas.compiled_script, EventKind::OnUiClick, &mut host);
 
-        self.sub_script_id_scratch.clear();
-        for &eid in self.entity_compiled_sub_scripts.keys() {
-            if host.scene.entities.contains_key(eid) {
-                self.sub_script_id_scratch.push(eid);
-            }
-        }
-        execute_sub_script_event(
-            &self.entity_compiled_sub_scripts,
-            &mut self.entity_sub_script_vms,
-            &self.sub_script_id_scratch,
-            EventKind::OnUiClick,
-            &mut host,
-        );
+        // UI elements currently have no scene-entity owner. Until ownership is
+        // explicit in the UI model, UI events are intentionally main-VM events;
+        // broadcasting them to unrelated entity scripts is incorrect.
     }
 
     fn package_icon_id(
@@ -3495,6 +3792,41 @@ impl VoodooEditorApp {
             self.package_status = message;
             self.package_build_running = false;
             self.package_build_rx = None;
+        }
+    }
+
+    /// Launch the newest packaged Windows runtime as a second local multiplayer client.
+    /// Missing packages/windows executables are intentionally a silent no-op.
+    fn run_standalone_client(&mut self) {
+        #[cfg(windows)]
+        {
+            let package_dir = package_workspace_root().join("packages").join("windows");
+            let newest_exe = std::fs::read_dir(&package_dir)
+                .ok()
+                .into_iter()
+                .flatten()
+                .filter_map(Result::ok)
+                .filter_map(|entry| {
+                    let path = entry.path();
+                    let is_exe = path.is_file()
+                        && path.extension()
+                            .and_then(|extension| extension.to_str())
+                            .map(|extension| extension.eq_ignore_ascii_case("exe"))
+                            .unwrap_or(false);
+                    if !is_exe {
+                        return None;
+                    }
+                    let modified = entry.metadata().ok()?.modified().ok()?;
+                    Some((modified, path))
+                })
+                .max_by_key(|(modified, _)| *modified)
+                .map(|(_, path)| path);
+
+            if let Some(executable) = newest_exe {
+                let _ = Command::new(&executable)
+                    .current_dir(&package_dir)
+                    .spawn();
+            }
         }
     }
 
@@ -3619,6 +3951,79 @@ impl VoodooEditorApp {
         self.project.window_title()
     }
 
+    fn spawn_soft_body_entity(&mut self, rhi: &mut dyn RhiDevice, kind: SoftBodyKind) {
+        let mut geometry = match kind {
+            SoftBodyKind::Cloth => {
+                let mut plane = create_plane(2.2, 16);
+                for vertex in &mut plane.vertices {
+                    let x = vertex.position[0];
+                    let z = vertex.position[2];
+                    vertex.position = [x, -z, 0.0];
+                    vertex.normal = [0.0, 0.0, 1.0];
+                }
+                plane
+            }
+            SoftBodyKind::VolumetricGel => create_subdivided_box(Vec3::splat(0.75), 6),
+        };
+        geometry.bounds.radius *= 1.25;
+        let mesh = self.renderer.geometry.push_geometry(&geometry);
+        self.mesh_hull_points.insert(mesh, geometry.vertices.iter().map(|vertex| vertex.position).collect());
+        self.mesh_buckets.insert(mesh, geometry.clone());
+        let (name, color, position) = match kind {
+            SoftBodyKind::Cloth => ("ClothBanner", [0.92, 0.68, 0.22, 1.0], Vec3::new(0.0, 3.2, 0.0)),
+            SoftBodyKind::VolumetricGel => ("SoftBodyCube", [0.16, 0.82, 0.92, 1.0], Vec3::new(0.0, 4.0, 0.0)),
+        };
+        let material = self.renderer.push_material(rhi, &PbrMaterialAsset {
+            name: format!("{name}_Material"),
+            base_color: color,
+            metallic: 0.12,
+            roughness: 0.34,
+            emissive: [0.0; 3],
+            ior: 1.45,
+            transmission: 0.12,
+        });
+        let entity = self.scene.spawn_entity(name, Transform::from_position(position), None);
+        self.scene.attach_mesh(entity, mesh, material, geometry.bounds);
+        self.entity_primitives.insert(entity, SavedPrimitiveKind::SceneEntity);
+        self.hierarchy.selected_entity = Some(entity);
+        let mut settings = SoftBodySettings::default();
+        settings.kind = kind;
+        if kind == SoftBodyKind::Cloth {
+            settings.pin_top_corners = true;
+            settings.corner_span_ratio = 0.8;
+        } else {
+            settings.volume_stiffness = 0.24;
+        }
+        self.attach_soft_body_to_entity(entity, settings);
+    }
+
+    fn attach_soft_body_to_entity(&mut self, entity: EntityId, settings: SoftBodySettings) {
+        self.scene.transforms.propagate();
+        let Some(mesh) = self.scene.instances.iter()
+            .find(|instance| instance.entity == entity)
+            .map(|instance| instance.mesh)
+        else {
+            self.project.status_message = "XPBD requires a mesh entity.".into();
+            return;
+        };
+        let Some(geometry) = self.mesh_buckets.get(&mesh) else {
+            self.project.status_message = "The selected mesh has no editable geometry data.".into();
+            return;
+        };
+        let world = self.scene.transforms.world(entity).unwrap_or(Mat4::IDENTITY);
+        match self.soft_bodies.attach(entity, mesh, geometry, world, settings.clone()) {
+            Ok(()) => {
+                self.hierarchy.soft_body_settings.insert(entity, settings);
+                self.project.dirty = true;
+                self.has_uncommitted_edit = true;
+                self.project.status_message = "XPBD component attached. Press Play to simulate.".into();
+            }
+            Err(error) => {
+                self.project.status_message = format!("Could not attach XPBD component: {error}");
+            }
+        }
+    }
+
     pub fn new_blank(rhi: &mut dyn RhiDevice) -> Self {
         #[cfg(not(target_arch = "wasm32"))]
         let dedicated_server_status = "Inactive".to_string();
@@ -3626,6 +4031,7 @@ impl VoodooEditorApp {
         let dedicated_server_status =
             "Dedicated server is available in the desktop editor only".to_string();
 
+        let appearance = load_editor_appearance();
         let egui_ctx = egui::Context::default();
         let mut visuals = egui::Visuals::dark();
         visuals.window_fill = egui::Color32::from_rgb(24, 27, 35);
@@ -3648,7 +4054,7 @@ impl VoodooEditorApp {
         visuals.override_text_color = Some(egui::Color32::from_rgb(232, 236, 244));
         egui_ctx.set_visuals(visuals);
 
-        Self {
+        let mut app = Self {
             scene: Scene::new(),
             physics: PhysicsWorld::new(Vec3::new(0.0, -9.81, 0.0)),
             renderer: VoodooRenderer::new(rhi),
@@ -3667,25 +4073,36 @@ impl VoodooEditorApp {
             mesh_buckets: HashMap::new(),
             entity_primitives: HashMap::new(),
             entity_physics_desc: HashMap::new(),
+            soft_bodies: SoftBodyRuntimeSystem::default(),
             net: NetworkSession::new(),
             imported_animations: Vec::new(),
+            cinematic_paths: Vec::new(),
+            active_cinematic_path_id: 0,
+            next_cinematic_path_id: 1,
             hierarchy_hidden_entities: HashSet::new(),
             keys: KeyboardState::default(),
+            editor_camera: EditorCameraState::default(),
             controllers: ControllerRuntime::default(),
             show_controller_editor: false,
             controller_editor_kind: ControllerKind::Orbit,
+            show_cinematic_path_popup: false,
+            cinematic_preview_previous_controller: None,
             show_panels: true,
             show_hierarchy: true,
             show_render_panel: true,
             show_node_canvas: true,
             node_canvas_panel_height: 285.0,
             show_assets_panel: true,
+            output_panel_open: true,
+            output_search: String::new(),
+            output_level: log::LevelFilter::Trace,
             show_about_popup: false,
             show_package_popup: false,
             show_customize_editor_popup: false,
-            editor_theme: "Dark".into(),
-            editor_font: "Proportional".into(),
-            editor_font_size: 14.0,
+            editor_theme: appearance.theme.clone(),
+            editor_font: appearance.font.clone(),
+            editor_font_size: appearance.font_size.clamp(9.0, 32.0),
+            editor_accent_rgb: appearance.accent_rgb,
             should_exit: false,
             package_output_dir: "packages".into(),
             package_include_assets: true,
@@ -3730,6 +4147,7 @@ impl VoodooEditorApp {
             pending_asset_action: AssetsPanelAction::None,
             on_start_dispatched: false,
             script_runtime_baseline: None,
+            script_runtime_transform_baseline: None,
             script_runtime_light_baseline: None,
             script_runtime_probe_baseline: None,
             pointer_pos: None,
@@ -3755,7 +4173,15 @@ impl VoodooEditorApp {
             tick_hook: None,
             gpu_tick_hook: None,
             hud_hook: None,
-        }
+        };
+        apply_editor_appearance(
+            &app.egui_ctx,
+            &app.editor_theme,
+            &app.editor_font,
+            app.editor_font_size,
+            app.editor_accent_rgb,
+        );
+        app
     }
 
     pub fn new(rhi: &mut dyn RhiDevice) -> Self {
@@ -3991,7 +4417,7 @@ impl VoodooEditorApp {
         }
         for clip in imported.animations {
             self.imported_animations
-                .push((clip, resolved_entities.clone()));
+                .push((clip, resolved_entities.clone(), true, 0.0, 1.0, 0.0, true));
         }
     }
 
@@ -4031,8 +4457,17 @@ impl VoodooEditorApp {
         }
 
         // Advance any imported .glb animation clips
-        for (clip, node_entities) in &self.imported_animations {
-            clip.sample(self.scene.time_sec, &mut self.scene.transforms, node_entities);
+        for (clip, node_entities, looping, started_at, speed, paused_elapsed, playing) in &self.imported_animations {
+            if *playing {
+                let elapsed = *paused_elapsed
+                    + (self.scene.time_sec - *started_at).max(0.0) * *speed;
+                clip.sample_with_looping(
+                    elapsed,
+                    &mut self.scene.transforms,
+                    node_entities,
+                    *looping,
+                );
+            }
         }
 
         // Physics simulation is a runtime operation: keep all bodies registered
@@ -4074,6 +4509,7 @@ impl VoodooEditorApp {
                 renderer: &mut self.renderer,
                 rhi,
                 imported_animations: &mut self.imported_animations,
+                cinematic_paths: &self.cinematic_paths,
                 hierarchy_hidden_entities: &mut self.hierarchy_hidden_entities,
                 imported_asset_cache: &mut self.imported_asset_cache,
                 mesh_hull_points: &mut self.mesh_hull_points,
@@ -4081,6 +4517,11 @@ impl VoodooEditorApp {
                 assets: &self.assets,
                 net: &mut self.net,
                 http_response: Arc::clone(&self.http_response),
+                controller_entity: self.entity_sub_scripts.iter()
+                    .find(|(_, sub_script)| sub_script.is_controller)
+                    .map(|(entity, _)| *entity)
+                    .or(self.hierarchy.selected_entity),
+                active_script_entity: None,
                 controllers: &mut self.controllers,
                 ui_canvas: &mut self.ui_canvas,
                 last_ui_event_name: &self.last_ui_event_name,
@@ -4110,17 +4551,50 @@ impl VoodooEditorApp {
                     self.sub_script_id_scratch.push(eid);
                 }
             }
+            self.sub_script_id_scratch.sort_unstable();
+            self.sub_script_id_scratch.dedup();
+
+            let mut collision_entities = Vec::with_capacity(self.collision_events_scratch.len() * 2);
+            for collision in &self.collision_events_scratch {
+                collision_entities.push(collision.entity_a);
+                collision_entities.push(collision.entity_b);
+            }
+            collision_entities.sort_unstable();
+            collision_entities.dedup();
+
+            let mut net_entities = Vec::new();
+            for packet in &incoming_net {
+                let slot = match packet {
+                    ReplicationPacket::TransformSnapshot { entity_slot, .. }
+                    | ReplicationPacket::PositionSync { entity_slot, .. }
+                    | ReplicationPacket::RotationSync { entity_slot, .. }
+                    | ReplicationPacket::ScaleSync { entity_slot, .. }
+                    | ReplicationPacket::VertexAnimSync { entity_slot, .. }
+                    | ReplicationPacket::SpriteAnimSync { entity_slot, .. }
+                    | ReplicationPacket::MaterialSync { entity_slot, .. }
+                    | ReplicationPacket::ApplyImpulseRpc { entity_slot, .. } => *entity_slot as usize,
+                };
+                if slot < host.scene.transforms.len() {
+                    net_entities.push(host.scene.transforms.entity_at_slot(slot));
+                }
+            }
+            net_entities.sort_unstable();
+            net_entities.dedup();
+
             execute_sub_script_frame(
                 &self.entity_compiled_sub_scripts,
                 &mut self.entity_sub_script_vms,
                 &mut self.sub_scripts_dispatched_loaded,
                 &self.sub_script_id_scratch,
-                !self.collision_events_scratch.is_empty(),
-                !incoming_net.is_empty(),
+                &collision_entities,
+                &net_entities,
                 &mut host,
             );
         }
         self.scene.update_transforms(dt);
+        if self.node_canvas.script_running {
+            self.soft_bodies.step(dt, &self.scene, &mut self.renderer, rhi);
+        }
 
         // 1b. Emit dirty per-channel deltas for synced network entities
         for (slot_u32, _) in self.net.tracked_slots() {
@@ -4173,10 +4647,19 @@ impl VoodooEditorApp {
             self.physics.destroy_character();
         }
 
-        // 2. Camera mode update (Orbit, FPS, third-person, fly and pseudo-2D)
+        // 2. Camera ownership: editor navigation is independent from the Play VM.
+        // While stopped, only EditorCameraState can move the viewport camera; player
+        // controller state remains untouched and is restored automatically on Play.
         let (w, h) = rhi.surface_size();
         self.scene.camera.aspect = w as f32 / h.max(1) as f32;
-        match self.controllers.active {
+        if !self.node_canvas.script_running && self.cinematic_preview_previous_controller.is_none() {
+            self.editor_camera.move_by_keys(dt, &self.keys);
+            self.scene.camera.projection = ProjectionMode::Perspective;
+            self.scene.camera.position = self.editor_camera.position;
+            self.scene.camera.forward = self.editor_camera.forward();
+            self.scene.camera.up = Vec3::Y;
+        } else {
+            match self.controllers.active {
             ControllerKind::Orbit => {
                 self.scene.camera.projection = ProjectionMode::Perspective;
                 let dir = Vec3::new(self.controllers.orbit.pitch.cos() * self.controllers.orbit.yaw.sin(), self.controllers.orbit.pitch.sin(),
@@ -4301,6 +4784,15 @@ impl VoodooEditorApp {
             }
         }
 
+      }
+
+        // Restore the editor's previous camera controller when a one-shot cinematic preview ends.
+        if !self.controllers.cinematic.playing {
+            if let Some(previous) = self.cinematic_preview_previous_controller.take() {
+                self.controllers.active = previous;
+            }
+        }
+
         if self.undo_baseline.is_none() {
             self.undo_baseline = Some(self.capture_snapshot());
         }
@@ -4325,9 +4817,82 @@ impl VoodooEditorApp {
                 }
             }
 
+            if self.output_panel_open {
+                egui::TopBottomPanel::bottom("output_panel")
+                    .resizable(true)
+                    .default_height(190.0)
+                    .min_height(90.0)
+                    .show(ctx, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.strong("Output");
+                            ui.label(format!("{} captured", voodoo_core::logging::snapshot().len()));
+                            ui.separator();
+                            for (label, level) in [
+                                ("All", log::LevelFilter::Trace),
+                                ("Errors", log::LevelFilter::Error),
+                                ("Warnings", log::LevelFilter::Warn),
+                                ("Info", log::LevelFilter::Info),
+                                ("Debug", log::LevelFilter::Debug),
+                            ] {
+                                ui.selectable_value(&mut self.output_level, level, label);
+                            }
+                            ui.separator();
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.output_search)
+                                    .hint_text("Search logs…")
+                                    .desired_width(180.0),
+                            );
+                            if ui.button("Copy All").clicked() {
+                                let text = voodoo_core::logging::snapshot()
+                                    .iter()
+                                    .map(|entry| format!("[{}.{:03}] [{}] [{}] {}",
+                                        entry.timestamp_ms / 1000, entry.timestamp_ms % 1000,
+                                        entry.level, entry.target, entry.message))
+                                    .collect::<Vec<_>>()
+                                    .join("\n");
+                                ctx.copy_text(text);
+                            }
+                            if ui.button("Clear").clicked() {
+                                voodoo_core::logging::clear();
+                            }
+                            if ui.button("Hide").clicked() {
+                                self.output_panel_open = false;
+                            }
+                        });
+                        ui.separator();
+                        let entries = voodoo_core::logging::snapshot();
+                        egui::ScrollArea::vertical()
+                            .stick_to_bottom(true)
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| {
+                                for entry in &entries {
+                                    if entry.level.to_level_filter() > self.output_level {
+                                        continue;
+                                    }
+                                    let line = format!("[{}.{:03}] [{}] [{}] {}",
+                                        entry.timestamp_ms / 1000, entry.timestamp_ms % 1000,
+                                        entry.level, entry.target, entry.message);
+                                    if !self.output_search.is_empty()
+                                        && !line.to_lowercase().contains(&self.output_search.to_lowercase())
+                                    {
+                                        continue;
+                                    }
+                                    let color = match entry.level {
+                                        log::Level::Error => egui::Color32::from_rgb(255, 105, 105),
+                                        log::Level::Warn => egui::Color32::from_rgb(255, 190, 90),
+                                        log::Level::Info => egui::Color32::from_rgb(150, 205, 255),
+                                        _ => ui.visuals().text_color(),
+                                    };
+                                    ui.add(egui::Label::new(egui::RichText::new(line).color(color)).selectable(true));
+                                }
+                            });
+                    });
+            }
+
             egui::TopBottomPanel::top("top_bar").show(ctx, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     ui.strong("VOODOO RUST");
+                    if ui.button("Output").clicked() { self.output_panel_open = !self.output_panel_open; }
                     ui.separator();
 
                     ui.menu_button("File", |ui| {
@@ -4400,6 +4965,14 @@ impl VoodooEditorApp {
 
 
                     ui.menu_button("Add", |ui| {
+                        ui.menu_button("Scene Objects", |ui| {
+                            if ui.button("Empty Entity (Transform Only)").on_hover_text(
+                                "Create a named scene point with position and rotation, but no mesh, material, collider, or physics body"
+                            ).clicked() {
+                                self.hierarchy.pending_spawn_object = Some(PendingSpawnKind::SceneEntity);
+                                ui.close_menu();
+                            }
+                        });
                         ui.menu_button("Materials", |ui| {
                             if ui.button("PBR Material Asset").clicked() {
                                 match self.assets.create_pbr_material("NewPBR") {
@@ -4526,8 +5099,36 @@ impl VoodooEditorApp {
                                 ],
                             });
                             ui.separator();
-                            ui.label("Softbody / cloth");
-                            ui.weak("XPBD cloth and softbody simulation are available through SoftBodyMesh examples; editor authoring controls are still being integrated.");
+                            ui.label("XPBD Cloth / Soft Body");
+                            if ui.button("Create Cloth Banner").clicked() {
+                                self.spawn_soft_body_entity(rhi, SoftBodyKind::Cloth);
+                                ui.close_menu();
+                            }
+                            if ui.button("Create Soft Body Cube").clicked() {
+                                self.spawn_soft_body_entity(rhi, SoftBodyKind::VolumetricGel);
+                                ui.close_menu();
+                            }
+                            ui.separator();
+                            let selected_mesh = self.hierarchy.selected_entity.filter(|entity| {
+                                self.scene.instances.iter().any(|instance| instance.entity == *entity)
+                            });
+                            if let Some(entity) = selected_mesh {
+                                if ui.button("Attach Cloth to Selected Mesh").clicked() {
+                                    let mut settings = SoftBodySettings::default();
+                                    settings.kind = SoftBodyKind::Cloth;
+                                    settings.pin_top_corners = true;
+                                    self.attach_soft_body_to_entity(entity, settings);
+                                    ui.close_menu();
+                                }
+                                if ui.button("Attach Soft Body to Selected Mesh").clicked() {
+                                    let mut settings = SoftBodySettings::default();
+                                    settings.kind = SoftBodyKind::VolumetricGel;
+                                    self.attach_soft_body_to_entity(entity, settings);
+                                    ui.close_menu();
+                                }
+                            } else {
+                                ui.weak("Select a mesh entity in the hierarchy before attaching a simulation.");
+                            }
                             ui.separator();
                             ui.label("Force fields");
                             ui.add_enabled(false, egui::Button::new("Force Field Area · not yet wired to Jolt"));
@@ -4635,6 +5236,10 @@ impl VoodooEditorApp {
                             self.stop_dedicated_server();
                             ui.close_menu();
                         }
+                        if ui.button("▶ Run Standalone Client").clicked() {
+                            self.run_standalone_client();
+                            ui.close_menu();
+                        }
                         ui.separator();
                         ui.label("Command: cargo run -p voodoo-signaling --release");
                         ui.separator();
@@ -4648,6 +5253,13 @@ impl VoodooEditorApp {
                             ui.colored_label(color, if active { "● BUILD / RUNNING" } else { "○ STOPPED" });
                         });
                         ui.label(&self.dedicated_server_status);
+                    });
+
+                    ui.menu_button("Tools", |ui| {
+                        if ui.button("Cinematic Camera Path…").clicked() {
+                            self.show_cinematic_path_popup = true;
+                            ui.close_menu();
+                        }
                     });
 
                     ui.menu_button("Gameplay", |ui| {
@@ -4682,7 +5294,11 @@ impl VoodooEditorApp {
                                 (ControllerKind::Cinematic, "Cinematic Camera Path…"),
                             ] {
                                 if ui.button(label).clicked() {
-                                    self.open_controller_editor(mode);
+                                    if mode == ControllerKind::Cinematic {
+                                        self.show_cinematic_path_popup = true;
+                                    } else {
+                                        self.open_controller_editor(mode);
+                                    }
                                     ui.close_menu();
                                 }
                             }
@@ -4706,8 +5322,8 @@ impl VoodooEditorApp {
                     });
 
                     ui.menu_button("Packages", |ui| {
-                        if ui.button("Clear Editor Build").clicked() {
-                            self.package_status = match clear_editor_release_build() {
+                        if ui.button("Clear cache").clicked() {
+                            self.package_status = match clear_target_cache() {
                                 Ok(message) => message,
                                 Err(error) => error,
                             };
@@ -4909,39 +5525,6 @@ impl VoodooEditorApp {
                     }
 
                     ui.separator();
-
-                    ui.label("Project:");
-                    if ui
-                        .add(
-                            egui::TextEdit::singleline(&mut self.project.name)
-                                .desired_width(115.0),
-                        )
-                        .changed()
-                    {
-                        self.project.dirty = true;
-                    }
-                    let status_col = if self.project.file_path.is_none() || self.project.dirty {
-                        egui::Color32::from_rgb(245, 195, 85)
-                    } else {
-                        egui::Color32::from_rgb(95, 220, 145)
-                    };
-                    let status_text = if self.project.file_path.is_none() {
-                        if self.project.dirty {
-                            "Unsaved*"
-                        } else {
-                            "Unsaved"
-                        }
-                    } else if self.project.dirty {
-                        "Modified*"
-                    } else {
-                        "Saved"
-                    };
-                    ui.colored_label(status_col, status_text);
-                    if !self.project.status_message.is_empty() {
-                        ui.small(&self.project.status_message);
-                    }
-
-                    ui.separator();
                     ui.label("Gizmo:");
                     ui.selectable_value(&mut self.gizmo.mode, GizmoMode::Translate, "Move");
                     ui.selectable_value(&mut self.gizmo.mode, GizmoMode::Rotate, "Rotate");
@@ -4974,6 +5557,200 @@ impl VoodooEditorApp {
                 });
             });
 
+            if self.show_cinematic_path_popup {
+                let mut open = self.show_cinematic_path_popup;
+                egui::Window::new("Cinematic Camera Path")
+                    .open(&mut open)
+                    .collapsible(false)
+                    .resizable(true)
+                    .default_width(340.0)
+                    .min_width(300.0)
+                    .show(ctx, |ui| {
+                        ui.label("Capture camera poses directly from the editor viewport.");
+                        ui.horizontal(|ui| {
+                            let selected_name = self.cinematic_paths.iter()
+                                .find(|asset| asset.id == self.active_cinematic_path_id)
+                                .map(|asset| asset.name.clone())
+                                .unwrap_or_else(|| "Unsaved Path".to_owned());
+                            egui::ComboBox::from_id_salt("cinematic_path_asset")
+                                .selected_text(selected_name)
+                                .show_ui(ui, |ui| {
+                                    let assets: Vec<(u64, String)> = self.cinematic_paths.iter()
+                                        .map(|asset| (asset.id, asset.name.clone())).collect();
+                                    for (id, name) in assets {
+                                        if ui.selectable_label(self.active_cinematic_path_id == id, name).clicked() {
+                                            if let Some(current) = self.cinematic_paths.iter_mut()
+                                                .find(|asset| asset.id == self.active_cinematic_path_id) {
+                                                current.path = self.controllers.cinematic.path.clone();
+                                            }
+                                            if let Some(selected) = self.cinematic_paths.iter()
+                                                .find(|asset| asset.id == id) {
+                                                self.controllers.cinematic.path = selected.path.clone();
+                                            }
+                                            self.active_cinematic_path_id = id;
+                                            self.controllers.cinematic.stop();
+                                            self.project.dirty = true;
+                                            self.has_uncommitted_edit = true;
+                                        }
+                                    }
+                                });
+                            if ui.button("＋ New Asset").clicked() {
+                                if let Some(current) = self.cinematic_paths.iter_mut()
+                                    .find(|asset| asset.id == self.active_cinematic_path_id) {
+                                    current.path = self.controllers.cinematic.path.clone();
+                                }
+                                let id = self.next_cinematic_path_id.max(1);
+                                self.next_cinematic_path_id = id.saturating_add(1);
+                                let name = format!("Cinematic Path {}", id);
+                                self.cinematic_paths.push(SavedCinematicPath::new(
+                                    id,
+                                    name,
+                                    crate::input::CinematicCameraPath::default(),
+                                ));
+                                self.active_cinematic_path_id = id;
+                                self.controllers.cinematic.path = crate::input::CinematicCameraPath::default();
+                                self.controllers.cinematic.stop();
+                                self.project.dirty = true;
+                                self.has_uncommitted_edit = true;
+                            }
+                        });
+                        ui.horizontal(|ui| {
+                            if ui.button("＋ Add Current Camera").clicked() {
+                                self.controllers.cinematic.add_current_pose(
+                                    self.scene.camera.position,
+                                    self.scene.camera.forward,
+                                    self.scene.camera.fov_y_rad,
+                                );
+                                self.project.dirty = true;
+                                self.has_uncommitted_edit = true;
+                            }
+                            if ui.button("Clear").clicked() {
+                                self.controllers.cinematic.stop();
+                                self.controllers.cinematic.path.keyframes.clear();
+                                self.project.dirty = true;
+                                self.has_uncommitted_edit = true;
+                            }
+                        });
+                        ui.separator();
+                        ui.horizontal(|ui| {
+                            ui.label("Duration");
+                            ui.add(egui::DragValue::new(
+                                &mut self.controllers.cinematic.path.duration_sec
+                            ).speed(0.25).range(0.1..=600.0).suffix(" s"));
+                        });
+                        ui.horizontal(|ui| {
+                            ui.label("Interpolation");
+                            egui::ComboBox::from_id_salt("cinematic_path_interpolation")
+                                .selected_text(match self.controllers.cinematic.path.interpolation {
+                                    crate::input::CameraPathInterpolation::Linear => "Linear",
+                                    crate::input::CameraPathInterpolation::CatmullRom => "Catmull-Rom",
+                                })
+                                .show_ui(ui, |ui| {
+                                    ui.selectable_value(
+                                        &mut self.controllers.cinematic.path.interpolation,
+                                        crate::input::CameraPathInterpolation::CatmullRom,
+                                        "Catmull-Rom",
+                                    );
+                                    ui.selectable_value(
+                                        &mut self.controllers.cinematic.path.interpolation,
+                                        crate::input::CameraPathInterpolation::Linear,
+                                        "Linear",
+                                    );
+                                });
+                        });
+                        ui.horizontal(|ui| {
+                            ui.label("Loop");
+                            egui::ComboBox::from_id_salt("cinematic_path_loop")
+                                .selected_text(match self.controllers.cinematic.path.loop_mode {
+                                    crate::input::CameraPathLoopMode::Once => "Once",
+                                    crate::input::CameraPathLoopMode::Loop => "Loop",
+                                    crate::input::CameraPathLoopMode::PingPong => "Ping-Pong",
+                                })
+                                .show_ui(ui, |ui| {
+                                    ui.selectable_value(
+                                        &mut self.controllers.cinematic.path.loop_mode,
+                                        crate::input::CameraPathLoopMode::Once,
+                                        "Once",
+                                    );
+                                    ui.selectable_value(
+                                        &mut self.controllers.cinematic.path.loop_mode,
+                                        crate::input::CameraPathLoopMode::Loop,
+                                        "Loop",
+                                    );
+                                    ui.selectable_value(
+                                        &mut self.controllers.cinematic.path.loop_mode,
+                                        crate::input::CameraPathLoopMode::PingPong,
+                                        "Ping-Pong",
+                                    );
+                                });
+                        });
+                        ui.separator();
+                        ui.label(format!(
+                            "{} camera points",
+                            self.controllers.cinematic.path.keyframes.len()
+                        ));
+                        egui::ScrollArea::vertical().max_height(190.0).show(ui, |ui| {
+                            let mut remove_index = None;
+                            for (index, keyframe) in self.controllers.cinematic.path.keyframes.iter().enumerate() {
+                                ui.horizontal(|ui| {
+                                    ui.label(format!("Point {}", index + 1));
+                                    ui.small(format!(
+                                        "({:.2}, {:.2}, {:.2})",
+                                        keyframe.position[0],
+                                        keyframe.position[1],
+                                        keyframe.position[2]
+                                    ));
+                                    if ui.small_button("×").clicked() {
+                                        remove_index = Some(index);
+                                    }
+                                });
+                            }
+                            if let Some(index) = remove_index {
+                                self.controllers.cinematic.path.keyframes.remove(index);
+                                self.project.dirty = true;
+                                self.has_uncommitted_edit = true;
+                            }
+                        });
+                        ui.separator();
+                        ui.horizontal(|ui| {
+                            if self.controllers.cinematic.playing {
+                                if ui.button("■ Stop Test").clicked() {
+                                    self.controllers.cinematic.stop();
+                                    if let Some(previous) = self.cinematic_preview_previous_controller.take() {
+                                        self.controllers.active = previous;
+                                    }
+                                }
+                            } else {
+                                let can_play = self.controllers.cinematic.path.keyframes.len() >= 2;
+                                if ui.add_enabled(can_play, egui::Button::new("▶ Test Path")).clicked() {
+                                    self.cinematic_preview_previous_controller = Some(self.controllers.active);
+                                    self.controllers.active = ControllerKind::Cinematic;
+                                    self.controllers.cinematic.play();
+                                }
+                            }
+                            if ui.button("Close").clicked() {
+                                self.show_cinematic_path_popup = false;
+                                if self.controllers.cinematic.playing {
+                                    self.controllers.cinematic.stop();
+                                    if let Some(previous) = self.cinematic_preview_previous_controller.take() {
+                                        self.controllers.active = previous;
+                                    }
+                                }
+                            }
+                        });
+                        if self.controllers.cinematic.path.keyframes.len() < 2 {
+                            ui.small("Add at least two points to test the camera path.");
+                        }
+                    });
+                self.show_cinematic_path_popup = open;
+                if !open && self.controllers.cinematic.playing {
+                    self.controllers.cinematic.stop();
+                    if let Some(previous) = self.cinematic_preview_previous_controller.take() {
+                        self.controllers.active = previous;
+                    }
+                }
+            }
+
             let mut node_viewport_rect = None;
             if self.show_panels {
                 if self.show_hierarchy {
@@ -5001,6 +5778,15 @@ impl VoodooEditorApp {
                                         &self.hierarchy_hidden_entities,
                                         &self.imported_animations,
                                     );
+                                    for entity in std::mem::take(&mut self.hierarchy.pending_soft_body_updates) {
+                                        if let Some(settings) = self.hierarchy.soft_body_settings.get(&entity).cloned() {
+                                            self.attach_soft_body_to_entity(entity, settings);
+                                        }
+                                    }
+                                    if let Some(entity) = self.hierarchy.pending_remove_soft_body.take() {
+                                        self.hierarchy.soft_body_settings.remove(&entity);
+                                        self.soft_bodies.remove(entity);
+                                    }
 
                                     if let Some(asset_path) = self.hierarchy.pending_open_material_graph.take() {
                                         match self.assets.load_material_document(&asset_path) {
@@ -5240,7 +6026,12 @@ impl VoodooEditorApp {
                                         }
                                     }
                                     if self.show_assets_panel {
-                                        let act = self.assets_panel.draw(ui, &mut self.assets);
+                                        let act = self.assets_panel.draw(
+                                                ui,
+                                                &mut self.assets,
+                                                &self.cinematic_paths,
+                                                self.active_cinematic_path_id,
+                                            );
                                         if !matches!(act, AssetsPanelAction::None) {
                                             self.pending_asset_action = act;
                                         }
@@ -5277,7 +6068,8 @@ impl VoodooEditorApp {
                 ));
 
                 egui::Area::new(egui::Id::new("node_graph_panel_area"))
-                    .order(egui::Order::Foreground)
+                    // .order(egui::Order::Foreground)
+                    .order(egui::Order::Middle)
                     .fixed_pos(panel_rect.min)
                     .constrain(false)
                     .fade_in(false)
@@ -5820,6 +6612,12 @@ impl VoodooEditorApp {
                             .show_ui(ui, |ui| {
                                 for theme in ["Dark", "Light", "Red", "Sky Blue"] {
                                     if ui.selectable_value(&mut self.editor_theme, theme.into(), theme).changed() {
+                                        self.editor_accent_rgb = match theme {
+                                            "Light" => [45, 105, 190],
+                                            "Red" => [205, 55, 75],
+                                            "Sky Blue" => [45, 155, 220],
+                                            _ => [90, 125, 185],
+                                        };
                                         appearance_changed = true;
                                     }
                                 }
@@ -5840,10 +6638,23 @@ impl VoodooEditorApp {
                         ui.add_space(8.0);
                         ui.horizontal(|ui| {
                             ui.label("Font Size");
-                            if ui.add(egui::Slider::new(&mut self.editor_font_size, 11.0..=20.0).suffix(" px")).changed() {
+                            if ui.add(egui::Slider::new(&mut self.editor_font_size, 9.0..=32.0).suffix(" px")).changed() {
                                 appearance_changed = true;
                             }
                         });
+
+                        ui.add_space(8.0);
+                        ui.horizontal(|ui| {
+                            ui.label("Custom Accent Color");
+                            let mut color = egui::Color32::from_rgb(
+                                self.editor_accent_rgb[0], self.editor_accent_rgb[1], self.editor_accent_rgb[2],
+                            );
+                            if ui.color_edit_button_srgba(&mut color).changed() {
+                                self.editor_accent_rgb = [color.r(), color.g(), color.b()];
+                                appearance_changed = true;
+                            }
+                        });
+                        ui.label("Choose any accent color; it is saved automatically.");
 
                         ui.separator();
                         ui.horizontal(|ui| {
@@ -5851,6 +6662,7 @@ impl VoodooEditorApp {
                                 self.editor_theme = "Dark".into();
                                 self.editor_font = "Proportional".into();
                                 self.editor_font_size = 14.0;
+                                self.editor_accent_rgb = [90, 125, 185];
                                 appearance_changed = true;
                             }
                             if ui.button("Close").clicked() {
@@ -5864,76 +6676,19 @@ impl VoodooEditorApp {
                 self.show_customize_editor_popup = open;
 
                 if appearance_changed {
-                    let mut visuals = match self.editor_theme.as_str() {
-                        "Light" => egui::Visuals::light(),
-                        _ => egui::Visuals::dark(),
-                    };
-                    let (panel, window, extreme, faint, accent, hover, text) =
-                        match self.editor_theme.as_str() {
-                            "Light" => (
-                                egui::Color32::from_rgb(226, 231, 239),
-                                egui::Color32::from_rgb(239, 243, 249),
-                                egui::Color32::from_rgb(250, 251, 253),
-                                egui::Color32::from_rgb(215, 222, 232),
-                                egui::Color32::from_rgb(45, 105, 190),
-                                egui::Color32::from_rgb(205, 220, 242),
-                                egui::Color32::from_rgb(28, 34, 45),
-                            ),
-                            "Red" => (
-                                egui::Color32::from_rgb(34, 23, 28),
-                                egui::Color32::from_rgb(43, 27, 33),
-                                egui::Color32::from_rgb(17, 13, 17),
-                                egui::Color32::from_rgb(52, 31, 38),
-                                egui::Color32::from_rgb(205, 55, 75),
-                                egui::Color32::from_rgb(85, 39, 49),
-                                egui::Color32::from_rgb(245, 229, 232),
-                            ),
-                            "Sky Blue" => (
-                                egui::Color32::from_rgb(20, 34, 49),
-                                egui::Color32::from_rgb(25, 43, 62),
-                                egui::Color32::from_rgb(11, 20, 31),
-                                egui::Color32::from_rgb(31, 53, 74),
-                                egui::Color32::from_rgb(45, 155, 220),
-                                egui::Color32::from_rgb(39, 83, 112),
-                                egui::Color32::from_rgb(225, 240, 250),
-                            ),
-                            _ => (
-                                egui::Color32::from_rgb(21, 24, 31),
-                                egui::Color32::from_rgb(24, 27, 35),
-                                egui::Color32::from_rgb(14, 16, 22),
-                                egui::Color32::from_rgb(30, 35, 45),
-                                egui::Color32::from_rgb(90, 125, 185),
-                                egui::Color32::from_rgb(50, 60, 78),
-                                egui::Color32::from_rgb(232, 236, 244),
-                            ),
-                        };
-                    visuals.panel_fill = panel;
-                    visuals.window_fill = window;
-                    visuals.extreme_bg_color = extreme;
-                    visuals.faint_bg_color = faint;
-                    visuals.widgets.inactive.bg_fill = faint;
-                    visuals.widgets.hovered.bg_fill = hover;
-                    visuals.widgets.active.bg_fill = accent;
-                    visuals.selection.bg_fill = accent;
-                    visuals.override_text_color = Some(text);
-                    ctx.set_visuals(visuals);
-
-                    let mut style = (*ctx.style()).clone();
-                    let default_style = egui::Style::default();
-                    let family = if self.editor_font == "Monospace" {
-                        egui::FontFamily::Monospace
-                    } else {
-                        egui::FontFamily::Proportional
-                    };
-                    let size_scale = self.editor_font_size / 14.0;
-                    for (text_style, font_id) in style.text_styles.iter_mut() {
-                        font_id.family = family.clone();
-                        if let Some(default_font) = default_style.text_styles.get(text_style) {
-                            // Preserve egui's relative heading/body/small-text hierarchy.
-                            font_id.size = default_font.size * size_scale;
-                        }
-                    }
-                    ctx.set_style(style);
+                    apply_editor_appearance(
+                        ctx,
+                        &self.editor_theme,
+                        &self.editor_font,
+                        self.editor_font_size,
+                        self.editor_accent_rgb,
+                    );
+                    save_editor_appearance(&EditorAppearanceConfig {
+                        theme: self.editor_theme.clone(),
+                        font: self.editor_font.clone(),
+                        font_size: self.editor_font_size,
+                        accent_rgb: self.editor_accent_rgb,
+                    });
                 }
             }
 
@@ -5967,7 +6722,7 @@ impl VoodooEditorApp {
                         ui.separator();
                         ui.label("Controls:");
                         ui.small("• Right-Drag: Orbit Camera | Scroll: Zoom");
-                        ui.small("• Gizmo: Select entity in Scene Hierarchy, drag X/Y/Z handles");
+                        ui.small("• Select: Click an object in the 3D viewport or Scene Hierarchy; drag X/Y/Z gizmo handles");
                         ui.small("• Undo / Redo: Ctrl+Z / Ctrl+Y (or Edit menu)");
                         ui.separator();
                         ui.label("Licenses & Asset Attribution:");
@@ -5996,11 +6751,18 @@ impl VoodooEditorApp {
             let screen_rect = ctx.screen_rect();
             viewport_rect_out = Some(viewport_rect);
             screen_rect_out = Some(screen_rect);
+            // The transform gizmo is an editor-only overlay. Keep calling it during
+            // Play with no selection so any in-progress hover/drag state is cleared.
+            let gizmo_selection = if self.node_canvas.script_running {
+                None
+            } else {
+                self.hierarchy.selected_entity
+            };
             if !self.subscript_window.is_open && self.gizmo.draw_and_interact(
                 ctx,
                 viewport_rect,
                 screen_rect,
-                self.hierarchy.selected_entity,
+                gizmo_selection,
                 &mut self.scene,
                 &mut self.physics,
             ) {
@@ -6064,10 +6826,25 @@ impl VoodooEditorApp {
         if self.node_canvas.play_requested {
             self.node_canvas.play_requested = false;
             self.script_runtime_baseline = Some(self.scene.entities.keys().collect());
+            // Snapshot every existing entity's local TRS and parent before gameplay.
+            // Runtime physics/scripts may freely mutate these values until Stop.
+            self.script_runtime_transform_baseline = Some(
+                self.scene.entities.keys()
+                    .filter_map(|entity| {
+                        self.scene.transforms.local(entity).map(|transform| {
+                            (entity, self.scene.transforms.parent(entity), transform)
+                        })
+                    })
+                    .collect(),
+            );
             self.script_runtime_light_baseline = Some(self.scene.lights.keys().collect());
             self.script_runtime_probe_baseline = Some(self.scene.probes.keys().collect());
             self.script_vm = ScriptVm::new();
             self.on_start_dispatched = false;
+            voodoo_runtime::reset_sub_script_runtime(
+                &mut self.entity_sub_script_vms,
+                &mut self.sub_scripts_dispatched_loaded,
+            );
             self.node_canvas.script_running = true;
             self.node_canvas.script_status = "VM running".into();
         }
@@ -6076,6 +6853,10 @@ impl VoodooEditorApp {
             self.node_canvas.script_running = false;
             self.script_vm = ScriptVm::new();
             self.on_start_dispatched = false;
+            voodoo_runtime::reset_sub_script_runtime(
+                &mut self.entity_sub_script_vms,
+                &mut self.sub_scripts_dispatched_loaded,
+            );
             if let Some(baseline) = self.script_runtime_baseline.take() {
                 let baseline: std::collections::HashSet<EntityId> = baseline.into_iter().collect();
                 let spawned: Vec<EntityId> = self.scene.entities.keys()
@@ -6084,9 +6865,40 @@ impl VoodooEditorApp {
                 for entity in spawned {
                     self.despawn_entity_full(entity);
                 }
-                self.imported_animations.retain(|(_, entities)| {
+                self.imported_animations.retain(|(_, entities, _, _, _, _, _)| {
                     entities.iter().any(|entity| self.scene.entities.contains_key(*entity))
                 });
+            }
+            if let Some(baseline) = self.script_runtime_transform_baseline.take() {
+                // Restore hierarchy first, then local TRS, so parented objects return
+                // to the same edit-mode world transforms they had before Play.
+                for (entity, parent, _) in &baseline {
+                    if self.scene.entities.contains_key(*entity) {
+                        let valid_parent = parent.filter(|parent| self.scene.entities.contains_key(*parent));
+                        self.scene.set_parent(*entity, valid_parent);
+                    }
+                }
+                for (entity, _, transform) in &baseline {
+                    if self.scene.entities.contains_key(*entity) {
+                        self.scene.transforms.set_local(*entity, *transform);
+                    }
+                }
+                self.scene.transforms.propagate();
+
+                // Rebuild scaled colliders when necessary, teleport every surviving
+                // body to its restored world transform, and clear stale runtime velocity.
+                for (entity, _, _) in &baseline {
+                    if !self.scene.entities.contains_key(*entity) || !self.physics.has_body(*entity) {
+                        continue;
+                    }
+                    let Some(world) = self.scene.transforms.world(*entity) else { continue; };
+                    let (scale, rotation, translation) = world.to_scale_rotation_translation();
+                    self.physics.sync_body_transform(
+                        *entity,
+                        Transform { translation, rotation, scale },
+                    );
+                    self.physics.teleport_body(*entity, translation, rotation);
+                }
             }
             if let Some(baseline) = self.script_runtime_light_baseline.take() {
                 let baseline: std::collections::HashSet<LightId> = baseline.into_iter().collect();
@@ -6123,7 +6935,15 @@ impl VoodooEditorApp {
 
         if primary_clicked && pointer_in_viewport {
             if let Some(hit) = current_hit {
-                self.dispatch_pointer_script_event(rhi, dt, EventKind::OnRayHit, hit, false);
+                if self.node_canvas.script_running {
+                    // In Play, a viewport click remains a gameplay On Ray Hit event.
+                    self.dispatch_pointer_script_event(rhi, dt, EventKind::OnRayHit, hit, false);
+                } else {
+                    // In Edit mode, the same scene hit-test drives editor selection.
+                    // The hierarchy and inspector already read this shared selection.
+                    self.hierarchy.selected_entity = Some(hit.0);
+                    self.hierarchy.selected_ui_element = None;
+                }
             }
         }
 
@@ -6361,6 +7181,12 @@ impl VoodooEditorApp {
                 let tr = Transform::from_position(offset);
 
                 match kind {
+                    PendingSpawnKind::SceneEntity => {
+                        let name = format!("{root_name}_ChildEntity_{child_count}");
+                        let eid = self.scene.spawn_entity(&name, tr, Some(root_eid));
+                        self.entity_primitives.insert(eid, SavedPrimitiveKind::SceneEntity);
+                        self.subscript_window.selected_child = Some(eid);
+                    }
                     PendingSpawnKind::Cube => {
                         let name = format!("{root_name}_ChildCube_{child_count}");
                         let eid = self.scene.spawn_entity(&name, tr, Some(root_eid));
@@ -6484,14 +7310,42 @@ impl VoodooEditorApp {
             self.has_uncommitted_edit = true;
         }
 
+        if self.subscript_window.pending_compile {
+            self.subscript_window.pending_compile = false;
+            if let Some(root_eid) = self.subscript_window.active_root_entity {
+                if let Some(ss) = self.entity_sub_scripts.get(&root_eid) {
+                    match compile_visual_script(&ss.graph) {
+                        Ok(program) => {
+                            self.entity_compiled_sub_scripts.insert(root_eid, program);
+                            self.project.status_message = "Sub-script compiled and installed.".into();
+                        }
+                        Err(error) => {
+                            self.entity_compiled_sub_scripts.remove(&root_eid);
+                            self.entity_sub_script_vms.remove(&root_eid);
+                            self.sub_scripts_dispatched_loaded.remove(&root_eid);
+                            self.project.status_message = format!("Sub-script compile failed; execution disabled: {error}");
+                        }
+                    }
+                }
+            }
+        }
+
         if self.subscript_window.pending_close {
             self.subscript_window.pending_close = false;
             self.subscript_window.is_open = false;
             if let Some(root_eid) = self.subscript_window.active_root_entity.take() {
                 if let Some(ss) = self.entity_sub_scripts.get_mut(&root_eid) {
                     ss.graph = self.subscript_window.node_canvas.script_graph.clone();
-                    if let Ok(prog) = compile_visual_script(&ss.graph) {
-                        self.entity_compiled_sub_scripts.insert(root_eid, prog);
+                    match compile_visual_script(&ss.graph) {
+                        Ok(program) => {
+                            self.entity_compiled_sub_scripts.insert(root_eid, program);
+                        }
+                        Err(error) => {
+                            self.entity_compiled_sub_scripts.remove(&root_eid);
+                            self.entity_sub_script_vms.remove(&root_eid);
+                            self.sub_scripts_dispatched_loaded.remove(&root_eid);
+                            self.project.status_message = format!("Sub-script compile failed; execution disabled: {error}");
+                        }
                     }
                 }
             }
@@ -6499,6 +7353,19 @@ impl VoodooEditorApp {
 
         match std::mem::replace(&mut self.pending_asset_action, AssetsPanelAction::None) {
             AssetsPanelAction::None => {}
+            AssetsPanelAction::SelectCinematicPath(path_id) => {
+                if let Some(current) = self.cinematic_paths.iter_mut()
+                    .find(|asset| asset.id == self.active_cinematic_path_id) {
+                    current.path = self.controllers.cinematic.path.clone();
+                }
+                if let Some(selected) = self.cinematic_paths.iter()
+                    .find(|asset| asset.id == path_id) {
+                    self.controllers.cinematic.path = selected.path.clone();
+                    self.active_cinematic_path_id = path_id;
+                    self.controllers.cinematic.stop();
+                    self.show_cinematic_path_popup = true;
+                }
+            }
             AssetsPanelAction::SpawnAsset(rel_path) => {
                 self.spawn_asset_into_scene(rhi, &rel_path);
                 self.project.dirty = true;
@@ -6663,6 +7530,13 @@ impl VoodooEditorApp {
 
     fn spawn_editor_primitive(&mut self, rhi: &mut dyn RhiDevice, kind: PendingSpawnKind) {
         match kind {
+            PendingSpawnKind::SceneEntity => {
+                let index = self.scene.entities.len();
+                let transform = Transform::from_position(Vec3::ZERO);
+                let entity = self.scene.spawn_entity(format!("SceneEntity_{index}"), transform, None);
+                self.entity_primitives.insert(entity, SavedPrimitiveKind::SceneEntity);
+                self.hierarchy.selected_entity = Some(entity);
+            }
             PendingSpawnKind::PlanarWater => {
                 let eid = self.scene.spawn_water_plane(WaterPlaneData::default());
                 self.entity_primitives
@@ -6746,6 +7620,8 @@ impl VoodooEditorApp {
         self.hierarchy_hidden_entities.clear();
         self.entity_primitives.clear();
         self.entity_physics_desc.clear();
+        self.hierarchy.soft_body_settings.clear();
+        self.soft_bodies = SoftBodyRuntimeSystem::default();
         self.entity_sub_scripts.clear();
         self.entity_compiled_sub_scripts.clear();
         self.entity_sub_script_vms.clear();
@@ -6918,7 +7794,7 @@ impl VoodooEditorApp {
             }
             for clip in &cached.imported.animations {
                 self.imported_animations
-                    .push((clip.clone(), resolved_entities.clone()));
+                    .push((clip.clone(), resolved_entities.clone(), true, 0.0, 1.0, 0.0, true));
             }
         }
         if let Some((last_id, _)) = self
@@ -7046,10 +7922,12 @@ impl VoodooEditorApp {
 
     pub fn capture_snapshot(&self) -> SavedProjectFile {
         let mut saved_entities = Vec::new();
+        let mut saved_entity_indices: HashMap<EntityId, usize> = HashMap::new();
         let mut saved_mesh_geometries = Vec::new();
         let mut mesh_geometry_indices: HashMap<MeshId, usize> = HashMap::new();
         let mut linked_lights = Vec::new();
         for (eid, meta) in &self.scene.entities {
+            saved_entity_indices.insert(eid, saved_entities.len());
             let transform = self.scene.transforms.local(eid).unwrap_or_default();
             let inst_opt = self.scene.instances.iter().find(|i| i.entity == eid);
             let light_data = self.scene.light_of_entity(eid).and_then(|lid| {
@@ -7164,6 +8042,7 @@ impl VoodooEditorApp {
                 material_slots,
                 mesh_slots,
                 physics,
+                soft_body: self.hierarchy.soft_body_settings.get(&eid).cloned(),
                 vertex_anim: inst_opt.map(|i| i.vertex_anim),
                 sprite: inst_opt.map(|i| i.sprite),
                 parent_name,
@@ -7179,6 +8058,21 @@ impl VoodooEditorApp {
             .map(|(_, l)| *l)
             .collect();
 
+        let saved_animations: Vec<SavedAnimationClip> = self.imported_animations
+            .iter()
+            .map(|(clip, entities, looping, _started_at, speed, _paused_elapsed, playing)| {
+                SavedAnimationClip {
+                    clip: clip.clone(),
+                    node_entity_indices: entities.iter()
+                        .map(|entity| saved_entity_indices.get(entity).copied())
+                        .collect(),
+                    looping: *looping,
+                    speed: *speed,
+                    playing: *playing,
+                }
+            })
+            .collect();
+
         SavedProjectFile {
             version: 1,
             project_name: self.project.name.clone(),
@@ -7192,6 +8086,19 @@ impl VoodooEditorApp {
                 ControllerKind::Cinematic => 6,
             },
             cinematic_path: self.controllers.cinematic.path.clone(),
+            cinematic_paths: {
+                let mut paths = self.cinematic_paths.clone();
+                if let Some(asset) = paths.iter_mut().find(|asset| asset.id == self.active_cinematic_path_id) {
+                    asset.path = self.controllers.cinematic.path.clone();
+                } else if !self.controllers.cinematic.path.keyframes.is_empty() {
+                    paths.push(SavedCinematicPath::new(
+                        if self.active_cinematic_path_id == 0 { 1 } else { self.active_cinematic_path_id },
+                        "Cinematic Path",
+                        self.controllers.cinematic.path.clone(),
+                    ));
+                }
+                paths
+            },
             camera_yaw: self.controllers.orbit.yaw,
             camera_pitch: self.controllers.orbit.pitch,
             camera_dist: self.controllers.orbit.distance,
@@ -7213,6 +8120,7 @@ impl VoodooEditorApp {
                 cull_meshlet64: self.renderer.settings.cull_mode == CullModeKind::Meshlet64,
             },
             entities: saved_entities,
+            animations: saved_animations,
             mesh_geometries: saved_mesh_geometries,
             lights: unlinked_lights,
             probes: self.scene.probes.values().copied().collect(),
@@ -7322,6 +8230,8 @@ impl VoodooEditorApp {
         self.hierarchy_hidden_entities.clear();
         self.entity_primitives.clear();
         self.entity_physics_desc.clear();
+        self.hierarchy.soft_body_settings.clear();
+        self.soft_bodies = SoftBodyRuntimeSystem::default();
         self.entity_sub_scripts.clear();
         self.entity_compiled_sub_scripts.clear();
         self.entity_sub_script_vms.clear();
@@ -7342,6 +8252,7 @@ impl VoodooEditorApp {
         let mut restored_material_ids: HashMap<String, MaterialId> = HashMap::new();
         let mut restored_mesh_ids: HashMap<usize, MeshId> = HashMap::new();
         let mut name_to_eid = HashMap::new();
+        let mut restored_entity_ids = Vec::with_capacity(doc.entities.len());
         let mut first_entity = None;
         for se in &doc.entities {
             if se.primitive == SavedPrimitiveKind::PlanarWater {
@@ -7357,6 +8268,7 @@ impl VoodooEditorApp {
                 self.entity_primitives
                     .insert(eid, SavedPrimitiveKind::PlanarWater);
                 name_to_eid.insert(se.name.clone(), eid);
+                restored_entity_ids.push(eid);
                 if let Some(ss) = &se.sub_script {
                     self.entity_sub_scripts.insert(eid, ss.clone());
                     if let Ok(prog) = compile_visual_script(&ss.graph) {
@@ -7379,6 +8291,7 @@ impl VoodooEditorApp {
                 self.entity_primitives
                     .insert(eid, SavedPrimitiveKind::Light);
                 name_to_eid.insert(se.name.clone(), eid);
+                restored_entity_ids.push(eid);
                 if let Some(ss) = &se.sub_script {
                     self.entity_sub_scripts.insert(eid, ss.clone());
                     if let Ok(prog) = compile_visual_script(&ss.graph) {
@@ -7401,6 +8314,7 @@ impl VoodooEditorApp {
             }
             self.entity_primitives.insert(eid, se.primitive);
             name_to_eid.insert(se.name.clone(), eid);
+            restored_entity_ids.push(eid);
             if let Some(ss) = &se.sub_script {
                 self.entity_sub_scripts.insert(eid, ss.clone());
                 if let Ok(prog) = compile_visual_script(&ss.graph) {
@@ -7458,6 +8372,7 @@ impl VoodooEditorApp {
                     SavedPrimitiveKind::Box => Some(create_box(Vec3::splat(0.75))),
                     SavedPrimitiveKind::Plane => Some(create_plane(28.0, 16)),
                     SavedPrimitiveKind::Empty
+                    | SavedPrimitiveKind::SceneEntity
                     | SavedPrimitiveKind::PlanarWater
                     | SavedPrimitiveKind::Light => None,
                 };
@@ -7526,6 +8441,37 @@ impl VoodooEditorApp {
             }
         }
         self.scene.transforms.propagate();
+        for (saved_entity, &entity) in doc.entities.iter().zip(restored_entity_ids.iter()) {
+            if let Some(settings) = saved_entity.soft_body.clone() {
+                let mesh = self.scene.instances.iter()
+                    .find(|instance| instance.entity == entity)
+                    .map(|instance| instance.mesh);
+                if let Some(mesh) = mesh {
+                    if let Some(geometry) = self.mesh_buckets.get(&mesh) {
+                        let world = self.scene.transforms.world(entity).unwrap_or(Mat4::IDENTITY);
+                        match self.soft_bodies.attach(entity, mesh, geometry, world, settings.clone()) {
+                            Ok(()) => { self.hierarchy.soft_body_settings.insert(entity, settings); }
+                            Err(error) => log::warn!("[SoftBody] Could not restore '{}': {error}", saved_entity.name),
+                        }
+                    }
+                }
+            }
+        }
+        for saved_animation in &doc.animations {
+            let node_entities: Vec<EntityId> = saved_animation.node_entity_indices
+                .iter()
+                .map(|&index| index.and_then(|index| restored_entity_ids.get(index).copied()).unwrap_or_default())
+                .collect();
+            self.imported_animations.push((
+                saved_animation.clip.clone(),
+                node_entities,
+                saved_animation.looping,
+                self.scene.time_sec,
+                saved_animation.speed,
+                0.0,
+                saved_animation.playing,
+            ));
+        }
         crate::ui::hierarchy::sync_material_texture_atlas(
             &mut self.renderer,
             rhi,
@@ -7542,7 +8488,15 @@ impl VoodooEditorApp {
             6 => ControllerKind::Cinematic,
             _ => ControllerKind::Orbit,
         };
-        self.controllers.cinematic.path = doc.cinematic_path.clone();
+        self.cinematic_paths = doc.cinematic_paths.clone();
+        if self.cinematic_paths.is_empty() && !doc.cinematic_path.keyframes.is_empty() {
+            self.cinematic_paths.push(SavedCinematicPath::new(1, "Cinematic Path", doc.cinematic_path.clone()));
+        }
+        self.active_cinematic_path_id = self.cinematic_paths.first().map(|asset| asset.id).unwrap_or(0);
+        self.next_cinematic_path_id = self.cinematic_paths.iter().map(|asset| asset.id).max().unwrap_or(0).saturating_add(1);
+        self.controllers.cinematic.path = self.cinematic_paths.first()
+            .map(|asset| asset.path.clone())
+            .unwrap_or_else(|| doc.cinematic_path.clone());
         self.controllers.cinematic.stop();
         self.controllers.orbit.yaw = doc.camera_yaw;
         self.controllers.orbit.pitch = doc.camera_pitch;

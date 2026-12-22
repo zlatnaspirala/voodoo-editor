@@ -5,7 +5,7 @@
 
 #[cfg(target_os = "emscripten")]
 mod web {
-    use std::collections::{BTreeSet, HashMap};
+    use std::collections::{BTreeSet, HashMap, HashSet};
     use std::ffi::{CStr, CString, c_char, c_int, c_void};
     use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -15,14 +15,17 @@ mod web {
         PbrMaterialAsset, PbrMaterialTextureSet, SceneImport, create_box, create_icosphere,
         create_named_geometry, create_plane, load_glb_bytes, load_obj_bytes, load_ply_bytes,
     };
-    use voodoo_graph::{CompiledProgram, EngineScriptHost, ScriptVm, compile_visual_script_with_variables};
+    use voodoo_graph::{CompiledProgram, EngineScriptHost, ScriptVm, compile_visual_script, compile_visual_script_with_variables};
     use voodoo_render::VoodooRenderer;
     use voodoo_render::texture_atlas::{AtlasImage, build_texture_atlas};
     use voodoo_rhi::RhiDevice;
     use voodoo_rhi_emdawn::EmdawnRhiDevice;
-    use voodoo_runtime::execute_main_script_frame;
+    use voodoo_runtime::{execute_main_script_frame, execute_sub_script_frame};
+    use voodoo_runtime::animation::RuntimeAnimation;
+    use voodoo_runtime::cinematic::RuntimeCinematicPlayback;
     use voodoo_runtime::orbit_camera::OrbitCameraController;
-    use voodoo_runtime::project::{SavedMaterial, SavedPrimitiveKind, SavedProjectFile};
+    use voodoo_runtime::softbody::SoftBodyRuntimeSystem;
+    use voodoo_runtime::project::{SavedCinematicPath, SavedMaterial, SavedPrimitiveKind, SavedProjectFile};
 
     unsafe extern "C" {
         fn emscripten_set_main_loop_arg(
@@ -332,10 +335,11 @@ mod web {
     fn load_project(
         rhi: &mut dyn RhiDevice,
         renderer: &mut VoodooRenderer,
-    ) -> Result<(Scene, u8, CompiledProgram, OrbitCameraController), String> {
+    ) -> Result<(Scene, u8, CompiledProgram, HashMap<EntityId, CompiledProgram>, SoftBodyRuntimeSystem, OrbitCameraController, Vec<RuntimeAnimation>, Vec<SavedCinematicPath>), String> {
         let json = std::fs::read_to_string(PROJECT_PATH)
             .map_err(|error| format!("Could not read packaged project {PROJECT_PATH}: {error}"))?;
         let doc = SavedProjectFile::from_json(&json)?;
+        let cinematic_paths = doc.cinematic_paths.clone();
         let script = compile_visual_script_with_variables(&doc.script_graph, &doc.script_variables)
             .map_err(|error| format!("Could not compile project visual script: {error}"))?;
 
@@ -364,6 +368,9 @@ mod web {
         let mut uploaded_meshes = HashMap::new();
         let mut material_textures = HashMap::new();
         let mut entities_by_name = HashMap::new();
+        let mut saved_entity_ids = Vec::with_capacity(doc.entities.len());
+        let mut entity_sub_scripts = HashMap::new();
+        let mut soft_bodies = SoftBodyRuntimeSystem::default();
 
         for saved in &doc.entities {
             let entity = if saved.primitive == SavedPrimitiveKind::PlanarWater {
@@ -387,6 +394,19 @@ mod web {
                 meta.active = saved.active;
             }
             entities_by_name.insert(saved.name.clone(), entity);
+            saved_entity_ids.push(entity);
+            if let Some(sub_script) = &saved.sub_script {
+                match compile_visual_script_with_variables(&sub_script.graph, &doc.script_variables)
+                    .or_else(|_| compile_visual_script(&sub_script.graph))
+                {
+                    Ok(program) => { entity_sub_scripts.insert(entity, program); }
+                    Err(error) => log::warn!(
+                        "[RuntimeScript] Could not compile sub-script '{}' for '{}': {error}",
+                        sub_script.name,
+                        saved.name
+                    ),
+                }
+            }
 
             for slot in &saved.mesh_slots {
                 let Some(bucket) = buckets.get(slot.geometry_index) else {
@@ -469,6 +489,41 @@ mod web {
             }
         }
         scene.transforms.propagate();
+        for (saved, entity) in doc.entities.iter().zip(saved_entity_ids.iter().copied()) {
+            let Some(settings) = saved.soft_body.clone() else { continue };
+            let Some(slot) = saved.mesh_slots.first() else {
+                log::warn!("[SoftBody] Saved component on '{}' has no mesh slot; skipping", saved.name);
+                continue;
+            };
+            let Some(&mesh) = uploaded_meshes.get(&slot.geometry_index) else { continue };
+            let Some(geometry) = buckets.get(slot.geometry_index) else { continue };
+            let world = scene.transforms.world(entity).unwrap_or(Mat4::IDENTITY);
+            if let Err(error) = soft_bodies.attach(entity, mesh, geometry, world, settings) {
+                log::warn!("[SoftBody] Could not restore '{}' in Web runtime: {error}", saved.name);
+            }
+        }
+
+        let mut runtime_animations = Vec::with_capacity(doc.animations.len());
+        for saved_animation in &doc.animations {
+            let node_entities: Vec<EntityId> = saved_animation.node_entity_indices
+                .iter()
+                .map(|&index| index.and_then(|index| saved_entity_ids.get(index).copied()).unwrap_or_default())
+                .collect();
+            let mut animation = RuntimeAnimation::new(saved_animation.clip.clone(), node_entities);
+            if saved_animation.playing {
+                animation.control(
+                    "*",
+                    "Play",
+                    saved_animation.speed,
+                    saved_animation.looping,
+                    0.0,
+                    scene.time_sec,
+                    None,
+                    &mut scene.transforms,
+                );
+            }
+            runtime_animations.push(animation);
+        }
 
         let target = Vec3::from_array(doc.camera_target);
         let yaw = doc.camera_yaw;
@@ -494,13 +549,17 @@ mod web {
         renderer.settings.bloom_strength = doc.render.bloom_strength;
         renderer.settings.motion_blur_strength = doc.render.motion_blur_strength;
         renderer.settings.exposure = doc.render.exposure;
-        Ok((scene, doc.camera_mode, script, orbit))
+        Ok((scene, doc.camera_mode, script, entity_sub_scripts, soft_bodies, orbit, runtime_animations, cinematic_paths))
     }
 
     struct RuntimeScriptHost<'a> {
         scene: &'a mut Scene,
         renderer: &'a mut VoodooRenderer,
         rhi: &'a mut dyn RhiDevice,
+        animations: &'a mut Vec<RuntimeAnimation>,
+        cinematic_paths: &'a [SavedCinematicPath],
+        cinematic_playback: &'a mut RuntimeCinematicPlayback,
+        active_script_entity: Option<EntityId>,
         dt: f32,
     }
 
@@ -647,6 +706,16 @@ mod web {
                     }
                 }
             }
+            let node_entities: Vec<EntityId> = entities.into_iter().flatten().collect();
+            for clip in imported.animations {
+                let mut animation = RuntimeAnimation::new(clip, node_entities.clone());
+                animation.control(
+                    "*", "Play", 1.0, true, 0.0, self.scene.time_sec, None,
+                    &mut self.scene.transforms,
+                );
+                self.animations.push(animation);
+            }
+
             root_entity
                 .and_then(|entity| self.scene.transforms.slot_of(entity))
                 .unwrap_or(0)
@@ -676,6 +745,39 @@ mod web {
         }
         fn delta_time(&self) -> f32 {
             self.dt
+        }
+
+        fn set_script_entity_context(&mut self, entity: Option<EntityId>) {
+            self.active_script_entity = entity;
+        }
+
+        fn control_animation(
+            &mut self,
+            clip_name: &str,
+            action: &str,
+            speed: f32,
+            looping: bool,
+            start_position: f32,
+        ) {
+            let now = self.scene.time_sec;
+            let target = self.active_script_entity;
+            for animation in self.animations.iter_mut() {
+                animation.control(
+                    clip_name,
+                    action,
+                    speed,
+                    looping,
+                    start_position,
+                    now,
+                    target,
+                    &mut self.scene.transforms,
+                );
+            }
+        }
+        fn control_cinematic_path(&mut self, path_id: u64, action: &str) {
+            if !self.cinematic_playback.control(self.cinematic_paths, path_id, action) {
+                log::warn!("[CinematicPath] Could not execute '{action}' for path asset {path_id}");
+            }
         }
 
         fn get_scene_object(&self, name: &str) -> (usize, bool) {
@@ -847,6 +949,7 @@ mod web {
 
         fn despawn_entity(&mut self, slot: usize) {
             if let Some(entity) = self.slot_entity(slot) {
+                self.animations.retain(|animation| !animation.references_entity(entity));
                 self.scene.despawn_entity(entity);
             }
         }
@@ -1142,6 +1245,10 @@ mod web {
         rhi: EmdawnRhiDevice,
         renderer: VoodooRenderer,
         scene: Scene,
+        soft_bodies: SoftBodyRuntimeSystem,
+        animations: Vec<RuntimeAnimation>,
+        cinematic_paths: Vec<SavedCinematicPath>,
+        cinematic_playback: RuntimeCinematicPlayback,
         orbit: OrbitCameraController,
         last_ms: f64,
         width: u32,
@@ -1157,6 +1264,10 @@ mod web {
         script: CompiledProgram,
         script_vm: ScriptVm,
         script_started: bool,
+        entity_sub_scripts: HashMap<EntityId, CompiledProgram>,
+        entity_sub_script_vms: HashMap<EntityId, ScriptVm>,
+        sub_scripts_dispatched_loaded: HashSet<EntityId>,
+        active_sub_script_ids: Vec<EntityId>,
         fps_feet: Vec3,
         fps_velocity: Vec3,
         fps_grounded: bool,
@@ -1193,6 +1304,10 @@ mod web {
                 scene: &mut state.scene,
                 renderer: &mut state.renderer,
                 rhi: &mut state.rhi,
+                animations: &mut state.animations,
+                cinematic_paths: &state.cinematic_paths,
+                cinematic_playback: &mut state.cinematic_playback,
+                active_script_entity: None,
                 dt,
             };
             execute_main_script_frame(
@@ -1204,7 +1319,41 @@ mod web {
                 &mut host,
             );
         }
+
+        state.active_sub_script_ids.clear();
+        for &entity in state.entity_sub_scripts.keys() {
+            if state.scene.entities.contains_key(entity) {
+                state.active_sub_script_ids.push(entity);
+            }
+        }
+        {
+            let mut host = RuntimeScriptHost {
+                scene: &mut state.scene,
+                renderer: &mut state.renderer,
+                rhi: &mut state.rhi,
+                animations: &mut state.animations,
+                cinematic_paths: &state.cinematic_paths,
+                cinematic_playback: &mut state.cinematic_playback,
+                active_script_entity: None,
+                dt,
+            };
+            execute_sub_script_frame(
+                &state.entity_sub_scripts,
+                &mut state.entity_sub_script_vms,
+                &mut state.sub_scripts_dispatched_loaded,
+                &state.active_sub_script_ids,
+                &[],
+                &[],
+                &mut host,
+            );
+        }
+
+        let animation_time = state.scene.time_sec;
+        for animation in &mut state.animations {
+            animation.update(animation_time, &mut state.scene.transforms);
+        }
         state.scene.transforms.propagate();
+        state.soft_bodies.step(dt, &state.scene, &mut state.renderer, &mut state.rhi);
 
         let forward = state.scene.camera.forward.normalize_or_zero();
         if state.camera_mode == 1 {
@@ -1284,6 +1433,11 @@ mod web {
             }
         }
 
+        if let Some(pose) = state.cinematic_playback.update(&state.cinematic_paths, dt) {
+            state.scene.camera.position = pose.position;
+            state.scene.camera.forward = (pose.look_at - pose.position).normalize_or_zero();
+            state.scene.camera.fov_y_rad = pose.fov_deg.to_radians();
+        }
         let surface_view = match state.rhi.acquire_surface_view() {
             Ok(view) => view,
             Err(error) => {
@@ -1303,7 +1457,7 @@ mod web {
             EmdawnRhiDevice::new("#canvas", 1280, 720).expect("initialize Voodoo Emscripten RHI");
         let (width, height) = rhi.surface_size();
         let mut renderer = VoodooRenderer::new(&mut rhi);
-        let (scene, camera_mode, script, orbit) = match load_project(&mut rhi, &mut renderer) {
+        let (scene, camera_mode, script, entity_sub_scripts, soft_bodies, orbit, animations, cinematic_paths) = match load_project(&mut rhi, &mut renderer) {
             Ok(project) => project,
             Err(error) => {
                 panic!("Voodoo Runtime project startup failed: {error}");
@@ -1315,10 +1469,18 @@ mod web {
             rhi,
             renderer,
             scene,
+            soft_bodies,
+            animations,
+            cinematic_playback: RuntimeCinematicPlayback::default(),
+            cinematic_paths,
             orbit,
             script,
             script_vm: ScriptVm::new(),
             script_started: false,
+            entity_sub_script_vms: entity_sub_scripts.keys().copied().map(|entity| (entity, ScriptVm::new())).collect(),
+            sub_scripts_dispatched_loaded: HashSet::with_capacity(entity_sub_scripts.len()),
+            active_sub_script_ids: Vec::with_capacity(entity_sub_scripts.len()),
+            entity_sub_scripts,
             last_ms: unsafe { emscripten_get_now() },
             width,
             height,

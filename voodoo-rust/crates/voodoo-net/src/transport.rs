@@ -1,4 +1,4 @@
-use crate::protocol::{NetEmitMask, ReplicationPacket};
+use crate::protocol::{NetEmitMask, ReplicationPacket, SignalMessage};
 use std::collections::HashMap;
 #[cfg(not(target_os = "emscripten"))]
 use std::{collections::VecDeque, sync::{Arc, Mutex, atomic::{AtomicBool, AtomicUsize, Ordering}}, sync::mpsc, thread};
@@ -9,6 +9,16 @@ use tokio_tungstenite::{connect_async, tungstenite::{Message, http::Uri}};
 #[cfg(not(target_os = "emscripten"))]
 use std::net::IpAddr;
 
+#[derive(Debug, Clone)]
+pub enum NetworkEvent {
+    Connected { peer_id: String },
+    Packet { peer_id: String, packet: ReplicationPacket },
+    ObjectOwner { entity_slot: u32, peer_id: String },
+    ObjectOwnerReleased { entity_slot: u32, peer_id: String },
+    EntitySpawned { request_id: u64, network_entity_id: u64, owner_peer_id: String, prefab_key: String, position: [f32; 3], rotation: [f32; 4], scale: [f32; 3] },
+    EntityDespawned { network_entity_id: u64, owner_peer_id: String },
+    SpawnRejected { request_id: u64, reason: String },
+}
 pub trait NetTransport: Send + Sync {
     fn connect(&mut self, signaling_url: &str, room: &str);
     fn send_packet(&mut self, packet: &ReplicationPacket);
@@ -21,6 +31,7 @@ pub trait NetTransport: Send + Sync {
 unsafe extern "C" {
     fn voodoo_rtc_connect(url: *const std::ffi::c_char, room: *const std::ffi::c_char);
     fn voodoo_rtc_broadcast(data: *const u8, len: u32);
+    fn voodoo_rtc_send_signal(data: *const u8, len: u32);
     fn voodoo_rtc_poll_packet(out_ptr: *mut u8, max_len: u32) -> i32;
     fn voodoo_rtc_peer_count() -> i32;
     fn voodoo_rtc_is_connected() -> i32;
@@ -93,14 +104,20 @@ pub struct NetworkSession {
     connected: bool,
     room: String,
     signaling_url: String,
-    inbox: Vec<ReplicationPacket>,
+    inbox: Vec<NetworkEvent>,
+    local_peer_id: Option<String>,
+    entity_owners: HashMap<u32, String>,
+    requested_ownership: std::collections::HashSet<u32>,
+    next_spawn_request_id: u64,
     outbox: Vec<ReplicationPacket>,
     #[cfg(target_os = "emscripten")]
     recv_scratch: Vec<u8>,
     #[cfg(not(target_os = "emscripten"))]
     native_outbound: Option<mpsc::SyncSender<String>>,
     #[cfg(not(target_os = "emscripten"))]
-    native_inbox: Arc<Mutex<VecDeque<ReplicationPacket>>>,
+    native_shutdown: Arc<AtomicBool>,
+    #[cfg(not(target_os = "emscripten"))]
+    native_inbox: Arc<Mutex<VecDeque<NetworkEvent>>>,
     #[cfg(not(target_os = "emscripten"))]
     native_connected: Arc<AtomicBool>,
     #[cfg(not(target_os = "emscripten"))]
@@ -200,11 +217,17 @@ impl NetworkSession {
             room: "arena-01".into(),
             signaling_url: "ws://127.0.0.1:9090/ws".into(),
             inbox: Vec::new(),
+            local_peer_id: None,
+            entity_owners: HashMap::new(),
+            requested_ownership: std::collections::HashSet::new(),
+            next_spawn_request_id: 1,
             outbox: Vec::new(),
             #[cfg(target_os = "emscripten")]
             recv_scratch: vec![0u8; 4096],
             #[cfg(not(target_os = "emscripten"))]
             native_outbound: None,
+            #[cfg(not(target_os = "emscripten"))]
+            native_shutdown: Arc::new(AtomicBool::new(false)),
             #[cfg(not(target_os = "emscripten"))]
             native_inbox: Arc::new(Mutex::new(VecDeque::new())),
             #[cfg(not(target_os = "emscripten"))]
@@ -215,8 +238,99 @@ impl NetworkSession {
         }
     }
 
-    pub fn push_incoming_packet(&mut self, packet: ReplicationPacket) {
-        self.inbox.push(packet);
+    pub fn push_incoming_packet(&mut self, packet: ReplicationPacket) { self.inbox.push(NetworkEvent::Packet { peer_id: String::new(), packet }); }
+    pub fn local_peer_id(&self) -> Option<&str> { self.local_peer_id.as_deref() }
+    pub fn entity_owner(&self, slot: u32) -> Option<&str> { self.entity_owners.get(&slot).map(String::as_str) }
+    pub fn owns_entity(&self, slot: u32) -> bool { self.local_peer_id.as_ref().is_some_and(|peer| self.entity_owners.get(&slot) == Some(peer)) }
+    pub fn request_ownership(&mut self, slot: u32) {
+        if self.entity_owners.contains_key(&slot) || !self.requested_ownership.insert(slot) { return; }
+        if let Ok(json) = serde_json::to_string(&SignalMessage::ClaimObject { entity_slot: slot }) {
+            #[cfg(not(target_os = "emscripten"))]
+            if self.native_connected.load(Ordering::Acquire) { if let Some(tx) = &self.native_outbound { let _ = tx.try_send(json); } }
+            #[cfg(target_os = "emscripten")]
+            unsafe { voodoo_rtc_send_signal(json.as_ptr(), json.len() as u32); }
+        }
+    }
+    /// Ask the signaling server to allocate a stable network ID and spawn a prefab
+    /// for every peer in the current room. The request ID only correlates the response.
+    pub fn request_spawn(
+        &mut self,
+        prefab_key: &str,
+        position: [f32; 3],
+        rotation: [f32; 4],
+        scale: [f32; 3],
+    ) -> Option<u64> {
+        let key = prefab_key.trim();
+        if !self.is_connected()
+            || key.is_empty()
+            || key.len() > 128
+            || !key.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+            || position.iter().chain(rotation.iter()).chain(scale.iter()).any(|v| !v.is_finite())
+            || rotation.iter().map(|v| v * v).sum::<f32>() < 1.0e-8
+        {
+            return None;
+        }
+        let request_id = self.next_spawn_request_id;
+        self.next_spawn_request_id = self.next_spawn_request_id.checked_add(1)?;
+        let message = SignalMessage::SpawnEntity {
+            request_id,
+            prefab_key: key.to_string(),
+            position,
+            rotation,
+            scale,
+        };
+        let json = serde_json::to_string(&message).ok()?;
+        #[cfg(not(target_os = "emscripten"))]
+        {
+            let tx = self.native_outbound.as_ref()?;
+            tx.try_send(json).ok()?;
+        }
+        #[cfg(target_os = "emscripten")]
+        unsafe {
+            voodoo_rtc_send_signal(json.as_ptr(), json.len() as u32);
+        }
+        Some(request_id)
+    }
+
+    pub fn poll_events(&mut self) -> Vec<NetworkEvent> {
+        #[cfg(target_os = "emscripten")]
+        { loop {
+            let n = unsafe { voodoo_rtc_poll_packet(self.recv_scratch.as_mut_ptr(), self.recv_scratch.len() as u32) };
+            if n == 0 { break; }
+            if n < 0 { let needed = (-n) as usize; if needed > 1024 * 1024 { break; } self.recv_scratch.resize(needed, 0); continue; }
+            if let Ok(msg) = serde_json::from_slice::<SignalMessage>(&self.recv_scratch[..n as usize]) { self.handle_signal(msg); }
+        }}
+        #[cfg(not(target_os = "emscripten"))]
+        if let Ok(mut queue) = self.native_inbox.lock() { self.inbox.extend(queue.drain(..)); }
+        let events = std::mem::take(&mut self.inbox);
+        for event in &events {
+            match event {
+                NetworkEvent::Connected { peer_id } => self.local_peer_id = Some(peer_id.clone()),
+                NetworkEvent::ObjectOwner { entity_slot, peer_id } => { self.entity_owners.insert(*entity_slot, peer_id.clone()); self.requested_ownership.remove(entity_slot); }
+                NetworkEvent::ObjectOwnerReleased { entity_slot, peer_id } => { if self.entity_owners.get(entity_slot).is_some_and(|owner| owner == peer_id) { self.entity_owners.remove(entity_slot); } self.requested_ownership.remove(entity_slot); }
+                NetworkEvent::Packet { .. }
+                | NetworkEvent::EntitySpawned { .. }
+                | NetworkEvent::EntityDespawned { .. }
+                | NetworkEvent::SpawnRejected { .. } => {}
+            }
+        }
+        if self.local_peer_id.is_some() { let slots: Vec<u32> = self.tracked.keys().copied().collect(); for slot in slots { self.request_ownership(slot); } }
+        events
+    }
+    #[cfg(target_os = "emscripten")]
+    fn handle_signal(&mut self, message: SignalMessage) {
+        match message {
+            SignalMessage::Welcome { peer_id, .. } => self.inbox.push(NetworkEvent::Connected { peer_id }),
+            SignalMessage::MatchFound { peer_id, .. } => self.inbox.push(NetworkEvent::Connected { peer_id }),
+            SignalMessage::PeerPacket { peer_id, packet } => self.inbox.push(NetworkEvent::Packet { peer_id, packet }),
+            SignalMessage::Packet { packet } => self.inbox.push(NetworkEvent::Packet { peer_id: String::new(), packet }),
+            SignalMessage::ObjectOwner { entity_slot, peer_id } => self.inbox.push(NetworkEvent::ObjectOwner { entity_slot, peer_id }),
+            SignalMessage::ObjectOwnerReleased { entity_slot, peer_id } => self.inbox.push(NetworkEvent::ObjectOwnerReleased { entity_slot, peer_id }),
+            SignalMessage::EntitySpawned { request_id, network_entity_id, owner_peer_id, prefab_key, position, rotation, scale } => self.inbox.push(NetworkEvent::EntitySpawned { request_id, network_entity_id, owner_peer_id, prefab_key, position, rotation, scale }),
+            SignalMessage::EntityDespawned { network_entity_id, owner_peer_id } => self.inbox.push(NetworkEvent::EntityDespawned { network_entity_id, owner_peer_id }),
+            SignalMessage::SpawnRejected { request_id, reason } => self.inbox.push(NetworkEvent::SpawnRejected { request_id, reason }),
+            _ => {}
+        }
     }
 
     pub fn drain_outbox(&mut self) -> Vec<ReplicationPacket> {
@@ -241,6 +355,7 @@ impl NetworkSession {
         entry.mask = mask;
         entry.emit_hz = emit_hz.clamp(1.0, 120.0);
         entry.initialized = false;
+        if self.is_connected() { self.request_ownership(slot); }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -515,9 +630,10 @@ fn spawn_native_socket(
     url: String,
     room: Option<String>,
     matchmaking: Option<(String, String, u16)>,
-    inbox: Arc<Mutex<VecDeque<ReplicationPacket>>>,
+    inbox: Arc<Mutex<VecDeque<NetworkEvent>>>,
     connected: Arc<AtomicBool>,
     peers: Arc<AtomicUsize>,
+    shutdown: Arc<AtomicBool>,
 ) -> mpsc::SyncSender<String> {
     let (out_tx, out_rx) = mpsc::sync_channel::<String>(1024);
     thread::spawn(move || {
@@ -535,13 +651,28 @@ fn spawn_native_socket(
         };
         let Ok(join_json) = serde_json::to_string(&join) else { return; };
         runtime.block_on(async move {
+          async fn wait_for_shutdown(shutdown: Arc<AtomicBool>) {
+              loop {
+                  if shutdown.load(Ordering::Acquire) { return; }
+                  tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+              }
+          }
           let mut retry = std::time::Duration::from_millis(500);
           loop {
-            let (socket, _) = match connect_async(url.as_str()).await {
-                Ok(result) => { retry = std::time::Duration::from_millis(500); result },
+            if shutdown.load(Ordering::Acquire) { return; }
+            let connect_result = tokio::select! {
+                result = connect_async(url.as_str()) => Some(result),
+                _ = wait_for_shutdown(Arc::clone(&shutdown)) => None,
+            };
+            let Some(connect_result) = connect_result else { return; };
+            let (socket, _) = match connect_result {
+                Ok(result) => { log::info!("Voodoo WebSocket transport connected"); retry = std::time::Duration::from_millis(500); result },
                 Err(error) => {
                     log::warn!("Voodoo WebSocket connection failed; retrying: {}", error);
-                    tokio::time::sleep(retry).await;
+                    tokio::select! {
+                        _ = tokio::time::sleep(retry) => {},
+                        _ = wait_for_shutdown(Arc::clone(&shutdown)) => return,
+                    }
                     retry = (retry * 2).min(std::time::Duration::from_secs(15));
                     continue;
                 }
@@ -571,27 +702,58 @@ fn spawn_native_socket(
                                 log::error!("Voodoo protocol version mismatch: server {}, client {}", version, crate::protocol::PROTOCOL_VERSION);
                                 break;
                             }
-                            crate::protocol::SignalMessage::Welcome { peers: current, .. }
-                            | crate::protocol::SignalMessage::MatchFound { peers: current, .. } => {
+                            crate::protocol::SignalMessage::Welcome { peer_id, peers: current } => {
+                                log::info!("Joined signaling room as peer={peer_id}; {} peer(s) already present", current.len());
+                                if let Ok(mut queue) = inbox.lock() { queue.push_back(NetworkEvent::Connected { peer_id }); }
+                                peers.store(current.len(), Ordering::Relaxed);
+                                connected.store(true, Ordering::Release);
+                            }
+                            crate::protocol::SignalMessage::MatchFound { peer_id, peers: current, .. } => {
+                                log::info!("Signaling matchmaking joined as peer={peer_id} with {} peer(s)", current.len());
+                                if let Ok(mut queue) = inbox.lock() { queue.push_back(NetworkEvent::Connected { peer_id }); }
                                 peers.store(current.len(), Ordering::Relaxed);
                                 connected.store(true, Ordering::Release);
                             }
                             crate::protocol::SignalMessage::PeerJoined { .. } => {
+                                log::info!("A peer joined the signaling room");
                                 peers.fetch_add(1, Ordering::Relaxed);
                             }
                             crate::protocol::SignalMessage::PeerLeft { .. } => {
+                                log::info!("A peer left the signaling room");
                                 let _ = peers.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| Some(n.saturating_sub(1)));
                             }
                             crate::protocol::SignalMessage::Packet { packet } => {
-                                if let Ok(mut queue) = inbox.lock() {
-                                    if queue.len() < 4096 { queue.push_back(packet); }
-                                }
+                                if let Ok(mut queue) = inbox.lock() { if queue.len() < 4096 { queue.push_back(NetworkEvent::Packet { peer_id: String::new(), packet }); } }
+                            }
+                            crate::protocol::SignalMessage::PeerPacket { peer_id, packet } => {
+                                if let Ok(mut queue) = inbox.lock() { if queue.len() < 4096 { queue.push_back(NetworkEvent::Packet { peer_id, packet }); } }
+                            }
+                            crate::protocol::SignalMessage::ObjectOwner { entity_slot, peer_id } => {
+                                if let Ok(mut queue) = inbox.lock() { queue.push_back(NetworkEvent::ObjectOwner { entity_slot, peer_id }); }
+                            }
+                            crate::protocol::SignalMessage::ObjectOwnerReleased { entity_slot, peer_id } => {
+                                if let Ok(mut queue) = inbox.lock() { queue.push_back(NetworkEvent::ObjectOwnerReleased { entity_slot, peer_id }); }
+                            }
+                            crate::protocol::SignalMessage::EntitySpawned { request_id, network_entity_id, owner_peer_id, prefab_key, position, rotation, scale } => {
+                                if let Ok(mut queue) = inbox.lock() { queue.push_back(NetworkEvent::EntitySpawned { request_id, network_entity_id, owner_peer_id, prefab_key, position, rotation, scale }); }
+                            }
+                            crate::protocol::SignalMessage::EntityDespawned { network_entity_id, owner_peer_id } => {
+                                if let Ok(mut queue) = inbox.lock() { queue.push_back(NetworkEvent::EntityDespawned { network_entity_id, owner_peer_id }); }
+                            }
+                            crate::protocol::SignalMessage::SpawnRejected { request_id, reason } => {
+                                if let Ok(mut queue) = inbox.lock() { queue.push_back(NetworkEvent::SpawnRejected { request_id, reason }); }
                             }
                             crate::protocol::SignalMessage::Error { message } => {
                                 log::warn!("Voodoo multiplayer server: {}", message);
                             }
                             _ => {}
                         }
+                    }
+                    _ = wait_for_shutdown(Arc::clone(&shutdown)) => {
+                        connected.store(false, Ordering::Release);
+                        peers.store(0, Ordering::Relaxed);
+                        let _ = writer.close().await;
+                        return;
                     }
                     _ = poll.tick() => {
                         loop {
@@ -613,7 +775,10 @@ fn spawn_native_socket(
             }
             connected.store(false, Ordering::Release);
             peers.store(0, Ordering::Relaxed);
-            tokio::time::sleep(retry).await;
+            tokio::select! {
+                _ = tokio::time::sleep(retry) => {},
+                _ = wait_for_shutdown(Arc::clone(&shutdown)) => return,
+            }
             retry = (retry * 2).min(std::time::Duration::from_secs(15));
           }
         });
@@ -624,10 +789,14 @@ fn spawn_native_socket(
 impl NetworkSession {
     /// Connects to the server and asks it to place this client into a compatible room.
     pub fn connect_matchmaking(&mut self, server_url: &str, queue: &str, region: &str, max_players: u16) {
+        self.stop_native();
         if !signaling_url_is_allowed(server_url) { log::error!("Signaling URL must use wss:// outside localhost"); return; }
         self.signaling_url = server_url.to_string();
         self.room.clear();
         self.connected = false;
+        self.local_peer_id = None;
+        self.entity_owners.clear();
+        self.requested_ownership.clear();
         #[cfg(target_os = "emscripten")]
         if let (Ok(url), Ok(q), Ok(r)) = (
             std::ffi::CString::new(server_url),
@@ -638,24 +807,57 @@ impl NetworkSession {
         }
         #[cfg(not(target_os = "emscripten"))]
         {
+            self.native_shutdown.store(false, Ordering::Release);
             self.native_connected.store(false, Ordering::Release);
             self.native_peers.store(0, Ordering::Relaxed);
             self.native_outbound = Some(spawn_native_socket(
                 server_url.to_string(), None,
                 Some((queue.to_string(), region.to_string(), max_players.max(2))),
                 Arc::clone(&self.native_inbox), Arc::clone(&self.native_connected),
-                Arc::clone(&self.native_peers),
+                Arc::clone(&self.native_peers), Arc::clone(&self.native_shutdown),
             ));
         }
     }
 }
 
+impl NetworkSession {
+    fn stop_native(&mut self) {
+        #[cfg(not(target_os = "emscripten"))]
+        {
+            self.native_shutdown.store(true, Ordering::Release);
+            self.native_outbound.take();
+            self.native_connected.store(false, Ordering::Release);
+            self.native_peers.store(0, Ordering::Relaxed);
+            // Each socket worker owns its own cancellation token. Never reset a token
+            // that an older reconnect loop may still be polling.
+            self.native_shutdown = Arc::new(AtomicBool::new(false));
+        }
+    }
+
+    /// Stops the active transport and prevents the native reconnect loop from restarting.
+    pub fn disconnect(&mut self) {
+        self.stop_native();
+        self.connected = false;
+        self.local_peer_id = None;
+        self.entity_owners.clear();
+        self.requested_ownership.clear();
+        log::info!("Voodoo network disconnect requested");
+        #[cfg(target_os = "emscripten")]
+        log::warn!("Browser WebRTC disconnect is not implemented by the current JS bridge");
+    }
+}
+
 impl NetTransport for NetworkSession {
     fn connect(&mut self, signaling_url: &str, room: &str) {
+        self.stop_native();
         if !signaling_url_is_allowed(signaling_url) { log::error!("Signaling URL must use wss:// outside localhost"); return; }
+        log::info!("Connecting to signaling server {} (room {})", signaling_url, room);
         self.signaling_url = signaling_url.to_string();
         self.room = room.to_string();
         self.connected = false;
+        self.local_peer_id = None;
+        self.entity_owners.clear();
+        self.requested_ownership.clear();
         #[cfg(target_os = "emscripten")]
         if let (Ok(u), Ok(r)) = (
             std::ffi::CString::new(signaling_url),
@@ -665,17 +867,22 @@ impl NetTransport for NetworkSession {
         }
         #[cfg(not(target_os = "emscripten"))]
         {
+            self.native_shutdown.store(false, Ordering::Release);
             self.native_connected.store(false, Ordering::Release);
             self.native_peers.store(0, Ordering::Relaxed);
             self.native_outbound = Some(spawn_native_socket(
                 signaling_url.to_string(), Some(room.to_string()), None,
                 Arc::clone(&self.native_inbox), Arc::clone(&self.native_connected),
-                Arc::clone(&self.native_peers),
+                Arc::clone(&self.native_peers), Arc::clone(&self.native_shutdown),
             ));
         }
     }
 
     fn send_packet(&mut self, packet: &ReplicationPacket) {
+        let slot = match packet {
+            ReplicationPacket::TransformSnapshot { entity_slot, .. } | ReplicationPacket::PositionSync { entity_slot, .. } | ReplicationPacket::RotationSync { entity_slot, .. } | ReplicationPacket::ScaleSync { entity_slot, .. } | ReplicationPacket::VertexAnimSync { entity_slot, .. } | ReplicationPacket::SpriteAnimSync { entity_slot, .. } | ReplicationPacket::MaterialSync { entity_slot, .. } | ReplicationPacket::ApplyImpulseRpc { entity_slot, .. } => *entity_slot,
+        };
+        if !self.owns_entity(slot) { return; }
         #[cfg(target_os = "emscripten")]
         {
             if let Ok(bytes) = serde_json::to_vec(packet) {
@@ -693,35 +900,7 @@ impl NetTransport for NetworkSession {
         }
     }
 
-    fn poll_packets(&mut self) -> Vec<ReplicationPacket> {
-        #[cfg(target_os = "emscripten")]
-        {
-            loop {
-                let n = unsafe {
-                    voodoo_rtc_poll_packet(self.recv_scratch.as_mut_ptr(), self.recv_scratch.len() as u32)
-                };
-                if n == 0 { break; }
-                if n < 0 {
-                    let needed = (-n) as usize;
-                    if needed > 1024 * 1024 { break; }
-                    self.recv_scratch.resize(needed, 0);
-                    continue;
-                }
-                if let Ok(pkt) = serde_json::from_slice::<ReplicationPacket>(&self.recv_scratch[..n as usize]) {
-                    self.inbox.push(pkt);
-                }
-            }
-            std::mem::take(&mut self.inbox)
-        }
-        #[cfg(not(target_os = "emscripten"))]
-        {
-            let mut packets = std::mem::take(&mut self.inbox);
-            if let Ok(mut queue) = self.native_inbox.lock() {
-                packets.extend(queue.drain(..));
-            }
-            packets
-        }
-    }
+    fn poll_packets(&mut self) -> Vec<ReplicationPacket> { self.poll_events().into_iter().filter_map(|e| match e { NetworkEvent::Packet { packet, .. } => Some(packet), _ => None }).collect() }
 
     fn connected_peers(&self) -> usize {
         #[cfg(target_os = "emscripten")]

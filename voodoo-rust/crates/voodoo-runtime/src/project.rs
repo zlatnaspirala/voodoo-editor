@@ -4,7 +4,8 @@ use serde::{Deserialize, Serialize};
 use voodoo_core::{LightData, ReflectionProbeData, SpriteSheetAnim, Transform, VertexAnimParams, WaterPlaneData};
 use voodoo_graph::{NodeGraph, ScriptNodeKind, ScriptVariable};
 use voodoo_gltf::geometry::compute_bounds;
-use voodoo_gltf::{GeometryBucket, Meshlet64, PackedVertex};
+use voodoo_gltf::{AnimationClip, GeometryBucket, Meshlet64, PackedVertex};
+use voodoo_physics::SoftBodySettings;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub enum CameraPathInterpolation {
@@ -55,6 +56,8 @@ impl Default for CinematicCameraPath {
 pub enum SavedPrimitiveKind {
     #[default]
     Empty,
+    /// Transform-only scene marker with no render geometry.
+    SceneEntity,
     Sphere,
     Box,
     Plane,
@@ -248,6 +251,9 @@ pub struct SavedEntity {
     #[serde(default)]
     pub mesh_slots: Vec<SavedMeshSlot>,
     pub physics: Option<SavedPhysics>,
+    /// Optional XPBD cloth / volumetric soft-body simulation attached to a mesh slot.
+    #[serde(default)]
+    pub soft_body: Option<SoftBodySettings>,
     pub vertex_anim: Option<VertexAnimParams>,
     pub sprite: Option<SpriteSheetAnim>,
     #[serde(default)]
@@ -289,13 +295,51 @@ pub struct SavedRenderSettings {
     pub cull_meshlet64: bool,
 }
 
+/// Animation clip data and its node mapping in the saved entity array.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SavedAnimationClip {
+    pub clip: AnimationClip,
+    #[serde(default)]
+    pub node_entity_indices: Vec<Option<usize>>,
+    #[serde(default = "default_true")]
+    pub looping: bool,
+    #[serde(default = "default_animation_speed")]
+    pub speed: f32,
+    #[serde(default = "default_true")]
+    pub playing: bool,
+}
+
+fn default_animation_speed() -> f32 {
+    1.0
+}
+
+/// A reusable cinematic camera path stored as a project asset.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SavedCinematicPath {
+    /// Stable project-local identifier referenced by visual scripts.
+    pub id: u64,
+    pub name: String,
+    #[serde(default)]
+    pub path: CinematicCameraPath,
+}
+
+impl SavedCinematicPath {
+    pub fn new(id: u64, name: impl Into<String>, path: CinematicCameraPath) -> Self {
+        Self { id, name: name.into(), path }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SavedProjectFile {
     pub version: u32,
     pub project_name: String,
     pub camera_mode: u8,
+    /// Legacy single-path field retained for loading older project files.
     #[serde(default)]
     pub cinematic_path: CinematicCameraPath,
+    /// Reusable cinematic path assets. VM nodes reference these by stable ID.
+    #[serde(default)]
+    pub cinematic_paths: Vec<SavedCinematicPath>,
     pub camera_yaw: f32,
     pub camera_pitch: f32,
     pub camera_dist: f32,
@@ -303,6 +347,9 @@ pub struct SavedProjectFile {
     pub ortho_height: f32,
     pub render: SavedRenderSettings,
     pub entities: Vec<SavedEntity>,
+    /// Skeletal animation clips mapped to stable indices in the saved entity array.
+    #[serde(default)]
+    pub animations: Vec<SavedAnimationClip>,
     /// Deduplicated geometry table; mesh slots reference entries by index.
     #[serde(default)]
     pub mesh_geometries: Vec<SavedMeshGeometry>,
@@ -324,7 +371,19 @@ pub struct SavedProjectFile {
 impl SavedProjectFile {
     /// Decode a project document while preserving the established on-disk JSON schema.
     pub fn from_json(json: &str) -> Result<Self, String> {
-        serde_json::from_str(json).map_err(|error| format!("Invalid Voodoo project JSON: {error}"))
+        let mut project: Self = serde_json::from_str(json)
+            .map_err(|error| format!("Invalid Voodoo project JSON: {error}"))?;
+        // Migrate the historical single camera path into the asset collection.
+        // Keep the legacy field populated as well so older editor/runtime builds
+        // can still read projects saved by newer versions.
+        if project.cinematic_paths.is_empty() && !project.cinematic_path.keyframes.is_empty() {
+            project.cinematic_paths.push(SavedCinematicPath::new(
+                1,
+                "Cinematic Path",
+                project.cinematic_path.clone(),
+            ));
+        }
+        Ok(project)
     }
 
     /// Encode a project document using the established on-disk JSON schema.
@@ -338,6 +397,7 @@ impl SavedProjectFile {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use voodoo_gltf::{AnimationChannel, AnimationValues};
 
     #[test]
     fn legacy_entity_json_remains_compatible() {
@@ -350,6 +410,39 @@ mod tests {
         let entity: SavedEntity = serde_json::from_str(json).expect("legacy entity should decode");
         assert!(entity.mesh_slots.is_empty());
         assert!(entity.material_asset.is_none());
+    }
+
+    #[test]
+    fn saved_animation_clip_round_trips_node_mapping_and_playback() {
+        let saved = SavedAnimationClip {
+            clip: AnimationClip {
+                name: "Walk".into(),
+                duration_sec: 1.25,
+                channels: vec![AnimationChannel {
+                    node_index: 0,
+                    timestamps: vec![0.0, 1.25],
+                    values: AnimationValues::Translations(vec![
+                        glam::Vec3::ZERO,
+                        glam::Vec3::X,
+                    ]),
+                }],
+            },
+            node_entity_indices: vec![Some(3), None],
+            looping: false,
+            speed: 1.5,
+            playing: false,
+        };
+
+        let json = serde_json::to_string(&saved).expect("serialize saved animation");
+        let decoded: SavedAnimationClip =
+            serde_json::from_str(&json).expect("deserialize saved animation");
+        assert_eq!(decoded.clip.name, "Walk");
+        assert!((decoded.clip.duration_sec - 1.25).abs() < f32::EPSILON);
+        assert_eq!(decoded.node_entity_indices, vec![Some(3), None]);
+        assert!(!decoded.looping);
+        assert!((decoded.speed - 1.5).abs() < f32::EPSILON);
+        assert!(!decoded.playing);
+        assert_eq!(decoded.clip.channels.len(), 1);
     }
 
     #[test]
