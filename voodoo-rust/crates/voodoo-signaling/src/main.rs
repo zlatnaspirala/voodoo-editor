@@ -402,25 +402,36 @@ async fn join_room(
         waiting.retain(|peer| peer.peer_id != peer_id);
         !waiting.is_empty()
     });
-    let peers = guard.rooms.entry(room.to_string()).or_default();
-    let existing: Vec<String> = peers.keys().cloned().collect();
+
+    // Snapshot room state before taking the mutable entry borrow. Keeping the
+    // peer-map borrow alive while reading the other state maps violates Rust's
+    // aliasing rules.
+    let existing: Vec<String> = guard.rooms
+        .get(room)
+        .map(|peers| peers.keys().cloned().collect())
+        .unwrap_or_default();
+    let existing_peer_txs: Vec<PeerTx> = guard.rooms
+        .get(room)
+        .map(|peers| peers.values().cloned().collect())
+        .unwrap_or_default();
+    let existing_owners: Vec<(u32, String)> = guard.object_owners.iter()
+        .filter_map(|((owner_room, slot), owner)| (owner_room == room).then_some((*slot, owner.clone())))
+        .collect();
+    let existing_entities: Vec<(u64, NetworkEntityRecord)> = guard.network_entities.iter()
+        .filter_map(|((entity_room, network_id), record)| (entity_room == room).then_some((*network_id, record.clone())))
+        .collect();
+
     log::info!(
         "Peer joining room peer={peer_id} room={room} existing_peers={}",
         existing.len()
     );
-    for peer_tx in peers.values() {
-        send_signal(peer_tx, &SignalMessage::PeerJoined { peer_id: peer_id.to_string() });
+    for peer_tx in existing_peer_txs {
+        send_signal(&peer_tx, &SignalMessage::PeerJoined { peer_id: peer_id.to_string() });
     }
     send_signal(tx, &SignalMessage::Welcome { peer_id: peer_id.to_string(), peers: existing });
-    let existing_owners: Vec<(u32, String)> = guard.object_owners.iter()
-        .filter_map(|((owner_room, slot), owner)| (owner_room == room).then_some((*slot, owner.clone())))
-        .collect();
     for (entity_slot, owner_peer) in existing_owners {
         send_signal(tx, &SignalMessage::ObjectOwner { entity_slot, peer_id: owner_peer });
     }
-    let existing_entities: Vec<(u64, NetworkEntityRecord)> = guard.network_entities.iter()
-        .filter_map(|((entity_room, network_id), record)| (entity_room == room).then_some((*network_id, record.clone())))
-        .collect();
     for (network_entity_id, record) in existing_entities {
         send_signal(tx, &SignalMessage::EntitySpawned {
             request_id: 0,
@@ -432,8 +443,11 @@ async fn join_room(
             scale: record.scale,
         });
     }
+
+    let peers = guard.rooms.entry(room.to_string()).or_default();
     peers.insert(peer_id.to_string(), tx.clone());
-    log::info!("Peer joined room peer={peer_id} room={room} room_size={}", peers.len());
+    let room_size = peers.len();
+    log::info!("Peer joined room peer={peer_id} room={room} room_size={room_size}");
     guard.peer_rooms.insert(peer_id.to_string(), room.to_string());
 }
 
