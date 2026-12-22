@@ -10,7 +10,15 @@ use tokio_tungstenite::{connect_async, tungstenite::{Message, http::Uri}};
 use std::net::IpAddr;
 
 #[derive(Debug, Clone)]
-pub enum NetworkEvent { Connected { peer_id: String }, Packet { peer_id: String, packet: ReplicationPacket }, ObjectOwner { entity_slot: u32, peer_id: String }, ObjectOwnerReleased { entity_slot: u32, peer_id: String } }
+pub enum NetworkEvent {
+    Connected { peer_id: String },
+    Packet { peer_id: String, packet: ReplicationPacket },
+    ObjectOwner { entity_slot: u32, peer_id: String },
+    ObjectOwnerReleased { entity_slot: u32, peer_id: String },
+    EntitySpawned { request_id: u64, network_entity_id: u64, owner_peer_id: String, prefab_key: String, position: [f32; 3], rotation: [f32; 4], scale: [f32; 3] },
+    EntityDespawned { network_entity_id: u64, owner_peer_id: String },
+    SpawnRejected { request_id: u64, reason: String },
+}
 pub trait NetTransport: Send + Sync {
     fn connect(&mut self, signaling_url: &str, room: &str);
     fn send_packet(&mut self, packet: &ReplicationPacket);
@@ -100,6 +108,7 @@ pub struct NetworkSession {
     local_peer_id: Option<String>,
     entity_owners: HashMap<u32, String>,
     requested_ownership: std::collections::HashSet<u32>,
+    next_spawn_request_id: u64,
     outbox: Vec<ReplicationPacket>,
     #[cfg(target_os = "emscripten")]
     recv_scratch: Vec<u8>,
@@ -211,6 +220,7 @@ impl NetworkSession {
             local_peer_id: None,
             entity_owners: HashMap::new(),
             requested_ownership: std::collections::HashSet::new(),
+            next_spawn_request_id: 1,
             outbox: Vec::new(),
             #[cfg(target_os = "emscripten")]
             recv_scratch: vec![0u8; 4096],
@@ -241,6 +251,47 @@ impl NetworkSession {
             unsafe { voodoo_rtc_send_signal(json.as_ptr(), json.len() as u32); }
         }
     }
+    /// Ask the signaling server to allocate a stable network ID and spawn a prefab
+    /// for every peer in the current room. The request ID only correlates the response.
+    pub fn request_spawn(
+        &mut self,
+        prefab_key: &str,
+        position: [f32; 3],
+        rotation: [f32; 4],
+        scale: [f32; 3],
+    ) -> Option<u64> {
+        let key = prefab_key.trim();
+        if !self.is_connected()
+            || key.is_empty()
+            || key.len() > 128
+            || !key.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+            || position.iter().chain(rotation.iter()).chain(scale.iter()).any(|v| !v.is_finite())
+            || rotation.iter().map(|v| v * v).sum::<f32>() < 1.0e-8
+        {
+            return None;
+        }
+        let request_id = self.next_spawn_request_id;
+        self.next_spawn_request_id = self.next_spawn_request_id.checked_add(1)?;
+        let message = SignalMessage::SpawnEntity {
+            request_id,
+            prefab_key: key.to_string(),
+            position,
+            rotation,
+            scale,
+        };
+        let json = serde_json::to_string(&message).ok()?;
+        #[cfg(not(target_os = "emscripten"))]
+        {
+            let tx = self.native_outbound.as_ref()?;
+            tx.try_send(json).ok()?;
+        }
+        #[cfg(target_os = "emscripten")]
+        unsafe {
+            voodoo_rtc_send_signal(json.as_ptr(), json.len() as u32);
+        }
+        Some(request_id)
+    }
+
     pub fn poll_events(&mut self) -> Vec<NetworkEvent> {
         #[cfg(target_os = "emscripten")]
         { loop {
@@ -257,7 +308,10 @@ impl NetworkSession {
                 NetworkEvent::Connected { peer_id } => self.local_peer_id = Some(peer_id.clone()),
                 NetworkEvent::ObjectOwner { entity_slot, peer_id } => { self.entity_owners.insert(*entity_slot, peer_id.clone()); self.requested_ownership.remove(entity_slot); }
                 NetworkEvent::ObjectOwnerReleased { entity_slot, peer_id } => { if self.entity_owners.get(entity_slot).is_some_and(|owner| owner == peer_id) { self.entity_owners.remove(entity_slot); } self.requested_ownership.remove(entity_slot); }
-                NetworkEvent::Packet { .. } => {}
+                NetworkEvent::Packet { .. }
+                | NetworkEvent::EntitySpawned { .. }
+                | NetworkEvent::EntityDespawned { .. }
+                | NetworkEvent::SpawnRejected { .. } => {}
             }
         }
         if self.local_peer_id.is_some() { let slots: Vec<u32> = self.tracked.keys().copied().collect(); for slot in slots { self.request_ownership(slot); } }
@@ -271,6 +325,9 @@ impl NetworkSession {
             SignalMessage::Packet { packet } => self.inbox.push(NetworkEvent::Packet { peer_id: String::new(), packet }),
             SignalMessage::ObjectOwner { entity_slot, peer_id } => self.inbox.push(NetworkEvent::ObjectOwner { entity_slot, peer_id }),
             SignalMessage::ObjectOwnerReleased { entity_slot, peer_id } => self.inbox.push(NetworkEvent::ObjectOwnerReleased { entity_slot, peer_id }),
+            SignalMessage::EntitySpawned { request_id, network_entity_id, owner_peer_id, prefab_key, position, rotation, scale } => self.inbox.push(NetworkEvent::EntitySpawned { request_id, network_entity_id, owner_peer_id, prefab_key, position, rotation, scale }),
+            SignalMessage::EntityDespawned { network_entity_id, owner_peer_id } => self.inbox.push(NetworkEvent::EntityDespawned { network_entity_id, owner_peer_id }),
+            SignalMessage::SpawnRejected { request_id, reason } => self.inbox.push(NetworkEvent::SpawnRejected { request_id, reason }),
             _ => {}
         }
     }
@@ -675,6 +732,15 @@ fn spawn_native_socket(
                             }
                             crate::protocol::SignalMessage::ObjectOwnerReleased { entity_slot, peer_id } => {
                                 if let Ok(mut queue) = inbox.lock() { queue.push_back(NetworkEvent::ObjectOwnerReleased { entity_slot, peer_id }); }
+                            }
+                            crate::protocol::SignalMessage::EntitySpawned { request_id, network_entity_id, owner_peer_id, prefab_key, position, rotation, scale } => {
+                                if let Ok(mut queue) = inbox.lock() { queue.push_back(NetworkEvent::EntitySpawned { request_id, network_entity_id, owner_peer_id, prefab_key, position, rotation, scale }); }
+                            }
+                            crate::protocol::SignalMessage::EntityDespawned { network_entity_id, owner_peer_id } => {
+                                if let Ok(mut queue) = inbox.lock() { queue.push_back(NetworkEvent::EntityDespawned { network_entity_id, owner_peer_id }); }
+                            }
+                            crate::protocol::SignalMessage::SpawnRejected { request_id, reason } => {
+                                if let Ok(mut queue) = inbox.lock() { queue.push_back(NetworkEvent::SpawnRejected { request_id, reason }); }
                             }
                             crate::protocol::SignalMessage::Error { message } => {
                                 log::warn!("Voodoo multiplayer server: {}", message);

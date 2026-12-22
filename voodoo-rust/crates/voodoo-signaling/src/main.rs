@@ -76,8 +76,20 @@ struct SignalingState {
     rooms: HashMap<String, HashMap<String, PeerTx>>,
     peer_rooms: HashMap<String, String>,
     queues: HashMap<String, VecDeque<QueuedPeer>>,
-    /// Server-issued ownership for network entity slots, scoped to a room.
+    /// Server-issued ownership for legacy scene slots, scoped to a room.
     object_owners: HashMap<(String, u32), String>,
+    /// Spawned entities use server-assigned stable IDs, never local scene slots.
+    network_entities: HashMap<(String, u64), NetworkEntityRecord>,
+    next_network_entity_id: u64,
+}
+
+#[derive(Debug, Clone)]
+struct NetworkEntityRecord {
+    owner_peer_id: String,
+    prefab_key: String,
+    position: [f32; 3],
+    rotation: [f32; 4],
+    scale: [f32; 3],
 }
 
 #[derive(Debug, Clone)]
@@ -338,6 +350,9 @@ async fn handle_peer(socket: WebSocket, state: Arc<RwLock<SignalingState>>) {
                 log::debug!("Peer left matchmaking queue peer={peer_id}");
                 remove_from_queues(&state, &peer_id).await;
             }
+            SignalMessage::SpawnEntity { request_id, prefab_key, position, rotation, scale } => {
+                spawn_network_entity(&state, &peer_id, request_id, prefab_key, position, rotation, scale).await;
+            }
             SignalMessage::ClaimObject { entity_slot } => { claim_object(&state, &peer_id, entity_slot).await; }
             SignalMessage::Packet { packet } => { relay_packet(&state, &peer_id, packet).await; }
             SignalMessage::PeerPacket { .. } => {
@@ -402,6 +417,20 @@ async fn join_room(
         .collect();
     for (entity_slot, owner_peer) in existing_owners {
         send_signal(tx, &SignalMessage::ObjectOwner { entity_slot, peer_id: owner_peer });
+    }
+    let existing_entities: Vec<(u64, NetworkEntityRecord)> = guard.network_entities.iter()
+        .filter_map(|((entity_room, network_id), record)| (entity_room == room).then_some((*network_id, record.clone())))
+        .collect();
+    for (network_entity_id, record) in existing_entities {
+        send_signal(tx, &SignalMessage::EntitySpawned {
+            request_id: 0,
+            network_entity_id,
+            owner_peer_id: record.owner_peer_id,
+            prefab_key: record.prefab_key,
+            position: record.position,
+            rotation: record.rotation,
+            scale: record.scale,
+        });
     }
     peers.insert(peer_id.to_string(), tx.clone());
     log::info!("Peer joined room peer={peer_id} room={room} room_size={}", peers.len());
@@ -486,6 +515,24 @@ async fn leave_room(state: &Arc<RwLock<RwLockState>>, peer_id: &str) {
     } else {
         false
     };
+    let released_entities: Vec<u64> = guard.network_entities.iter()
+        .filter_map(|((entity_room, network_id), record)| {
+            (entity_room == &room && record.owner_peer_id == peer_id).then_some(*network_id)
+        })
+        .collect();
+    for network_entity_id in released_entities {
+        guard.network_entities.remove(&(room.clone(), network_entity_id));
+        if let Some(peers) = guard.rooms.get(&room) {
+            let message = SignalMessage::EntityDespawned {
+                network_entity_id,
+                owner_peer_id: peer_id.to_string(),
+            };
+            if let Ok(json) = serde_json::to_string(&message) {
+                for tx in peers.values() { let _ = tx.try_send(Message::Text(json.clone().into())); }
+            }
+        }
+        log::info!("Despawned network entity owner={peer_id} room={room} network_entity_id={network_entity_id}");
+    }
     let released_slots: Vec<u32> = guard.object_owners
         .iter()
         .filter_map(|((owner_room, slot), owner)| {
@@ -508,6 +555,58 @@ async fn leave_room(state: &Arc<RwLock<RwLockState>>, peer_id: &str) {
         log::info!("Released network object owner peer={peer_id} room={room} entity_slot={slot}");
     }
     if room_empty { guard.rooms.remove(&room); }
+}
+
+async fn spawn_network_entity(
+    state: &Arc<RwLock<RwLockState>>,
+    requester: &str,
+    request_id: u64,
+    prefab_key: String,
+    position: [f32; 3],
+    rotation: [f32; 4],
+    scale: [f32; 3],
+) {
+    let mut guard = state.write().await;
+    let Some(room) = guard.peer_rooms.get(requester).cloned() else { return; };
+    let prefab_key = prefab_key.trim().to_string();
+    let valid_key = !prefab_key.is_empty()
+        && prefab_key.len() <= 128
+        && prefab_key.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'));
+    let finite_transform = position.iter().chain(rotation.iter()).chain(scale.iter()).all(|v| v.is_finite());
+    let valid_rotation = rotation.iter().map(|v| v * v).sum::<f32>() >= 1.0e-8;
+    if !valid_key || !finite_transform || !valid_rotation {
+        if let Some(tx) = guard.rooms.get(&room).and_then(|peers| peers.get(requester)) {
+            send_signal(tx, &SignalMessage::SpawnRejected { request_id, reason: "invalid prefab key or transform".into() });
+        }
+        return;
+    }
+    let Some(network_entity_id) = guard.next_network_entity_id.checked_add(1) else {
+        if let Some(tx) = guard.rooms.get(&room).and_then(|peers| peers.get(requester)) {
+            send_signal(tx, &SignalMessage::SpawnRejected { request_id, reason: "network entity ID space exhausted".into() });
+        }
+        return;
+    };
+    guard.next_network_entity_id = network_entity_id;
+    guard.network_entities.insert((room.clone(), network_entity_id), NetworkEntityRecord {
+        owner_peer_id: requester.to_string(),
+        prefab_key: prefab_key.clone(),
+        position,
+        rotation,
+        scale,
+    });
+    log::info!("Spawned network entity id={network_entity_id} owner={requester} room={room} prefab={prefab_key}");
+    let message = SignalMessage::EntitySpawned {
+        request_id,
+        network_entity_id,
+        owner_peer_id: requester.to_string(),
+        prefab_key,
+        position,
+        rotation,
+        scale,
+    };
+    if let (Some(peers), Ok(json)) = (guard.rooms.get(&room), serde_json::to_string(&message)) {
+        for tx in peers.values() { let _ = tx.try_send(Message::Text(json.clone().into())); }
+    }
 }
 
 async fn claim_object(state: &Arc<RwLock<RwLockState>>, requester: &str, entity_slot: u32) {
@@ -699,6 +798,50 @@ mod tests {
         ));
         assert_eq!(host.connected_peers(), 1);
         assert_eq!(client.connected_peers(), 1);
+    }
+
+    #[tokio::test]
+    async fn server_assigns_stable_network_entity_ids_and_broadcasts_spawns() {
+        let url = start_test_server().await;
+        let mut host = NetworkSession::new();
+        let mut client = NetworkSession::new();
+        host.connect(&url, "network-spawn-test");
+        client.connect(&url, "network-spawn-test");
+        wait_connected(&host).await;
+        wait_connected(&client).await;
+        wait_peer_count(&host, 1).await;
+        wait_peer_count(&client, 1).await;
+
+        let request_id = host.request_spawn(
+            "PlayerCapsule", [1.0, 2.0, 3.0], [0.0, 0.0, 0.0, 1.0], [1.0, 1.0, 1.0],
+        ).expect("connected client should submit a valid spawn request");
+
+        let (host_spawn, client_spawn) = tokio::time::timeout(std::time::Duration::from_secs(3), async {
+            let mut host_spawn = None;
+            let mut client_spawn = None;
+            loop {
+                for event in host.poll_events() {
+                    if let voodoo_net::NetworkEvent::EntitySpawned { request_id: received, network_entity_id, owner_peer_id, prefab_key, position, .. } = event {
+                        if received == request_id { host_spawn = Some((network_entity_id, owner_peer_id, prefab_key, position)); }
+                    }
+                }
+                for event in client.poll_events() {
+                    if let voodoo_net::NetworkEvent::EntitySpawned { network_entity_id, owner_peer_id, prefab_key, position, .. } = event {
+                        client_spawn = Some((network_entity_id, owner_peer_id, prefab_key, position));
+                    }
+                }
+                if host_spawn.is_some() && client_spawn.is_some() {
+                    break (host_spawn.unwrap(), client_spawn.unwrap());
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        }).await.expect("server should broadcast the spawn to every room peer");
+
+        assert!(host_spawn.0 > 0, "network IDs are allocated by the server");
+        assert_eq!(host_spawn, client_spawn, "all peers must observe identical spawn identity and data");
+        assert_eq!(host_spawn.1, host.local_peer_id().expect("host peer identity"));
+        assert_eq!(host_spawn.2, "PlayerCapsule");
+        assert_eq!(host_spawn.3, [1.0, 2.0, 3.0]);
     }
 
     #[tokio::test]
