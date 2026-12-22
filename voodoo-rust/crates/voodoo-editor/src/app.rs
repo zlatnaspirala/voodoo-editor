@@ -1125,6 +1125,7 @@ struct AppScriptHost<'a> {
     imported_asset_cache: &'a mut HashMap<String, CachedModelAsset>,
     mesh_hull_points: &'a mut HashMap<MeshId, Vec<[f32; 3]>>,
     mesh_buckets: &'a mut HashMap<MeshId, GeometryBucket>,
+    mesh_asset_refs: &'a mut HashMap<MeshId, SavedGeometryRef>,
     assets: &'a AssetRegistry,
     net: &'a mut NetworkSession,
     http_response: Arc<Mutex<HttpResponseState>>,
@@ -1251,6 +1252,12 @@ impl<'a> AppScriptHost<'a> {
         let Some(cached) = self.imported_asset_cache.get(&cache_key) else {
             return 0;
         };
+        for (mesh_index, mesh_id) in cached.mesh_ids.iter().enumerate() {
+            self.mesh_asset_refs.insert(*mesh_id, SavedGeometryRef {
+                asset: asset_path.replace('\\', "/"),
+                mesh_index: Some(mesh_index),
+            });
+        }
 
         let root_rot = Quat::from_euler(
             EulerRot::XYZ,
@@ -3601,6 +3608,7 @@ impl VoodooEditorApp {
             imported_asset_cache: &mut self.imported_asset_cache,
             mesh_hull_points: &mut self.mesh_hull_points,
             mesh_buckets: &mut self.mesh_buckets,
+            mesh_asset_refs: &mut self.mesh_asset_refs,
             assets: &self.assets,
             net: &mut self.net,
             http_response: Arc::clone(&self.http_response),
@@ -3662,6 +3670,7 @@ impl VoodooEditorApp {
             imported_asset_cache: &mut self.imported_asset_cache,
             mesh_hull_points: &mut self.mesh_hull_points,
             mesh_buckets: &mut self.mesh_buckets,
+            mesh_asset_refs: &mut self.mesh_asset_refs,
             assets: &self.assets,
             net: &mut self.net,
             http_response: Arc::clone(&self.http_response),
@@ -4518,6 +4527,7 @@ impl VoodooEditorApp {
                 imported_asset_cache: &mut self.imported_asset_cache,
                 mesh_hull_points: &mut self.mesh_hull_points,
                 mesh_buckets: &mut self.mesh_buckets,
+                mesh_asset_refs: &mut self.mesh_asset_refs,
                 assets: &self.assets,
                 net: &mut self.net,
                 http_response: Arc::clone(&self.http_response),
