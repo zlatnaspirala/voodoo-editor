@@ -8005,11 +8005,12 @@ impl VoodooEditorApp {
             let material = material_slots.first().and_then(|slot| slot.material.clone());
             let material_asset = material_slots.first().and_then(|slot| slot.material_asset.clone());
             let physics = self.entity_physics_desc.get(&eid).map(|desc| {
-                let (shape_kind, half_extents, radius) = match desc.shape {
-                    BodyShape::Sphere { radius } => (1, [radius; 3], radius),
-                    BodyShape::Box { half_extents } => (0, half_extents.to_array(), 0.75),
-                    BodyShape::Plane { half_extents } => (2, [half_extents.x, 0.0, half_extents.y], 0.0),
-                    _ => (0, [0.75; 3], 0.75),
+                let (shape_kind, half_extents, radius, mesh_vertices, mesh_indices) = match &desc.shape {
+                    BodyShape::Sphere { radius } => (1, [*radius; 3], *radius, Vec::new(), Vec::new()),
+                    BodyShape::Box { half_extents } => (0, half_extents.to_array(), 0.75, Vec::new(), Vec::new()),
+                    BodyShape::Plane { half_extents } => (2, [half_extents.x, 0.0, half_extents.y], 0.0, Vec::new(), Vec::new()),
+                    BodyShape::TriangleMesh { vertices, indices } => (4, [0.0; 3], 0.0, vertices.clone(), indices.clone()),
+                    BodyShape::ConvexHull { points, .. } => (0, [0.75; 3], 0.75, Vec::new(), Vec::new()),
                 };
                 let motion = match self.physics.motion_type(eid).unwrap_or(desc.motion) {
                     MotionType::Static => 0,
@@ -8017,12 +8018,8 @@ impl VoodooEditorApp {
                     MotionType::Dynamic => 2,
                 };
                 SavedPhysics {
-                    shape_kind,
-                    half_extents,
-                    radius,
-                    motion,
-                    mass: desc.mass,
-                    restitution: desc.restitution,
+                    shape_kind, half_extents, radius, mesh_vertices, mesh_indices,
+                    motion, mass: desc.mass, restitution: desc.restitution,
                 }
             });
             let parent_name = self
@@ -8408,10 +8405,17 @@ impl VoodooEditorApp {
                 }
             }
 
-            if let Some(sp) = se.physics {
+            if let Some(sp) = se.physics.as_ref() {
                 let shape = match sp.shape_kind {
                     1 => BodyShape::Sphere { radius: sp.radius },
                     2 => BodyShape::Plane { half_extents: Vec2::new(sp.half_extents[0], sp.half_extents[2]) },
+                    4 if !sp.mesh_vertices.is_empty() && sp.mesh_indices.len() >= 3 => BodyShape::TriangleMesh {
+                        vertices: sp.mesh_vertices.clone(), indices: sp.mesh_indices.clone(),
+                    },
+                    4 => {
+                        log::warn!("[ProjectLoad] Mesh collider on '{}' has no valid saved geometry; using box fallback", se.name);
+                        BodyShape::Box { half_extents: Vec3::from_array(sp.half_extents) }
+                    }
                     _ => BodyShape::Box { half_extents: Vec3::from_array(sp.half_extents) },
                 };
                 let motion = match sp.motion {
