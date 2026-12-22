@@ -89,13 +89,13 @@ See [`examples/README.md`](examples/README.md) for descriptions and Emscripten b
 ---
 
 <p align="center">
-  <img src="voodoo-rust/assets/icons/linux.webp" alt="Voodoo Rust" width="64" />
-  <img src="voodoo-rust/assets/icons/windows.png" alt="Voodoo Rust" width="64" />
-  <img src="voodoo-rust/assets/icons/macos.png" alt="Voodoo Rust" width="64" />
-  <img src="voodoo-rust/assets/icons/html5.png" alt="Voodoo Rust" width="64" />
-  <img src="voodoo-rust/assets/icons/ios.png" alt="Voodoo Rust" width="64" />
-  <img src="voodoo-rust/assets/icons/steamdeck.png" alt="Voodoo Rust" width="64" />
-  <img src="voodoo-rust/assets/icons/raspberrypi.png" alt="Voodoo Rust" width="64" />
+  <img src="assets/icons/linux.webp" alt="Voodoo Rust" width="64" />
+  <img src="assets/icons/windows.png" alt="Voodoo Rust" width="64" />
+  <img src="assets/icons/macos.png" alt="Voodoo Rust" width="64" />
+  <img src="assets/icons/html5.png" alt="Voodoo Rust" width="64" />
+  <img src="assets/icons/ios.png" alt="Voodoo Rust" width="64" />
+  <img src="assets/icons/steamdeck.png" alt="Voodoo Rust" width="64" />
+  <img src="assets/icons/raspberrypi.png" alt="Voodoo Rust" width="64" />
 </p>
 
 ---
