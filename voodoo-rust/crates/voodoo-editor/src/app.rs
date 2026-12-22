@@ -3302,6 +3302,8 @@ pub struct VoodooEditorApp {
     pending_asset_action: AssetsPanelAction,
     pub on_start_dispatched: bool,
     script_runtime_baseline: Option<Vec<EntityId>>,
+    /// Edit-mode local TRS and parent state captured before Play.
+    script_runtime_transform_baseline: Option<Vec<(EntityId, Option<EntityId>, Transform)>>,
     script_runtime_light_baseline: Option<Vec<LightId>>,
     script_runtime_probe_baseline: Option<Vec<ProbeId>>,
     pointer_pos: Option<egui::Pos2>,
@@ -4145,6 +4147,7 @@ impl VoodooEditorApp {
             pending_asset_action: AssetsPanelAction::None,
             on_start_dispatched: false,
             script_runtime_baseline: None,
+            script_runtime_transform_baseline: None,
             script_runtime_light_baseline: None,
             script_runtime_probe_baseline: None,
             pointer_pos: None,
@@ -6823,6 +6826,17 @@ impl VoodooEditorApp {
         if self.node_canvas.play_requested {
             self.node_canvas.play_requested = false;
             self.script_runtime_baseline = Some(self.scene.entities.keys().collect());
+            // Snapshot every existing entity's local TRS and parent before gameplay.
+            // Runtime physics/scripts may freely mutate these values until Stop.
+            self.script_runtime_transform_baseline = Some(
+                self.scene.entities.keys()
+                    .filter_map(|entity| {
+                        self.scene.transforms.local(entity).map(|transform| {
+                            (entity, self.scene.transforms.parent(entity), transform)
+                        })
+                    })
+                    .collect(),
+            );
             self.script_runtime_light_baseline = Some(self.scene.lights.keys().collect());
             self.script_runtime_probe_baseline = Some(self.scene.probes.keys().collect());
             self.script_vm = ScriptVm::new();
@@ -6854,6 +6868,37 @@ impl VoodooEditorApp {
                 self.imported_animations.retain(|(_, entities, _, _, _, _, _)| {
                     entities.iter().any(|entity| self.scene.entities.contains_key(*entity))
                 });
+            }
+            if let Some(baseline) = self.script_runtime_transform_baseline.take() {
+                // Restore hierarchy first, then local TRS, so parented objects return
+                // to the same edit-mode world transforms they had before Play.
+                for (entity, parent, _) in &baseline {
+                    if self.scene.entities.contains_key(*entity) {
+                        let valid_parent = parent.filter(|parent| self.scene.entities.contains_key(*parent));
+                        self.scene.set_parent(*entity, valid_parent);
+                    }
+                }
+                for (entity, _, transform) in &baseline {
+                    if self.scene.entities.contains_key(*entity) {
+                        self.scene.transforms.set_local(*entity, *transform);
+                    }
+                }
+                self.scene.transforms.propagate();
+
+                // Rebuild scaled colliders when necessary, teleport every surviving
+                // body to its restored world transform, and clear stale runtime velocity.
+                for (entity, _, _) in &baseline {
+                    if !self.scene.entities.contains_key(*entity) || !self.physics.has_body(*entity) {
+                        continue;
+                    }
+                    let Some(world) = self.scene.transforms.world(*entity) else { continue; };
+                    let (scale, rotation, translation) = world.to_scale_rotation_translation();
+                    self.physics.sync_body_transform(
+                        *entity,
+                        Transform { translation, rotation, scale },
+                    );
+                    self.physics.teleport_body(*entity, translation, rotation);
+                }
             }
             if let Some(baseline) = self.script_runtime_light_baseline.take() {
                 let baseline: std::collections::HashSet<LightId> = baseline.into_iter().collect();
