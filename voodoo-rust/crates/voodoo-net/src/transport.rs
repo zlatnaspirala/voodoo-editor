@@ -572,7 +572,7 @@ fn spawn_native_socket(
     url: String,
     room: Option<String>,
     matchmaking: Option<(String, String, u16)>,
-    inbox: Arc<Mutex<VecDeque<ReplicationPacket>>>,
+    inbox: Arc<Mutex<VecDeque<NetworkEvent>>>,
     connected: Arc<AtomicBool>,
     peers: Arc<AtomicUsize>,
     shutdown: Arc<AtomicBool>,
