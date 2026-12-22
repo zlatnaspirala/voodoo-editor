@@ -456,7 +456,7 @@ use winit::{application::ApplicationHandler,dpi::{LogicalSize,PhysicalPosition},
         let mut physics = PhysicsWorld::new(Vec3::new(0.0, -9.81, 0.0));
         let mut registered_bodies = 0usize;
         for saved in &doc.entities {
-            let Some(saved_physics) = saved.physics else { continue };
+            let Some(saved_physics) = saved.physics.as_ref() else { continue };
             let Some(&entity) = entities_by_name.get(&saved.name) else { continue };
             let Some(world_matrix) = scene.transforms.world(entity) else { continue };
             let (world_scale, world_rotation, world_translation) = world_matrix.to_scale_rotation_translation();
@@ -472,8 +472,12 @@ use winit::{application::ApplicationHandler,dpi::{LogicalSize,PhysicalPosition},
                         saved_physics.half_extents[2].max(0.01),
                     ),
                 },
+                4 if !saved_physics.mesh_vertices.is_empty() && saved_physics.mesh_indices.len() >= 3 => BodyShape::TriangleMesh {
+                    vertices: saved_physics.mesh_vertices.clone(),
+                    indices: saved_physics.mesh_indices.clone(),
+                },
                 kind => {
-                    log::warn!("[RuntimePhysics] Unsupported saved collider shape {kind} on '{}'; skipping", saved.name);
+                    log::warn!("[RuntimePhysics] Unsupported or invalid saved collider shape {kind} on '{}'; skipping", saved.name);
                     continue;
                 }
             };
