@@ -71,9 +71,8 @@ EM_JS(void, voodoo_js_rtc_connect, (const char* url_ptr, const char* room_ptr), 
         else if (msg.QueueStatus) {
             if (window.__voodooRtc) window.__voodooRtc.queuePosition = msg.QueueStatus.position;
         }
-        else if (msg.Packet) {
-            const bytes = new TextEncoder().encode(JSON.stringify(msg.Packet.packet));
-            inbox.push(bytes);
+        else if (msg.Packet || msg.PeerPacket || msg.ObjectOwner || msg.ObjectOwnerReleased || msg.Welcome) {
+            inbox.push(new TextEncoder().encode(JSON.stringify(msg)));
         }
         else if (msg.PeerJoined) {
             peerIds.add(msg.PeerJoined.peer_id);
@@ -141,6 +140,11 @@ void voodoo_rtc_connect(const char* url, const char* room) {
 void voodoo_rtc_broadcast(const uint8_t* data, uint32_t len) {
     voodoo_js_rtc_broadcast(data, len);
 }
+EM_JS(void, voodoo_js_rtc_send_signal, (const uint8_t* ptr, uint32_t len), {
+    if (!window.__voodooRtc || window.__voodooRtc.ws.readyState !== WebSocket.OPEN) return;
+    try { window.__voodooRtc.ws.send(new TextDecoder().decode(HEAPU8.slice(ptr, ptr + len))); } catch (_) {}
+});
+void voodoo_rtc_send_signal(const uint8_t* data, uint32_t len) { voodoo_js_rtc_send_signal(data, len); }
 
 int32_t voodoo_rtc_poll_packet(uint8_t* out_ptr, uint32_t max_len) {
     return voodoo_js_rtc_poll_packet(out_ptr, max_len);

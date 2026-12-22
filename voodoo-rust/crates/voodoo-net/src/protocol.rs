@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-pub const PROTOCOL_VERSION: u16 = 3;
+pub const PROTOCOL_VERSION: u16 = 4;
 pub const MAX_PACKET_BYTES: usize = 64 * 1024;
 
 /// Per-entity bitmask controlling which scene channels a networked entity emits automatically.
@@ -93,6 +93,8 @@ pub enum SignalMessage {
     /// Server-authenticated relay envelope. `peer_id` is assigned from the
     /// WebSocket connection and is never trusted from client input.
     PeerPacket { peer_id: String, packet: ReplicationPacket },
+    /// Request server ownership of a room-local entity slot.
+    ClaimObject { entity_slot: u32 },
     /// Server-issued ownership state for a room-local entity slot.
     ObjectOwner { entity_slot: u32, peer_id: String },
     /// Server notification that an entity slot no longer has an owner.

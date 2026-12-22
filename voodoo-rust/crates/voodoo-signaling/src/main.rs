@@ -338,9 +338,8 @@ async fn handle_peer(socket: WebSocket, state: Arc<RwLock<SignalingState>>) {
                 log::debug!("Peer left matchmaking queue peer={peer_id}");
                 remove_from_queues(&state, &peer_id).await;
             }
-            SignalMessage::Packet { packet } => {
-                relay_packet(&state, &peer_id, packet).await;
-            }
+            SignalMessage::ClaimObject { entity_slot } => { claim_object(&state, &peer_id, entity_slot).await; }
+            SignalMessage::Packet { packet } => { relay_packet(&state, &peer_id, packet).await; }
             SignalMessage::PeerPacket { .. } => {
                 // Never accept a client-supplied identity envelope.
                 log::warn!("Rejected client-supplied peer identity envelope peer={peer_id}");
@@ -505,6 +504,21 @@ async fn leave_room(state: &Arc<RwLock<RwLockState>>, peer_id: &str) {
     if room_empty { guard.rooms.remove(&room); }
 }
 
+async fn claim_object(state: &Arc<RwLock<RwLockState>>, requester: &str, entity_slot: u32) {
+    let mut guard = state.write().await;
+    let Some(room) = guard.peer_rooms.get(requester).cloned() else { return; };
+    let key = (room.clone(), entity_slot);
+    match guard.object_owners.get(&key) {
+        Some(owner) if owner != requester => { log::warn!("Rejected ownership claim peer={requester} room={room} entity_slot={entity_slot} owner={owner}"); return; }
+        Some(_) => return,
+        None => { guard.object_owners.insert(key, requester.to_string()); log::info!("Granted network object ownership peer={requester} room={room} entity_slot={entity_slot}"); }
+    }
+    let message = SignalMessage::ObjectOwner { entity_slot, peer_id: requester.to_string() };
+    if let (Some(peers), Ok(json)) = (guard.rooms.get(&room), serde_json::to_string(&message)) {
+        for tx in peers.values() { let _ = tx.try_send(Message::Text(json.clone().into())); }
+    }
+}
+
 async fn relay_packet(
     state: &Arc<RwLock<RwLockState>>,
     sender: &str,
@@ -531,25 +545,7 @@ async fn relay_packet(
             return;
         }
         Some(_) => {}
-        None => {
-            guard.object_owners.insert(owner_key, sender.to_string());
-            log::info!(
-                "Granted network object ownership peer={sender} room={room} entity_slot={entity_slot}"
-            );
-            // The server is the source of truth: every room member, including
-            // the owner, receives the same ownership decision.
-            let message = SignalMessage::ObjectOwner {
-                entity_slot,
-                peer_id: sender.to_string(),
-            };
-            if let Some(peers) = guard.rooms.get(&room) {
-                if let Ok(json) = serde_json::to_string(&message) {
-                    for tx in peers.values() {
-                        let _ = tx.try_send(Message::Text(json.clone().into()));
-                    }
-                }
-            }
-        }
+        None => { log::warn!("Rejected replication before ownership grant peer={sender} room={room} entity_slot={entity_slot}"); return; }
     }
     let Some(peers) = guard.rooms.get(&room) else { return; };
     let message = SignalMessage::PeerPacket {
@@ -663,6 +659,15 @@ mod tests {
         wait_peer_count(&host, 1).await;
         wait_peer_count(&client, 1).await;
 
+        host.request_ownership(17);
+        let granted = tokio::time::timeout(std::time::Duration::from_secs(3), async {
+            loop {
+                host.poll_events();
+                if host.owns_entity(17) { break; }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        }).await;
+        assert!(granted.is_ok(), "server should grant ownership to the first claimant");
         host.emit_position(17, [1.0, 2.0, 3.0]);
         let received = tokio::time::timeout(std::time::Duration::from_secs(3), async {
             loop {
