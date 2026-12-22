@@ -3,7 +3,7 @@ use crate::egui_rhi::EguiRhiRenderer;
 use crate::input::{ControllerKind, ControllerRuntime, EditorCameraState, KeyboardState};
 use crate::project::{
     ProjectState, SavedAnimationClip, SavedEntity, SavedMaterial, SavedPhysics, SavedPrimitiveKind, SavedProjectFile,
-    SavedRenderSettings, SavedMeshGeometry, SavedMeshMaterial, SavedMeshSlot, SavedGeometryRef, SavedCinematicPath, SubScriptData,
+    SavedRenderSettings, SavedMeshGeometry, SavedMeshMaterial, SavedMeshSlot, SavedGeometryRef, SavedCinematicPath, SavedNetworkSettings, SubScriptData,
 };
 use crate::ui::assets_panel::{AssetsPanelAction, AssetsPanelState};
 use crate::ui::game_ui::UiCanvasEditorExt;
