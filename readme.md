@@ -177,6 +177,7 @@ cargo run -p voodoo-signaling --release   # Multiplayer server on ws://0.0.0.0:9
    ```bash
    python3 -m http.server 8080 --directory target/wasm32-unknown-emscripten/wasm-release
    ```
+   Generally you can run any web server.
 4. Open in Chrome / Edge 121+ (or Chromium with `#enable-unsafe-webgpu` to test experimental WGSL `subgroups`).
 
 
