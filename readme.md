@@ -61,3 +61,13 @@ See **[Platform Testing & Contributors](test-contributors.md)** for the current 
 - **[Assets Guide](voodoo-rust/assets/README.md)** — supported asset formats and workflows.
 
 > **Project status:** Voodoo Rust is under active development (0.3 beta work in progress). Platform support and feature maturity vary by target; consult the build guide before planning a production release.
+
+
+## Screenshots
+
+>
+> <img src="./screenshots/package-toolchain-configuration.png" alt="Windows" width="360" />
+>
+>
+> <img src="./screenshots/activate-networking-in-gameplay-voodoo-editor.png" alt="Windows" width="360" />
+>

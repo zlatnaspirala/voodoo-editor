@@ -21,11 +21,11 @@
     ]
   },
   "metallic_factor": 1.0,
-  "roughness_factor": 1.0,
+  "roughness_factor": 0.75,
   "base_color_factor": [
-    1.0,
-    1.0,
-    1.0,
+    0.0071944077,
+    0.0071944077,
+    0.0071944077,
     1.0
   ],
   "emissive_factor": [
