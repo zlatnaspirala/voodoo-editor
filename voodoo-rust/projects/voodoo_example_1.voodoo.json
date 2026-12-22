@@ -74,8 +74,8 @@
       }
     }
   ],
-  "camera_yaw": 167.85423,
-  "camera_pitch": 1.42,
+  "camera_yaw": 167.50417,
+  "camera_pitch": -1.3099998,
   "camera_dist": 39.599987,
   "camera_target": [
     0.0,
@@ -2195,100 +2195,14 @@
       "primitive": "Empty",
       "water": null,
       "light": null,
-      "material": {
-        "textures": {
-          "base_color": null,
-          "normal": null,
-          "roughness": null,
-          "metallic": null,
-          "ao": null,
-          "orm": null,
-          "displacement": null,
-          "normal_map_type": "OpenGL",
-          "uv_scale": [
-            0.0,
-            0.0
-          ],
-          "uv_offset": [
-            0.0,
-            0.0
-          ]
-        },
-        "base_color": [
-          0.95,
-          0.78,
-          0.28,
-          1.0
-        ],
-        "metallic": 0.85,
-        "roughness": 0.22,
-        "emissive": [
-          0.0,
-          0.0,
-          0.0
-        ]
-      },
+      "material": null,
       "material_asset": null,
-      "material_slots": [
-        {
-          "slot_index": 0,
-          "material": {
-            "textures": {
-              "base_color": null,
-              "normal": null,
-              "roughness": null,
-              "metallic": null,
-              "ao": null,
-              "orm": null,
-              "displacement": null,
-              "normal_map_type": "OpenGL",
-              "uv_scale": [
-                0.0,
-                0.0
-              ],
-              "uv_offset": [
-                0.0,
-                0.0
-              ]
-            },
-            "base_color": [
-              0.95,
-              0.78,
-              0.28,
-              1.0
-            ],
-            "metallic": 0.85,
-            "roughness": 0.22,
-            "emissive": [
-              0.0,
-              0.0,
-              0.0
-            ]
-          },
-          "material_asset": null
-        }
-      ],
+      "material_slots": [],
       "mesh_slots": [],
       "physics": null,
       "soft_body": null,
-      "vertex_anim": {
-        "mode": "None",
-        "speed": 2.0,
-        "amplitude": 0.25,
-        "frequency": 2.5,
-        "morph_weight": 0.0,
-        "morph_base_vertex": -1
-      },
-      "sprite": {
-        "enabled": false,
-        "cols": 8,
-        "rows": 4,
-        "start_frame": 0,
-        "frame_count": 1,
-        "fps": 10.0,
-        "flip_x": false,
-        "billboard_y": false
-      },
+      "vertex_anim": null,
+      "sprite": null,
       "parent_name": null,
       "sub_script": null
     }
