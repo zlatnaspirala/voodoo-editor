@@ -494,7 +494,6 @@ async fn relay_packet(
 ) {
     let mut guard = state.write().await;
     let Some(room) = guard.peer_rooms.get(sender).cloned() else { return; };
-    let Some(peers) = guard.rooms.get(&room) else { return; };
     let entity_slot = match &packet {
         voodoo_net::ReplicationPacket::TransformSnapshot { entity_slot, .. }
         | voodoo_net::ReplicationPacket::PositionSync { entity_slot, .. }
