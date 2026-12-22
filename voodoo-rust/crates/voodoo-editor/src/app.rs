@@ -7992,6 +7992,7 @@ impl VoodooEditorApp {
                     Some(SavedMeshSlot {
                         slot_index,
                         geometry_index,
+                        geometry_asset: None,
                         material,
                         material_asset: self.hierarchy.material_assets.get(&(eid, instance.material)).cloned(),
                         vertex_anim: Some(instance.vertex_anim),
@@ -8018,7 +8019,7 @@ impl VoodooEditorApp {
                     MotionType::Dynamic => 2,
                 };
                 SavedPhysics {
-                    shape_kind, half_extents, radius, mesh_vertices, mesh_indices,
+                    shape_kind, half_extents, radius, mesh_asset: None, mesh_vertices, mesh_indices,
                     motion, mass: desc.mass, restitution: desc.restitution,
                 }
             });
