@@ -713,6 +713,15 @@ mod tests {
         wait_peer_count(&first, 1).await;
         wait_peer_count(&second, 1).await;
 
+        first.request_ownership(3);
+        let granted = tokio::time::timeout(std::time::Duration::from_secs(3), async {
+            loop {
+                first.poll_events();
+                if first.owns_entity(3) { break; }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        }).await;
+        assert!(granted.is_ok(), "matchmaking peer should receive ownership grant");
         first.emit_position(3, [4.0, 5.0, 6.0]);
         let received = tokio::time::timeout(std::time::Duration::from_secs(3), async {
             loop {
