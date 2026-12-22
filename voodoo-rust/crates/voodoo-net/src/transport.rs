@@ -727,6 +727,9 @@ impl NetworkSession {
         self.signaling_url = server_url.to_string();
         self.room.clear();
         self.connected = false;
+        self.local_peer_id = None;
+        self.entity_owners.clear();
+        self.requested_ownership.clear();
         #[cfg(target_os = "emscripten")]
         if let (Ok(url), Ok(q), Ok(r)) = (
             std::ffi::CString::new(server_url),
@@ -768,6 +771,9 @@ impl NetworkSession {
     pub fn disconnect(&mut self) {
         self.stop_native();
         self.connected = false;
+        self.local_peer_id = None;
+        self.entity_owners.clear();
+        self.requested_ownership.clear();
         log::info!("Voodoo network disconnect requested");
         #[cfg(target_os = "emscripten")]
         log::warn!("Browser WebRTC disconnect is not implemented by the current JS bridge");
@@ -782,6 +788,9 @@ impl NetTransport for NetworkSession {
         self.signaling_url = signaling_url.to_string();
         self.room = room.to_string();
         self.connected = false;
+        self.local_peer_id = None;
+        self.entity_owners.clear();
+        self.requested_ownership.clear();
         #[cfg(target_os = "emscripten")]
         if let (Ok(u), Ok(r)) = (
             std::ffi::CString::new(signaling_url),
