@@ -3793,6 +3793,41 @@ impl VoodooEditorApp {
         }
     }
 
+    /// Launch the newest packaged Windows runtime as a second local multiplayer client.
+    /// Missing packages/windows executables are intentionally a silent no-op.
+    fn run_standalone_client(&mut self) {
+        #[cfg(windows)]
+        {
+            let package_dir = package_workspace_root().join("packages").join("windows");
+            let newest_exe = std::fs::read_dir(&package_dir)
+                .ok()
+                .into_iter()
+                .flatten()
+                .filter_map(Result::ok)
+                .filter_map(|entry| {
+                    let path = entry.path();
+                    let is_exe = path.is_file()
+                        && path.extension()
+                            .and_then(|extension| extension.to_str())
+                            .map(|extension| extension.eq_ignore_ascii_case("exe"))
+                            .unwrap_or(false);
+                    if !is_exe {
+                        return None;
+                    }
+                    let modified = entry.metadata().ok()?.modified().ok()?;
+                    Some((modified, path))
+                })
+                .max_by_key(|(modified, _)| *modified)
+                .map(|(_, path)| path);
+
+            if let Some(executable) = newest_exe {
+                let _ = Command::new(&executable)
+                    .current_dir(&package_dir)
+                    .spawn();
+            }
+        }
+    }
+
     fn start_dedicated_server(&mut self) {
         if self.dedicated_server.is_some() {
             return;
@@ -5196,6 +5231,10 @@ impl VoodooEditorApp {
                             egui::Button::new("■ Stop Dedicated Server"),
                         ).clicked() {
                             self.stop_dedicated_server();
+                            ui.close_menu();
+                        }
+                        if ui.button("▶ Run Standalone Client").clicked() {
+                            self.run_standalone_client();
                             ui.close_menu();
                         }
                         ui.separator();
