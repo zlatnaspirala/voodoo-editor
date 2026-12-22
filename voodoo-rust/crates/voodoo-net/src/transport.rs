@@ -696,6 +696,9 @@ impl NetworkSession {
             self.native_outbound.take();
             self.native_connected.store(false, Ordering::Release);
             self.native_peers.store(0, Ordering::Relaxed);
+            // Each socket worker owns its own cancellation token. Never reset a token
+            // that an older reconnect loop may still be polling.
+            self.native_shutdown = Arc::new(AtomicBool::new(false));
         }
     }
 
