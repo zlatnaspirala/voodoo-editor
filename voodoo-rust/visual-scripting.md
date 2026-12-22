@@ -69,7 +69,7 @@ canvas itself. The shared runtime can load project data and execute scripts
 without depending on the Editor UI.
 
 For a practical starting point, explore the
-[`06_visual_script_multiplayer` example](examples/06_visual_script_multiplayer)
+[`06_visual_script_multiplayer.rs` example](examples/06_visual_script_multiplayer.rs)
 and the [examples guide](examples/README.md).
 
 ---
