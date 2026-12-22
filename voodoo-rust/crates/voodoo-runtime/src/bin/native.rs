@@ -1065,6 +1065,15 @@ use winit::{application::ApplicationHandler,dpi::{LogicalSize,PhysicalPosition},
             self.net.connect(url, room);
         }
 
+        fn net_connect_matchmaking(&mut self, url: &str, queue: &str, region: &str, max_players: u16) {
+            log::info!("[RuntimeNet] Connect requested: url={url}, mode=matchmaking, queue={queue}, region={region}, max_players={max_players}");
+            self.net.connect_matchmaking(url, queue, region, max_players);
+        }
+
+        fn net_disconnect(&mut self) {
+            self.net.disconnect();
+        }
+
         fn net_get_peers(&self) -> (usize, bool) {
             (self.net.connected_peers(), self.net.is_connected())
         }

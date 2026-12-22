@@ -100,6 +100,8 @@ pub struct NetworkSession {
     #[cfg(not(target_os = "emscripten"))]
     native_outbound: Option<mpsc::SyncSender<String>>,
     #[cfg(not(target_os = "emscripten"))]
+    native_shutdown: Arc<AtomicBool>,
+    #[cfg(not(target_os = "emscripten"))]
     native_inbox: Arc<Mutex<VecDeque<ReplicationPacket>>>,
     #[cfg(not(target_os = "emscripten"))]
     native_connected: Arc<AtomicBool>,
@@ -205,6 +207,8 @@ impl NetworkSession {
             recv_scratch: vec![0u8; 4096],
             #[cfg(not(target_os = "emscripten"))]
             native_outbound: None,
+            #[cfg(not(target_os = "emscripten"))]
+            native_shutdown: Arc::new(AtomicBool::new(false)),
             #[cfg(not(target_os = "emscripten"))]
             native_inbox: Arc::new(Mutex::new(VecDeque::new())),
             #[cfg(not(target_os = "emscripten"))]
@@ -518,6 +522,7 @@ fn spawn_native_socket(
     inbox: Arc<Mutex<VecDeque<ReplicationPacket>>>,
     connected: Arc<AtomicBool>,
     peers: Arc<AtomicUsize>,
+    shutdown: Arc<AtomicBool>,
 ) -> mpsc::SyncSender<String> {
     let (out_tx, out_rx) = mpsc::sync_channel::<String>(1024);
     thread::spawn(move || {
@@ -535,13 +540,28 @@ fn spawn_native_socket(
         };
         let Ok(join_json) = serde_json::to_string(&join) else { return; };
         runtime.block_on(async move {
+          async fn wait_for_shutdown(shutdown: Arc<AtomicBool>) {
+              loop {
+                  if shutdown.load(Ordering::Acquire) { return; }
+                  tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+              }
+          }
           let mut retry = std::time::Duration::from_millis(500);
           loop {
-            let (socket, _) = match connect_async(url.as_str()).await {
+            if shutdown.load(Ordering::Acquire) { return; }
+            let connect_result = tokio::select! {
+                result = connect_async(url.as_str()) => Some(result),
+                _ = wait_for_shutdown(Arc::clone(&shutdown)) => None,
+            };
+            let Some(connect_result) = connect_result else { return; };
+            let (socket, _) = match connect_result {
                 Ok(result) => { log::info!("Voodoo WebSocket transport connected"); retry = std::time::Duration::from_millis(500); result },
                 Err(error) => {
                     log::warn!("Voodoo WebSocket connection failed; retrying: {}", error);
-                    tokio::time::sleep(retry).await;
+                    tokio::select! {
+                        _ = tokio::time::sleep(retry) => {},
+                        _ = wait_for_shutdown(Arc::clone(&shutdown)) => return,
+                    }
                     retry = (retry * 2).min(std::time::Duration::from_secs(15));
                     continue;
                 }
@@ -600,6 +620,12 @@ fn spawn_native_socket(
                             _ => {}
                         }
                     }
+                    _ = wait_for_shutdown(Arc::clone(&shutdown)) => {
+                        connected.store(false, Ordering::Release);
+                        peers.store(0, Ordering::Relaxed);
+                        let _ = writer.close().await;
+                        return;
+                    }
                     _ = poll.tick() => {
                         loop {
                             let json = match out_rx.try_recv() {
@@ -620,7 +646,10 @@ fn spawn_native_socket(
             }
             connected.store(false, Ordering::Release);
             peers.store(0, Ordering::Relaxed);
-            tokio::time::sleep(retry).await;
+            tokio::select! {
+                _ = tokio::time::sleep(retry) => {},
+                _ = wait_for_shutdown(Arc::clone(&shutdown)) => return,
+            }
             retry = (retry * 2).min(std::time::Duration::from_secs(15));
           }
         });
@@ -631,6 +660,7 @@ fn spawn_native_socket(
 impl NetworkSession {
     /// Connects to the server and asks it to place this client into a compatible room.
     pub fn connect_matchmaking(&mut self, server_url: &str, queue: &str, region: &str, max_players: u16) {
+        self.stop_native();
         if !signaling_url_is_allowed(server_url) { log::error!("Signaling URL must use wss:// outside localhost"); return; }
         self.signaling_url = server_url.to_string();
         self.room.clear();
@@ -645,20 +675,43 @@ impl NetworkSession {
         }
         #[cfg(not(target_os = "emscripten"))]
         {
+            self.native_shutdown.store(false, Ordering::Release);
             self.native_connected.store(false, Ordering::Release);
             self.native_peers.store(0, Ordering::Relaxed);
             self.native_outbound = Some(spawn_native_socket(
                 server_url.to_string(), None,
                 Some((queue.to_string(), region.to_string(), max_players.max(2))),
                 Arc::clone(&self.native_inbox), Arc::clone(&self.native_connected),
-                Arc::clone(&self.native_peers),
+                Arc::clone(&self.native_peers), Arc::clone(&self.native_shutdown),
             ));
         }
     }
 }
 
+impl NetworkSession {
+    fn stop_native(&mut self) {
+        #[cfg(not(target_os = "emscripten"))]
+        {
+            self.native_shutdown.store(true, Ordering::Release);
+            self.native_outbound.take();
+            self.native_connected.store(false, Ordering::Release);
+            self.native_peers.store(0, Ordering::Relaxed);
+        }
+    }
+
+    /// Stops the active transport and prevents the native reconnect loop from restarting.
+    pub fn disconnect(&mut self) {
+        self.stop_native();
+        self.connected = false;
+        log::info!("Voodoo network disconnect requested");
+        #[cfg(target_os = "emscripten")]
+        log::warn!("Browser WebRTC disconnect is not implemented by the current JS bridge");
+    }
+}
+
 impl NetTransport for NetworkSession {
     fn connect(&mut self, signaling_url: &str, room: &str) {
+        self.stop_native();
         if !signaling_url_is_allowed(signaling_url) { log::error!("Signaling URL must use wss:// outside localhost"); return; }
         log::info!("Connecting to signaling server {} (room {})", signaling_url, room);
         self.signaling_url = signaling_url.to_string();
@@ -673,12 +726,13 @@ impl NetTransport for NetworkSession {
         }
         #[cfg(not(target_os = "emscripten"))]
         {
+            self.native_shutdown.store(false, Ordering::Release);
             self.native_connected.store(false, Ordering::Release);
             self.native_peers.store(0, Ordering::Relaxed);
             self.native_outbound = Some(spawn_native_socket(
                 signaling_url.to_string(), Some(room.to_string()), None,
                 Arc::clone(&self.native_inbox), Arc::clone(&self.native_connected),
-                Arc::clone(&self.native_peers),
+                Arc::clone(&self.native_peers), Arc::clone(&self.native_shutdown),
             ));
         }
     }
