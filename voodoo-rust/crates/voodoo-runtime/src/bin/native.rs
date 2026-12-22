@@ -1176,6 +1176,19 @@ fn frame(s:&mut RuntimeState,dt:f32){
       }
      }
     }
+    NetworkEvent::EntitySpawned { request_id, network_entity_id, owner_peer_id, prefab_key, .. } => {
+     log::info!(
+      "[RuntimeNet] Entity spawn received but runtime prefab instantiation is not wired yet: network_entity_id={network_entity_id}, owner_peer_id={owner_peer_id}, prefab_key={prefab_key}, request_id={request_id}"
+     );
+    }
+    NetworkEvent::EntityDespawned { network_entity_id, owner_peer_id } => {
+     log::info!(
+      "[RuntimeNet] Entity despawn received but runtime scene cleanup is not wired yet: network_entity_id={network_entity_id}, owner_peer_id={owner_peer_id}"
+     );
+    }
+    NetworkEvent::SpawnRejected { request_id, reason } => {
+     log::warn!("[RuntimeNet] Entity spawn rejected: request_id={request_id}, reason={reason}");
+    }
     NetworkEvent::ObjectOwnerReleased { .. } | NetworkEvent::Connected { .. } => {}
    }
   }
