@@ -1096,6 +1096,17 @@ fn run_platform_package_build(
     }
 }
 
+fn asset_reference_path(raw: &str) -> String {
+    let normalized = raw.trim().replace('\\', "/");
+    normalized
+        .strip_prefix("./assets/")
+        .or_else(|| normalized.strip_prefix("/assets/"))
+        .or_else(|| normalized.strip_prefix("assets/"))
+        .or_else(|| normalized.strip_prefix("./"))
+        .unwrap_or(&normalized)
+        .to_string()
+}
+
 fn decode_model_bytes(asset_path: &str, bytes: &[u8]) -> Result<SceneImport, GltfError> {
     let lower = asset_path.trim().to_ascii_lowercase();
     if lower.ends_with(".obj") {
@@ -1254,7 +1265,7 @@ impl<'a> AppScriptHost<'a> {
         };
         for (mesh_index, mesh_id) in cached.mesh_ids.iter().enumerate() {
             self.mesh_asset_refs.insert(*mesh_id, SavedGeometryRef {
-                asset: asset_path.replace('\\', "/"),
+                asset: asset_reference_path(asset_path),
                 mesh_index: Some(mesh_index),
             });
         }
@@ -7771,7 +7782,7 @@ impl VoodooEditorApp {
         if let Some(cached) = self.imported_asset_cache.get(&cache_key) {
             for (mesh_index, mesh_id) in cached.mesh_ids.iter().enumerate() {
                 self.mesh_asset_refs.insert(*mesh_id, SavedGeometryRef {
-                    asset: rel_path.replace('\\', "/"),
+                    asset: asset_reference_path(rel_path),
                     mesh_index: Some(mesh_index),
                 });
             }
