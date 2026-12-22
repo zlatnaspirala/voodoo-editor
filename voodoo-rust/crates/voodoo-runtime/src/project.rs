@@ -179,12 +179,17 @@ pub struct SavedMeshSlot {
     pub visible: bool,
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SavedPhysics {
-    /// 0 = Box, 1 = Sphere, 2 = finite Plane
+    /// 0 = Box, 1 = Sphere, 2 = finite Plane, 4 = static triangle mesh
     pub shape_kind: u8,
     pub half_extents: [f32; 3],
     pub radius: f32,
+    /// Triangle-mesh vertices and indices in collider-local space.
+    #[serde(default)]
+    pub mesh_vertices: Vec<[f32; 3]>,
+    #[serde(default)]
+    pub mesh_indices: Vec<u32>,
     /// 0 = Static, 1 = Kinematic, 2 = Dynamic
     pub motion: u8,
     pub mass: f32,
