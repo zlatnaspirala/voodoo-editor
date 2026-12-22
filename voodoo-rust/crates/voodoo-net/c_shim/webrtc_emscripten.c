@@ -64,11 +64,13 @@ EM_JS(void, voodoo_js_rtc_connect, (const char* url_ptr, const char* room_ptr), 
             myId = msg.Welcome.peer_id;
             if (window.__voodooRtc) window.__voodooRtc.myId = myId;
             for (const id of (msg.Welcome.peers || [])) peerIds.add(id);
+            inbox.push(new TextEncoder().encode(JSON.stringify(msg)));
         }
         else if (msg.MatchFound) {
             myId = msg.MatchFound.peer_id || "";
             if (window.__voodooRtc) window.__voodooRtc.myId = myId;
             for (const id of (msg.MatchFound.peers || [])) peerIds.add(id);
+            inbox.push(new TextEncoder().encode(JSON.stringify(msg)));
         }
         else if (msg.QueueStatus) {
             if (window.__voodooRtc) window.__voodooRtc.queuePosition = msg.QueueStatus.position;
