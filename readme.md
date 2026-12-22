@@ -66,8 +66,13 @@ See **[Platform Testing & Contributors](test-contributors.md)** for the current 
 ## Screenshots
 
 >
-> <img src="./screenshots/package-toolchain-configuration.png" alt="Windows" width="360" />
+> <img src="./screenshots/package-toolchain-configuration.png" alt="Windows" />
 >
+> <img src="./screenshots/activate-networking-in-gameplay-voodoo-editor.png" alt="Windows" />
 >
-> <img src="./screenshots/activate-networking-in-gameplay-voodoo-editor.png" alt="Windows" width="360" />
+> <img src="./screenshots/built-windows-target-exe.png" alt="Windows" />
+>
+> <img src="./screenshots/hot-to-use-ui-in-voodoo-editor.png" alt="Windows" />
+>
+>  <img src="./screenshots/starting-dedicated-server-from-editor.png" alt="Windows" />
 >
