@@ -44,6 +44,14 @@ Create scenes, work with 3D assets, build gameplay logic, and connect players.
 Voodoo Rust brings the editor, runtime, rendering, physics, and networking
 together in one evolving project.
 
+## Platform Testing & Contributors
+
+Voodoo Rust is tested across real operating systems and hardware—not just build pipelines. The Windows Editor, Windows Runtime, and Web/HTML5 target have been built and run successfully by the project maintainer. Linux, macOS, Raspberry Pi, Android, iOS, and additional targets still need community testing.
+
+**Every contributor who provides useful platform testing will be credited in the project README.**
+
+See **[Platform Testing & Contributors](test-contributors.md)** for the current testing matrix and instructions on how to participate.
+
 ## Explore Voodoo Rust
 
 - **[Dedicated Multiplayer Server](voodoo-rust/dedicated-server.md)** — host rooms, matchmaking, and packet relay.
