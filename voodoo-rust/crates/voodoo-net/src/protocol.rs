@@ -95,8 +95,6 @@ pub enum SignalMessage {
     PeerPacket { peer_id: String, packet: ReplicationPacket },
     /// Request server ownership of a room-local entity slot.
     ClaimObject { entity_slot: u32 },
-    /// Request server ownership of a room-local entity slot.
-    ClaimObject { entity_slot: u32 },
     /// Server-issued ownership state for a room-local entity slot.
     ObjectOwner { entity_slot: u32, peer_id: String },
     /// Server notification that an entity slot no longer has an owner.

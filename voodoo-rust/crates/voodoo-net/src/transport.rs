@@ -266,6 +266,7 @@ impl NetworkSession {
     fn handle_signal(&mut self, message: SignalMessage) {
         match message {
             SignalMessage::Welcome { peer_id, .. } => self.inbox.push(NetworkEvent::Connected { peer_id }),
+            SignalMessage::MatchFound { peer_id, .. } => self.inbox.push(NetworkEvent::Connected { peer_id }),
             SignalMessage::PeerPacket { peer_id, packet } => self.inbox.push(NetworkEvent::Packet { peer_id, packet }),
             SignalMessage::Packet { packet } => self.inbox.push(NetworkEvent::Packet { peer_id: String::new(), packet }),
             SignalMessage::ObjectOwner { entity_slot, peer_id } => self.inbox.push(NetworkEvent::ObjectOwner { entity_slot, peer_id }),
