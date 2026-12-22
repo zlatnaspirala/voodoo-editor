@@ -397,6 +397,12 @@ async fn join_room(
         send_signal(peer_tx, &SignalMessage::PeerJoined { peer_id: peer_id.to_string() });
     }
     send_signal(tx, &SignalMessage::Welcome { peer_id: peer_id.to_string(), peers: existing });
+    let existing_owners: Vec<(u32, String)> = guard.object_owners.iter()
+        .filter_map(|((owner_room, slot), owner)| (owner_room == room).then_some((*slot, owner.clone())))
+        .collect();
+    for (entity_slot, owner_peer) in existing_owners {
+        send_signal(tx, &SignalMessage::ObjectOwner { entity_slot, peer_id: owner_peer });
+    }
     peers.insert(peer_id.to_string(), tx.clone());
     log::info!("Peer joined room peer={peer_id} room={room} room_size={}", peers.len());
     guard.peer_rooms.insert(peer_id.to_string(), room.to_string());
@@ -449,7 +455,7 @@ async fn enqueue_match(
         }
         for peer in &group {
             let others = peer_ids.iter().filter(|id| *id != &peer.peer_id).cloned().collect();
-            send_signal(&peer.tx, &SignalMessage::MatchFound { room: room.clone(), peers: others });
+            send_signal(&peer.tx, &SignalMessage::MatchFound { peer_id: peer.peer_id.clone(), room: room.clone(), peers: others });
         }
         guard.rooms.insert(room, room_peers);
     }
@@ -659,6 +665,15 @@ mod tests {
         wait_peer_count(&host, 1).await;
         wait_peer_count(&client, 1).await;
 
+        host.request_ownership(17);
+        let granted = tokio::time::timeout(std::time::Duration::from_secs(3), async {
+            loop {
+                host.poll_events();
+                if host.owns_entity(17) { break; }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        }).await;
+        assert!(granted.is_ok(), "server should grant ownership to the first claimant");
         host.request_ownership(17);
         let granted = tokio::time::timeout(std::time::Duration::from_secs(3), async {
             loop {

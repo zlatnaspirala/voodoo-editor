@@ -233,7 +233,7 @@ impl NetworkSession {
     pub fn entity_owner(&self, slot: u32) -> Option<&str> { self.entity_owners.get(&slot).map(String::as_str) }
     pub fn owns_entity(&self, slot: u32) -> bool { self.local_peer_id.as_ref().is_some_and(|peer| self.entity_owners.get(&slot) == Some(peer)) }
     pub fn request_ownership(&mut self, slot: u32) {
-        if self.owns_entity(slot) || !self.requested_ownership.insert(slot) { return; }
+        if self.entity_owners.contains_key(&slot) || !self.requested_ownership.insert(slot) { return; }
         if let Ok(json) = serde_json::to_string(&SignalMessage::ClaimObject { entity_slot: slot }) {
             #[cfg(not(target_os = "emscripten"))]
             if self.native_connected.load(Ordering::Acquire) { if let Some(tx) = &self.native_outbound { let _ = tx.try_send(json); } }
@@ -649,8 +649,9 @@ fn spawn_native_socket(
                                 peers.store(current.len(), Ordering::Relaxed);
                                 connected.store(true, Ordering::Release);
                             }
-                            crate::protocol::SignalMessage::MatchFound { peers: current, .. } => {
-                                log::info!("Signaling matchmaking found a session with {} peer(s)", current.len());
+                            crate::protocol::SignalMessage::MatchFound { peer_id, peers: current, .. } => {
+                                log::info!("Signaling matchmaking joined as peer={peer_id} with {} peer(s)", current.len());
+                                if let Ok(mut queue) = inbox.lock() { queue.push_back(NetworkEvent::Connected { peer_id }); }
                                 peers.store(current.len(), Ordering::Relaxed);
                                 connected.store(true, Ordering::Release);
                             }
