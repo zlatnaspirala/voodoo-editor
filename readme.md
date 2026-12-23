@@ -1,4 +1,5 @@
-# Voodoo Rust
+# Voodoo Rust Editor
+> beta version
 
 <p align="center">
   <img src="voodoo-rust/assets/Voodoo Rust Skull Emblem.png" alt="Voodoo Rust" width="440" />
