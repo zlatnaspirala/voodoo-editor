@@ -732,8 +732,8 @@
       "active": true,
       "transform": {
         "translation": [
-          2.9484227,
-          0.7348046,
+          4.904696,
+          2.121546,
           6.527235
         ],
         "rotation": [
@@ -753,12 +753,12 @@
       "light": null,
       "material": {
         "textures": {
-          "base_color": "icons/android.png",
+          "base_color": "textures/concrete_floor_worn_001/concrete_floor_worn_001_diff_1k.jpg",
           "normal": null,
           "roughness": null,
           "metallic": null,
           "ao": null,
-          "orm": null,
+          "orm": "textures/concrete_floor_worn_001/concrete_floor_worn_001_rough_1k.jpg",
           "displacement": null,
           "normal_map_type": "OpenGL",
           "uv_scale": [
@@ -771,31 +771,31 @@
           ]
         },
         "base_color": [
-          1.0,
-          1.0,
-          1.0,
+          0.0,
+          -0.0,
+          0.0,
           1.0
         ],
-        "metallic": 0.9,
-        "roughness": 0.24,
+        "metallic": 0.73,
+        "roughness": 0.75,
         "emissive": [
           0.0,
           0.0,
           0.0
         ]
       },
-      "material_asset": null,
+      "material_asset": "materials/voodooBlack.material",
       "material_slots": [
         {
           "slot_index": 0,
           "material": {
             "textures": {
-              "base_color": "icons/android.png",
+              "base_color": "textures/concrete_floor_worn_001/concrete_floor_worn_001_diff_1k.jpg",
               "normal": null,
               "roughness": null,
               "metallic": null,
               "ao": null,
-              "orm": null,
+              "orm": "textures/concrete_floor_worn_001/concrete_floor_worn_001_rough_1k.jpg",
               "displacement": null,
               "normal_map_type": "OpenGL",
               "uv_scale": [
@@ -808,20 +808,20 @@
               ]
             },
             "base_color": [
-              1.0,
-              1.0,
-              1.0,
+              0.0,
+              -0.0,
+              0.0,
               1.0
             ],
-            "metallic": 0.9,
-            "roughness": 0.24,
+            "metallic": 0.73,
+            "roughness": 0.75,
             "emissive": [
               0.0,
               0.0,
               0.0
             ]
           },
-          "material_asset": null
+          "material_asset": "materials/voodooBlack.material"
         }
       ],
       "mesh_slots": [
@@ -834,12 +834,12 @@
           },
           "material": {
             "textures": {
-              "base_color": "icons/android.png",
+              "base_color": "textures/concrete_floor_worn_001/concrete_floor_worn_001_diff_1k.jpg",
               "normal": null,
               "roughness": null,
               "metallic": null,
               "ao": null,
-              "orm": null,
+              "orm": "textures/concrete_floor_worn_001/concrete_floor_worn_001_rough_1k.jpg",
               "displacement": null,
               "normal_map_type": "OpenGL",
               "uv_scale": [
@@ -852,20 +852,20 @@
               ]
             },
             "base_color": [
-              1.0,
-              1.0,
-              1.0,
+              0.0,
+              -0.0,
+              0.0,
               1.0
             ],
-            "metallic": 0.9,
-            "roughness": 0.24,
+            "metallic": 0.73,
+            "roughness": 0.75,
             "emissive": [
               0.0,
               0.0,
               0.0
             ]
           },
-          "material_asset": null,
+          "material_asset": "materials/voodooBlack.material",
           "vertex_anim": {
             "mode": "None",
             "speed": 2.0,
@@ -1362,12 +1362,12 @@
       "light": null,
       "material": {
         "textures": {
-          "base_color": null,
+          "base_color": "textures/concrete_floor_worn_001/concrete_floor_worn_001_diff_1k.jpg",
           "normal": null,
           "roughness": null,
           "metallic": null,
           "ao": null,
-          "orm": null,
+          "orm": "textures/concrete_floor_worn_001/concrete_floor_worn_001_rough_1k.jpg",
           "displacement": null,
           "normal_map_type": "OpenGL",
           "uv_scale": [
@@ -1380,31 +1380,31 @@
           ]
         },
         "base_color": [
-          1.7,
-          1.1,
-          0.8,
+          0.0,
+          -0.0,
+          0.0,
           1.0
         ],
-        "metallic": 0.0,
-        "roughness": 0.22,
+        "metallic": 0.73,
+        "roughness": 0.75,
         "emissive": [
           0.0,
           0.0,
           0.0
         ]
       },
-      "material_asset": "materials/NewPBR4.material",
+      "material_asset": "materials/voodooBlack.material",
       "material_slots": [
         {
           "slot_index": 0,
           "material": {
             "textures": {
-              "base_color": null,
+              "base_color": "textures/concrete_floor_worn_001/concrete_floor_worn_001_diff_1k.jpg",
               "normal": null,
               "roughness": null,
               "metallic": null,
               "ao": null,
-              "orm": null,
+              "orm": "textures/concrete_floor_worn_001/concrete_floor_worn_001_rough_1k.jpg",
               "displacement": null,
               "normal_map_type": "OpenGL",
               "uv_scale": [
@@ -1417,20 +1417,20 @@
               ]
             },
             "base_color": [
-              1.7,
-              1.1,
-              0.8,
+              0.0,
+              -0.0,
+              0.0,
               1.0
             ],
-            "metallic": 0.0,
-            "roughness": 0.22,
+            "metallic": 0.73,
+            "roughness": 0.75,
             "emissive": [
               0.0,
               0.0,
               0.0
             ]
           },
-          "material_asset": "materials/NewPBR4.material"
+          "material_asset": "materials/voodooBlack.material"
         }
       ],
       "mesh_slots": [
@@ -1443,12 +1443,12 @@
           },
           "material": {
             "textures": {
-              "base_color": null,
+              "base_color": "textures/concrete_floor_worn_001/concrete_floor_worn_001_diff_1k.jpg",
               "normal": null,
               "roughness": null,
               "metallic": null,
               "ao": null,
-              "orm": null,
+              "orm": "textures/concrete_floor_worn_001/concrete_floor_worn_001_rough_1k.jpg",
               "displacement": null,
               "normal_map_type": "OpenGL",
               "uv_scale": [
@@ -1461,20 +1461,20 @@
               ]
             },
             "base_color": [
-              1.7,
-              1.1,
-              0.8,
+              0.0,
+              -0.0,
+              0.0,
               1.0
             ],
-            "metallic": 0.0,
-            "roughness": 0.22,
+            "metallic": 0.73,
+            "roughness": 0.75,
             "emissive": [
               0.0,
               0.0,
               0.0
             ]
           },
-          "material_asset": "materials/NewPBR4.material",
+          "material_asset": "materials/voodooBlack.material",
           "vertex_anim": {
             "mode": "None",
             "speed": 2.0,

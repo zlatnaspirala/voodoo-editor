@@ -76,5 +76,3 @@ See **[Platform Testing & Contributors](test-contributors.md)** for the current 
 >
 > <img src="./screenshots/hot-to-use-ui-in-voodoo-editor.png" alt="Windows" width="300"/>
 >
-> <img src="./screenshots/starting-dedicated-server-from-editor.png" alt="Windows" width="300"/>
->

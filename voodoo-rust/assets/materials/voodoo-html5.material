@@ -1,11 +1,11 @@
 {
   "schema_version": 1,
   "type_name": "PBR",
-  "name": "NewPBR3",
+  "name": "voodoo-html5",
   "textures": {
-    "base_color": null,
+    "base_color": "icons/html5.png",
     "normal": null,
-    "roughness": null,
+    "roughness": "Voodoo Rust Skull Emblem.png",
     "metallic": null,
     "ao": null,
     "orm": null,
@@ -20,8 +20,8 @@
       0.0
     ]
   },
-  "metallic_factor": 1.0,
-  "roughness_factor": 1.0,
+  "metallic_factor": 0.78,
+  "roughness_factor": 0.76,
   "base_color_factor": [
     1.0,
     1.0,
