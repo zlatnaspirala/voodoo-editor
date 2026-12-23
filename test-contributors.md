@@ -24,6 +24,8 @@ The project maintainer has personally tested the following targets:
 | FreeBSD | ⬜ Needs testing | Native build and runtime |
 | OpenBSD | ⬜ Needs testing | Native build and runtime |
 | Haiku OS | ⬜ Needs testing | Native build and runtime |
++
+| Web / HTML5 | ⬜ mobile browsers must work, needs testing android, ios , FF/chrome/opera 
 
 A status of **Needs testing** means we still need a contributor to verify the target on a real system. It does not necessarily mean the target is unsupported.
 

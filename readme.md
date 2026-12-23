@@ -8,7 +8,8 @@
   <strong>Multiplayer. Multi-platform. GPU-driven. Rust-powered.</strong>
   <br />
   Build interactive 3D worlds with an engine designed to grow across devices,
-  workflows, and connected experiences.
+  workflows, and connected experiences. Engine support old host computers you
+  no need to have super computer to run voodoo magic.
 </p>
 
 <p align="center">
@@ -66,13 +67,13 @@ See **[Platform Testing & Contributors](test-contributors.md)** for the current 
 ## Screenshots
 
 >
-> <img src="./screenshots/package-toolchain-configuration.png" alt="Windows" />
+> <img src="./screenshots/package-toolchain-configuration.png" alt="Windows" width="300"/>
 >
-> <img src="./screenshots/activate-networking-in-gameplay-voodoo-editor.png" alt="Windows" />
+> <img src="./screenshots/activate-networking-in-gameplay-voodoo-editor.png" alt="Windows" width="300"/>
 >
-> <img src="./screenshots/built-windows-target-exe.png" alt="Windows" />
+> <img src="./screenshots/built-windows-target-exe.png" alt="Windows" width="300"/>
 >
-> <img src="./screenshots/hot-to-use-ui-in-voodoo-editor.png" alt="Windows" />
+> <img src="./screenshots/hot-to-use-ui-in-voodoo-editor.png" alt="Windows" width="300"/>
 >
->  <img src="./screenshots/starting-dedicated-server-from-editor.png" alt="Windows" />
+> <img src="./screenshots/starting-dedicated-server-from-editor.png" alt="Windows" width="300"/>
 >
