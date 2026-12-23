@@ -477,7 +477,7 @@ impl AssetsPanelState {
                             ui.painter().rect_stroke(camera, 1.5, Stroke::new(1.2_f32, Color32::from_rgb(190, 220, 255)));
                             ui.painter().line_segment(
                                 [Pos2::new(camera.max.x, camera.center().y - 2.0), Pos2::new(camera.max.x + 4.0, camera.center().y - 4.0)],
-                                Stroke::new(1.2, Color32::from_rgb(190, 220, 255)),
+                                Stroke::new(1.2_f32, Color32::from_rgb(190, 220, 255)),
                             );
 
                             let name_clip = Rect::from_min_max(
