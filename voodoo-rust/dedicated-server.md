@@ -6,6 +6,10 @@ The dedicated server is the standalone `voodoo-signaling` application. It is
 headless: no editor window, rendering pipeline, GPU, or game client is required.
 Native and browser clients connect through the shared `voodoo-net` protocol.
 
+Running from editor:
+> <img src="./screenshots/starting-dedicated-server-from-editor.png" alt="Windows" width="500"/>
+
+
 ## Quick start
 
 Run these commands from the `voodoo-rust/` workspace directory:

@@ -2810,7 +2810,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "voodoo-core"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "bitflags 2.13.2",
  "bytemuck",
@@ -2822,7 +2822,7 @@ dependencies = [
 
 [[package]]
 name = "voodoo-editor"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "android-activity",
  "android_logger",
@@ -2851,7 +2851,7 @@ dependencies = [
 
 [[package]]
 name = "voodoo-gltf"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "bytemuck",
  "futures-util",
@@ -2866,7 +2866,7 @@ dependencies = [
 
 [[package]]
 name = "voodoo-graph"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "glam",
  "naga",
@@ -2878,7 +2878,7 @@ dependencies = [
 
 [[package]]
 name = "voodoo-net"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "cc",
  "futures-util",
@@ -2892,7 +2892,7 @@ dependencies = [
 
 [[package]]
 name = "voodoo-physics"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "cc",
  "glam",
@@ -2903,7 +2903,7 @@ dependencies = [
 
 [[package]]
 name = "voodoo-render"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "bytemuck",
  "glam",
@@ -2916,7 +2916,7 @@ dependencies = [
 
 [[package]]
 name = "voodoo-rhi"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "bitflags 2.13.2",
  "bytemuck",
@@ -2926,7 +2926,7 @@ dependencies = [
 
 [[package]]
 name = "voodoo-rhi-emdawn"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "cc",
  "log",
@@ -2937,7 +2937,7 @@ dependencies = [
 
 [[package]]
 name = "voodoo-rhi-wgpu"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "log",
  "pollster",
@@ -2949,7 +2949,7 @@ dependencies = [
 
 [[package]]
 name = "voodoo-runtime"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "env_logger",
  "glam",
@@ -2972,7 +2972,7 @@ dependencies = [
 
 [[package]]
 name = "voodoo-signaling"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "axum",
  "futures-util",
@@ -2985,7 +2985,7 @@ dependencies = [
 
 [[package]]
 name = "voodoo-ui"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "serde",
 ]
