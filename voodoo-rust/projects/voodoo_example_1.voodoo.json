@@ -74,7 +74,7 @@
       }
     }
   ],
-  "camera_yaw": 168.28915,
+  "camera_yaw": 171.61893,
   "camera_pitch": -1.42,
   "camera_dist": 39.599987,
   "camera_target": [
@@ -278,7 +278,7 @@
       },
       "soft_body": null,
       "network": {
-        "mask": 0,
+        "mask": 3,
         "rate_hz": 20.0
       },
       "vertex_anim": {
@@ -1647,9 +1647,9 @@
           1.0
         ],
         "scale": [
-          4.0,
-          4.0,
-          4.0
+          2.0,
+          2.0,
+          2.0
         ]
       },
       "primitive": "Empty",
