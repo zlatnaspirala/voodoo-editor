@@ -228,12 +228,18 @@ impl NodeCanvasState {
                 }
                 ScriptNodeKind::SetVariable(id) => {
                     if let Some(variable) = self.script_variables.iter().find(|variable| variable.id == id) {
-                        let (pin_type, default_value) = script_variable_pin(variable);
+                        let (pin_type, variable_default) = script_variable_pin(variable);
                         let value_pin_name = if variable.ty == ScriptVariableType::Object { "json" } else { "value" };
+                        // A Set node owns its editable fallback value. Preserve it across
+                        // recompiles/renames; only reset it when the variable's pin type changes.
+                        let node_default = node.inputs.get(1)
+                            .filter(|pin| pin.ty == pin_type)
+                            .map(|pin| pin.default_value.clone())
+                            .unwrap_or(variable_default);
                         node.title = format!("Set {}", variable.name);
                         node.inputs = vec![
                             PinDef::input_exec("exec"),
-                            PinDef::input(value_pin_name, pin_type, default_value),
+                            PinDef::input(value_pin_name, pin_type, node_default),
                         ];
                     }
                 }
