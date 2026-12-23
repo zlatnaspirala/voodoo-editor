@@ -349,6 +349,8 @@ pub struct AssetsPanelState {
     pub category: AssetCategoryFilter,
     pub subfolder_filter: String,
     cached: Option<CachedAssetPreview>,
+    delete_confirmation: Option<String>,
+    status_message: Option<String>,
     folder_index_scratch: Vec<usize>,
     matching_index_scratch: Vec<usize>,
     icon_textures: HashMap<String, egui::TextureHandle>,
@@ -773,6 +775,7 @@ impl AssetsPanelState {
         ui.separator();
 
         // Selected Asset Preview Card
+        let mut request_delete: Option<String> = None;
         if let Some(selected_path) = self.selected_rel_path.clone() {
             let needs_refresh = self
                 .cached
@@ -855,24 +858,75 @@ impl AssetsPanelState {
                                 | AssetKind::Texture
                         );
 
-                        if can_spawn || can_node {
-                            ui.separator();
-                            ui.horizontal_wrapped(|ui| {
-                                if can_spawn && ui.button("Spawn in Scene").clicked() {
-                                    action = AssetsPanelAction::SpawnAsset(preview.rel_path.clone());
-                                }
-                                if can_node && ui.button("+ Asset Node").clicked() {
-                                    action = AssetsPanelAction::AddScriptNode(
-                                        preview.rel_path.clone(),
-                                        preview.kind,
-                                    );
-                                }
-                            });
-                        }
+                        ui.separator();
+                        ui.horizontal_wrapped(|ui| {
+                            if can_spawn && ui.button("Spawn in Scene").clicked() {
+                                action = AssetsPanelAction::SpawnAsset(preview.rel_path.clone());
+                            }
+                            if can_node && ui.button("+ Asset Node").clicked() {
+                                action = AssetsPanelAction::AddScriptNode(
+                                    preview.rel_path.clone(),
+                                    preview.kind,
+                                );
+                            }
+                            let is_bundled = assets.is_bundled_asset(&preview.rel_path);
+                            if ui.add_enabled(!is_bundled, egui::Button::new("Delete"))
+                                .on_hover_text(if is_bundled {
+                                    "Bundled engine assets cannot be deleted"
+                                } else {
+                                    "Delete only this selected asset"
+                                })
+                                .clicked()
+                            {
+                                request_delete = Some(preview.rel_path.clone());
+                            }
+                        });
                     });
             }
         } else {
             ui.label("No assets found matching current filters.");
+        }
+
+        if let Some(path) = request_delete {
+            self.delete_confirmation = Some(path);
+        }
+
+        if let Some(path) = self.delete_confirmation.clone() {
+            let mut open = true;
+            let mut confirm_delete = false;
+            let mut cancel_delete = false;
+            egui::Window::new("Delete selected asset?")
+                .collapsible(false)
+                .resizable(false)
+                .open(&mut open)
+                .show(ui.ctx(), |ui| {
+                    ui.label(format!("Delete assets/{path}?"));
+                    ui.label(RichText::new("This removes the file from the project assets folder.").weak());
+                    ui.horizontal(|ui| {
+                        if ui.button(RichText::new("Delete").color(Color32::from_rgb(255, 120, 120))).clicked() {
+                            confirm_delete = true;
+                        }
+                        if ui.button("Cancel").clicked() {
+                            cancel_delete = true;
+                        }
+                    });
+                });
+            if confirm_delete {
+                match assets.delete_asset(&path) {
+                    Ok(()) => {
+                        self.selected_rel_path = None;
+                        self.cached = None;
+                        self.status_message = Some(format!("Deleted {path}"));
+                    }
+                    Err(error) => self.status_message = Some(error),
+                }
+                self.delete_confirmation = None;
+            } else if cancel_delete || !open {
+                self.delete_confirmation = None;
+            }
+        }
+        if let Some(message) = &self.status_message {
+            ui.label(RichText::new(message).color(Color32::from_rgb(145, 210, 170)));
         }
 
         action

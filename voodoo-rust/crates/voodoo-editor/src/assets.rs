@@ -185,6 +185,36 @@ impl AssetRegistry {
         reg
     }
 
+    /// Returns true for engine-bundled assets that are read-only in the editor.
+    pub fn is_bundled_asset(&self, rel_path: &str) -> bool {
+        sanitize_rel_path(rel_path)
+            .is_some_and(|normalized| self.bundled.contains_key(&normalized))
+    }
+
+    /// Delete exactly one user-owned asset file under the configured assets root.
+    /// Canonical path validation prevents traversal and symlink escapes.
+    pub fn delete_asset(&mut self, rel_path: &str) -> Result<(), String> {
+        let normalized = sanitize_rel_path(rel_path)
+            .ok_or_else(|| "Invalid asset path".to_string())?;
+        if self.bundled.contains_key(&normalized) {
+            return Err("Bundled engine assets cannot be deleted".into());
+        }
+        let root = self.root_dir.as_ref()
+            .ok_or_else(|| "Assets folder is unavailable".to_string())?;
+        let canonical_root = std::fs::canonicalize(root)
+            .map_err(|error| format!("Could not resolve assets folder: {error}"))?;
+        let candidate = root.join(&normalized);
+        let canonical_file = std::fs::canonicalize(&candidate)
+            .map_err(|error| format!("Could not find assets/{normalized}: {error}"))?;
+        if !canonical_file.starts_with(&canonical_root) || !canonical_file.is_file() {
+            return Err("Selected asset is not a file inside the assets folder".into());
+        }
+        std::fs::remove_file(&canonical_file)
+            .map_err(|error| format!("Could not delete assets/{normalized}: {error}"))?;
+        self.rescan();
+        Ok(())
+    }
+
     pub fn rescan(&mut self) {
         self.root_dir = detect_assets_root();
         let mut map: BTreeMap<String, AssetEntry> = BTreeMap::new();
