@@ -7,7 +7,7 @@ headless: no editor window, rendering pipeline, GPU, or game client is required.
 Native and browser clients connect through the shared `voodoo-net` protocol.
 
 Running from editor:
-> <img src="../screenshots/starting-dedicated-server-from-editor.png" alt="Windows" width="500"/>
+> <img src="../screenshots/starting-dedicated-server-from-editor.png" alt="Windows" width="600"/>
 
 
 ## Quick start
