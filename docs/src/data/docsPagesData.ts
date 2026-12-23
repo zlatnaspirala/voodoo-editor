@@ -40,16 +40,16 @@ export const DOC_PAGES: DocPageMeta[] = [
     index: '01',
     label: 'General Overview',
     shortLabel: 'General',
-    title: 'Single-Source Rust WebGPU Engine',
+    title: 'A visual-first Rust engine for real-time worlds',
     subtitle:
-      'Architecture overview, workspace crate map, capability tiers, and core design boundaries across native, browser WebGPU/WebGL2, mobile, and SBC targets.',
+      'Explore the editor, node-based Visual Script VM, rendering and physics systems, multiplayer workflow, and platform build paths.',
   },
   {
     id: 'install',
     index: '02',
     label: 'Install & Requirements',
     shortLabel: 'Install',
-    title: 'Toolchain, SDKs & Dependencies',
+    title: 'Build tools, SDKs & dependencies',
     subtitle:
       'Everything required to compile the workspace from source: Rust 1.85+, desktop graphics dev packages, Emscripten emsdk 4.0+, mobile NDK/Xcode, Raspberry Pi libs, and optional JoltPhysics C++.',
   },
@@ -60,7 +60,7 @@ export const DOC_PAGES: DocPageMeta[] = [
     shortLabel: 'Platforms',
     title: 'Platform Build Paths & RHI Tiers',
     subtitle:
-      'Current CI build targets, hardware GPU backends, Tier 1 to Tier 3 fallback paths, Android TV WebGL 2.0, and additional platform-specific build guides.',
+      'Understand the supported build paths, GPU backends, browser runtime, and platform-specific toolchains.',
   },
   {
     id: 'core-api',
@@ -94,9 +94,9 @@ export const DOC_PAGES: DocPageMeta[] = [
     index: '07',
     label: 'Networking & Signaling',
     shortLabel: 'Network',
-    title: 'Replication Transports & Axum Signaling',
+    title: 'Multiplayer sessions & signaling',
     subtitle:
-      'Per-entity NetEmitMask channels and dirty delta emission. Native clients use WebSocket relay; the Emscripten bridge supports WebRTC DataChannels with axum signaling.',
+      'Connect peers through rooms and signaling, then synchronize transforms, animation and material state through the target transport.',
   },
   {
     id: 'examples-terrain',
