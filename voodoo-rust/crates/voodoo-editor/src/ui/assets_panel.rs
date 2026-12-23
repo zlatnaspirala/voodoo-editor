@@ -350,6 +350,8 @@ pub struct AssetsPanelState {
     pub subfolder_filter: String,
     cached: Option<CachedAssetPreview>,
     delete_confirmation: Option<String>,
+    rename_target: Option<String>,
+    rename_name: String,
     status_message: Option<String>,
     folder_index_scratch: Vec<usize>,
     matching_index_scratch: Vec<usize>,
@@ -776,6 +778,7 @@ impl AssetsPanelState {
 
         // Selected Asset Preview Card
         let mut request_delete: Option<String> = None;
+        let mut request_rename: Option<String> = None;
         if let Some(selected_path) = self.selected_rel_path.clone() {
             let needs_refresh = self
                 .cached
@@ -870,6 +873,16 @@ impl AssetsPanelState {
                                 );
                             }
                             let is_bundled = assets.is_bundled_asset(&preview.rel_path);
+                            if preview.kind == AssetKind::Material
+                                && ui.add_enabled(!is_bundled, egui::Button::new("Rename")).clicked()
+                            {
+                                self.rename_name = Path::new(&preview.rel_path)
+                                    .file_stem()
+                                    .and_then(|stem| stem.to_str())
+                                    .unwrap_or("Material")
+                                    .to_string();
+                                request_rename = Some(preview.rel_path.clone());
+                            }
                             if ui.add_enabled(!is_bundled, egui::Button::new("Delete"))
                                 .on_hover_text(if is_bundled {
                                     "Bundled engine assets cannot be deleted"
@@ -885,6 +898,48 @@ impl AssetsPanelState {
             }
         } else {
             ui.label("No assets found matching current filters.");
+        }
+
+        if let Some(path) = request_rename {
+            self.rename_target = Some(path);
+        }
+        if let Some(path) = self.rename_target.clone() {
+            let mut open = true;
+            let mut confirm_rename = false;
+            let mut cancel_rename = false;
+            egui::Window::new("Rename material asset")
+                .collapsible(false)
+                .resizable(false)
+                .open(&mut open)
+                .show(ui.ctx(), |ui| {
+                    ui.label(format!("Rename assets/{path}"));
+                    ui.horizontal(|ui| {
+                        ui.label("Name:");
+                        ui.add(egui::TextEdit::singleline(&mut self.rename_name).desired_width(190.0));
+                        ui.label(".material");
+                    });
+                    ui.horizontal(|ui| {
+                        if ui.button("Rename").clicked() {
+                            confirm_rename = true;
+                        }
+                        if ui.button("Cancel").clicked() {
+                            cancel_rename = true;
+                        }
+                    });
+                });
+            if confirm_rename {
+                match assets.rename_material_asset(&path, &self.rename_name) {
+                    Ok(new_path) => {
+                        self.selected_rel_path = Some(new_path.clone());
+                        self.cached = None;
+                        self.status_message = Some(format!("Renamed material to {new_path}"));
+                    }
+                    Err(error) => self.status_message = Some(error),
+                }
+                self.rename_target = None;
+            } else if cancel_rename || !open {
+                self.rename_target = None;
+            }
         }
 
         if let Some(path) = request_delete {
