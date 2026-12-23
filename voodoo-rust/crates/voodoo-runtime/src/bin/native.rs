@@ -138,7 +138,7 @@ use winit::{application::ApplicationHandler,dpi::{LogicalSize,PhysicalPosition},
             return false;
         }
         let origin = Vec3::from_array(points[0]);
-        let mut first_axis = None;
+        let mut first_axis: Option<Vec3> = None;
         let mut normal = None;
         for point in points.iter().skip(1) {
             let axis = Vec3::from_array(*point) - origin;
