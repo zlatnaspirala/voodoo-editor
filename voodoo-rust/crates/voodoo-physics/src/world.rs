@@ -90,6 +90,7 @@ pub struct CollisionEvent {
     pub impulse: f32,
 }
 
+#[cfg(not(feature = "jolt-cpp"))]
 struct FallbackBody {
     entity: EntityId,
     shape: BodyShape,
@@ -101,6 +102,7 @@ struct FallbackBody {
     vel: Vec3,
 }
 
+#[cfg(not(feature = "jolt-cpp"))]
 struct FallbackTerrainTri {
     entity: EntityId,
     a: Vec3,
@@ -118,6 +120,7 @@ pub struct CharacterState {
 }
 
 pub struct PhysicsWorld {
+    #[cfg(not(feature = "jolt-cpp"))]
     gravity: Vec3,
     accum_dt: f32,
     body_to_entity: HashMap<u32, EntityId>,
@@ -153,6 +156,7 @@ impl PhysicsWorld {
             "Jolt failed to create a physics world; check that JOLT_PHYSICS_DIR headers and the linked Jolt library have matching versions and build settings"
         );
         Self {
+            #[cfg(not(feature = "jolt-cpp"))]
             gravity,
             accum_dt: 0.0,
             body_to_entity: HashMap::new(),
@@ -244,8 +248,12 @@ impl PhysicsWorld {
     /// Creates the world's single player character as a feet-origin capsule.
     /// The capsule is owned by the physics backend and is not an ECS rigid body.
     pub fn create_character(&mut self, feet_position: Vec3, radius: f32, half_height: f32) -> bool {
-        let radius = radius.clamp(0.1, 1.0);
-        let half_height = half_height.max(0.05);
+        #[cfg(feature = "jolt-cpp")]
+        let (radius, half_height) = (radius.clamp(0.1, 1.0), half_height.max(0.05));
+        #[cfg(not(feature = "jolt-cpp"))]
+        // The deterministic fallback currently represents the character as a feet-position
+        // point against sampled terrain; capsule dimensions are only consumed by Jolt.
+        let _ = (radius, half_height);
         #[cfg(feature = "jolt-cpp")]
         unsafe {
             crate::ffi::voodoo_jolt_character_create(self.jolt_ptr, radius, half_height,

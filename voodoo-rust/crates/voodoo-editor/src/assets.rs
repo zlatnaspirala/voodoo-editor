@@ -185,6 +185,36 @@ impl AssetRegistry {
         reg
     }
 
+    /// Returns true for engine-bundled assets that are read-only in the editor.
+    pub fn is_bundled_asset(&self, rel_path: &str) -> bool {
+        sanitize_rel_path(rel_path)
+            .is_some_and(|normalized| self.bundled.contains_key(&normalized))
+    }
+
+    /// Delete exactly one user-owned asset file under the configured assets root.
+    /// Canonical path validation prevents traversal and symlink escapes.
+    pub fn delete_asset(&mut self, rel_path: &str) -> Result<(), String> {
+        let normalized = sanitize_rel_path(rel_path)
+            .ok_or_else(|| "Invalid asset path".to_string())?;
+        if self.bundled.contains_key(&normalized) {
+            return Err("Bundled engine assets cannot be deleted".into());
+        }
+        let root = self.root_dir.as_ref()
+            .ok_or_else(|| "Assets folder is unavailable".to_string())?;
+        let canonical_root = std::fs::canonicalize(root)
+            .map_err(|error| format!("Could not resolve assets folder: {error}"))?;
+        let candidate = root.join(&normalized);
+        let canonical_file = std::fs::canonicalize(&candidate)
+            .map_err(|error| format!("Could not find assets/{normalized}: {error}"))?;
+        if !canonical_file.starts_with(&canonical_root) || !canonical_file.is_file() {
+            return Err("Selected asset is not a file inside the assets folder".into());
+        }
+        std::fs::remove_file(&canonical_file)
+            .map_err(|error| format!("Could not delete assets/{normalized}: {error}"))?;
+        self.rescan();
+        Ok(())
+    }
+
     pub fn rescan(&mut self) {
         self.root_dir = detect_assets_root();
         let mut map: BTreeMap<String, AssetEntry> = BTreeMap::new();
@@ -278,6 +308,77 @@ impl AssetRegistry {
         Ok(())
     }
 
+    /// Rename a material asset and keep its embedded display name in sync.
+    /// Texture references remain unchanged because they are project-relative paths.
+    pub fn rename_material_asset(&mut self, rel_path: &str, requested_name: &str) -> Result<String, String> {
+        let normalized = sanitize_rel_path(rel_path)
+            .ok_or_else(|| "Invalid material asset path".to_string())?;
+        if Path::new(&normalized).extension().and_then(|ext| ext.to_str()) != Some("material") {
+            return Err("Only .material assets can be renamed here".into());
+        }
+        if self.bundled.contains_key(&normalized) {
+            return Err("Bundled engine assets cannot be renamed".into());
+        }
+
+        let name = requested_name.trim();
+        let safe_name: String = name.chars()
+            .map(|character| {
+                if character.is_ascii_alphanumeric() || character == '-' || character == '_' {
+                    character
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        let safe_name = safe_name.trim_matches('_');
+        if safe_name.is_empty() {
+            return Err("Enter a valid material name".into());
+        }
+
+        let old_file_name = Path::new(&normalized).file_stem()
+            .and_then(|stem| stem.to_str())
+            .ok_or_else(|| "Invalid current material filename".to_string())?;
+        if old_file_name == safe_name {
+            return Ok(normalized);
+        }
+
+        let root = self.root_dir.as_ref()
+            .ok_or_else(|| "Assets folder is unavailable".to_string())?;
+        let old_path = root.join(&normalized);
+        let canonical_root = std::fs::canonicalize(root)
+            .map_err(|error| format!("Could not resolve assets folder: {error}"))?;
+        let canonical_old = std::fs::canonicalize(&old_path)
+            .map_err(|error| format!("Could not resolve selected material: {error}"))?;
+        if !canonical_old.starts_with(&canonical_root) || !canonical_old.is_file() {
+            return Err("Selected material is not a file inside the assets folder".into());
+        }
+
+        let parent_rel = Path::new(&normalized).parent().unwrap_or_else(|| Path::new(""));
+        let new_rel = parent_rel.join(format!("{safe_name}.material"))
+            .to_string_lossy().replace('\\', "/");
+        let new_path = root.join(&new_rel);
+        if new_path.exists() {
+            return Err(format!("A material named '{safe_name}' already exists in this folder"));
+        }
+
+        let bytes = std::fs::read(&canonical_old)
+            .map_err(|error| format!("Could not read material asset: {error}"))?;
+        let mut document = serde_json::from_slice::<PbrMaterialDocument>(&bytes)
+            .map_err(|error| format!("Invalid material asset {normalized}: {error}"))?;
+        document.name = safe_name.to_string();
+        let updated = serde_json::to_vec_pretty(&document)
+            .map_err(|error| format!("Could not serialize renamed material: {error}"))?;
+
+        std::fs::write(&new_path, updated)
+            .map_err(|error| format!("Could not write renamed material: {error}"))?;
+        if let Err(error) = std::fs::remove_file(&canonical_old) {
+            let _ = std::fs::remove_file(&new_path);
+            return Err(format!("Could not remove old material file: {error}"));
+        }
+        self.rescan();
+        Ok(new_rel)
+    }
+
     /// Create a uniquely named standard PBR material in materials/ and return its asset path.
     pub fn create_pbr_material(&mut self, base_name: &str) -> Result<String, String> {
         let safe_name: String = base_name.trim().chars()
@@ -305,6 +406,42 @@ impl AssetRegistry {
         Ok(rel_path)
     }
 
+    /// Save generated engine-owned data beneath Assets using a deterministic content hash.
+    /// Identical bytes and asset kinds resolve to the same project-relative path.
+    pub fn save_internal_asset(
+        &mut self,
+        category: &str,
+        extension: &str,
+        bytes: &[u8],
+    ) -> Result<String, String> {
+        let valid_pair = matches!((category, extension), ("meshes", "vmesh") | ("colliders", "vcol"));
+        if !valid_pair {
+            return Err("Internal assets must use meshes/.vmesh or colliders/.vcol".into());
+        }
+        let root = self.root_dir.as_ref()
+            .ok_or_else(|| "Assets folder is unavailable; cannot persist generated geometry".to_string())?;
+        let hash = stable_asset_hash(bytes);
+        let rel_path = format!("internal/{category}/{hash}.{extension}");
+        let destination = root.join(&rel_path);
+        let parent = destination.parent()
+            .ok_or_else(|| "Invalid internal asset destination".to_string())?;
+        std::fs::create_dir_all(parent)
+            .map_err(|error| format!("Could not create internal asset directory: {error}"))?;
+
+        if destination.exists() {
+            let existing = std::fs::read(&destination)
+                .map_err(|error| format!("Could not verify existing internal asset {}: {error}", destination.display()))?;
+            if existing != bytes {
+                return Err(format!("Content-hash collision while saving {}", destination.display()));
+            }
+        } else {
+            std::fs::write(&destination, bytes)
+                .map_err(|error| format!("Could not save internal asset {}: {error}", destination.display()))?;
+        }
+
+        Ok(rel_path)
+    }
+
     /// Reads and decodes a project texture. Missing paths return None; corrupt or unsupported
     /// image data is returned as an ImageError so the editor can report the exact asset failure.
     pub fn decode_texture(&self, rel_path: &str) -> Result<Option<DecodedTexture>, image::ImageError> {
@@ -313,6 +450,16 @@ impl AssetRegistry {
         };
         decode_texture_rgba8(&bytes).map(Some)
     }
+}
+
+/// Stable FNV-1a 64-bit hash for deterministic internal asset filenames.
+fn stable_asset_hash(bytes: &[u8]) -> String {
+    let mut hash = 0xcbf29ce484222325u64;
+    for byte in bytes {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    format!("{hash:016x}")
 }
 
 fn legacy_alias(normalized: &str) -> Option<&'static str> {
@@ -405,11 +552,6 @@ fn scan_dir_recursive(root: &Path, dir: &Path, out: &mut BTreeMap<String, AssetE
             continue;
         }
         let kind = classify_extension(&path);
-        let extension = path
-            .extension()
-            .and_then(|ext| ext.to_str())
-            .unwrap_or_default()
-            .to_ascii_lowercase();
         // Keep unrecognized extensions visible in the asset browser. They use the
         // dedicated unknown-file icon and remain available for inspection.
         let Ok(rel) = path.strip_prefix(root) else {
@@ -431,7 +573,14 @@ fn scan_dir_recursive(root: &Path, dir: &Path, out: &mut BTreeMap<String, AssetE
 
 #[cfg(test)]
 mod texture_decode_tests {
-    use super::decode_texture_rgba8;
+    use super::{decode_texture_rgba8, stable_asset_hash};
+
+    #[test]
+    fn internal_asset_hash_is_stable_and_content_sensitive() {
+        assert_eq!(stable_asset_hash(b"geometry"), stable_asset_hash(b"geometry"));
+        assert_ne!(stable_asset_hash(b"geometry"), stable_asset_hash(b"other geometry"));
+        assert_eq!(stable_asset_hash(b""), "cbf29ce484222325");
+    }
 
     #[test]
     fn rejects_non_image_texture_bytes() {

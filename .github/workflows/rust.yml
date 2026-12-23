@@ -36,17 +36,9 @@ jobs:
         working-directory: voodoo-rust
         run: cargo build -p voodoo-editor --release
 
-      - name: Test material asset schema compatibility
+      - name: Test entire Rust workspace
         working-directory: voodoo-rust
-        run: cargo test -p voodoo-editor material_
-
-      - name: Test static shader graph material evaluation
-        working-directory: voodoo-rust
-        run: cargo test -p voodoo-graph static_material_graph
-
-      - name: Validate renderer shaders and texture atlas
-        working-directory: voodoo-rust
-        run: cargo test -p voodoo-gltf -p voodoo-render
+        run: cargo test --workspace --all-targets
 
       - name: Build Signaling
         working-directory: voodoo-rust

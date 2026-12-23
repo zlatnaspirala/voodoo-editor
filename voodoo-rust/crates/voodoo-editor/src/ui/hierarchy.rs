@@ -1128,6 +1128,7 @@ impl HierarchyUiState {
                 });
                 if mask != prev_mask {
                     net.set_entity_sync(slot_u32, mask, 20.0);
+                    self.scene_modified = true;
                 }
             }
 

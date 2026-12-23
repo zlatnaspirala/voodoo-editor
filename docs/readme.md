@@ -1,6 +1,6 @@
 # Voodoo Rust
 
-> version 0.2 beta wip/underconstruction
+> Beta 0.4 pre-release documentation project
 
 >
 > Web app is only for docs page, nothing relation with core.

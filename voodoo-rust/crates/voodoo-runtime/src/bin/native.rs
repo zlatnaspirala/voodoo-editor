@@ -4,7 +4,7 @@ use std::{collections::{BTreeSet,HashMap,HashSet},io::Write,sync::{Arc,Mutex},ti
 use glam::{EulerRot,Mat4,Quat,Vec3};
 use voodoo_core::{EntityId,ProjectionMode,Scene,Transform};
 use voodoo_runtime::physics::{BodyDesc,BodyShape,CollisionEvent,MotionType,PhysicsWorld};
-use voodoo_gltf::{PbrMaterialAsset,PbrMaterialTextureSet,SceneImport,create_box,create_icosphere,create_named_geometry,create_plane,load_glb_bytes,load_obj_bytes,load_ply_bytes};
+use voodoo_gltf::{GeometryBucket,PbrMaterialAsset,PbrMaterialTextureSet,SceneImport,create_box,create_icosphere,create_named_geometry,create_plane,load_glb_bytes,load_obj_bytes,load_ply_bytes};
 use voodoo_graph::{CompiledProgram,EngineScriptHost,ScriptVm,compile_visual_script,compile_visual_script_with_variables};
 use voodoo_net::{NetEmitMask,NetTransport,NetworkEvent,NetworkSession,ReplicationPacket};
 use voodoo_render::VoodooRenderer;
@@ -16,7 +16,7 @@ use voodoo_runtime::animation::RuntimeAnimation;
 use voodoo_runtime::cinematic::RuntimeCinematicPlayback;
 use voodoo_runtime::orbit_camera::OrbitCameraController;
 use voodoo_runtime::softbody::SoftBodyRuntimeSystem;
-use voodoo_runtime::project::{SavedCinematicPath,SavedMaterial,SavedPrimitiveKind,SavedProjectFile};
+use voodoo_runtime::project::{SavedCinematicPath,SavedGeometryRef,SavedMaterial,SavedMeshGeometry,SavedPrimitiveKind,SavedProjectFile};
 use winit::{application::ApplicationHandler,dpi::{LogicalSize,PhysicalPosition},event::{ElementState,MouseButton,MouseScrollDelta,WindowEvent},event_loop::{ActiveEventLoop,ControlFlow,EventLoop},keyboard::{KeyCode,PhysicalKey},window::{Fullscreen,Window,WindowId}};
     fn runtime_root()->std::path::PathBuf{std::env::current_exe().ok().and_then(|p|p.parent().map(std::path::Path::to_path_buf)).unwrap_or_else(||std::env::current_dir().unwrap_or_default())}
 
@@ -131,6 +131,58 @@ use winit::{application::ApplicationHandler,dpi::{LogicalSize,PhysicalPosition},
         let relative = runtime_asset_relative_path(path)?;
         std::fs::read(runtime_root().join("assets").join(&relative))
             .map_err(|error| format!("Could not read asset '{relative}': {error}"))
+    }
+
+    fn has_usable_convex_hull(points: &[[f32; 3]]) -> bool {
+        if points.len() < 4 {
+            return false;
+        }
+        let origin = Vec3::from_array(points[0]);
+        let mut first_axis: Option<Vec3> = None;
+        let mut normal = None;
+        for point in points.iter().skip(1) {
+            let axis = Vec3::from_array(*point) - origin;
+            if axis.length_squared() > 1.0e-10 {
+                if let Some(existing) = first_axis {
+                    let cross = existing.cross(axis);
+                    if cross.length_squared() > 1.0e-10 {
+                        normal = Some(cross);
+                        break;
+                    }
+                } else {
+                    first_axis = Some(axis);
+                }
+            }
+        }
+        let Some(normal) = normal else { return false; };
+        points.iter().skip(1).any(|point| {
+            normal.dot(Vec3::from_array(*point) - origin).abs() > 1.0e-6
+        })
+    }
+    
+    
+    fn load_runtime_geometry_asset(reference: &SavedGeometryRef) -> Result<GeometryBucket, String> {
+        let bytes = read_runtime_asset_bytes(&reference.asset)?;
+        let extension = std::path::Path::new(&reference.asset)
+            .extension().and_then(|value| value.to_str()).unwrap_or("");
+        if extension.eq_ignore_ascii_case("vmesh") {
+            let geometry: SavedMeshGeometry = serde_json::from_slice(&bytes)
+                .map_err(|error| format!("Invalid geometry asset '{}': {error}", reference.asset))?;
+            return Ok(geometry.into_bucket());
+        }
+
+        let lower = reference.asset.to_ascii_lowercase();
+        let imported = if lower.ends_with(".obj") {
+            load_obj_bytes(&bytes)
+        } else if lower.ends_with(".ply") {
+            load_ply_bytes(&bytes)
+        } else {
+            load_glb_bytes(&bytes)
+        }.map_err(|error| format!("Could not decode geometry asset '{}': {error}", reference.asset))?;
+        let mesh_index = reference.mesh_index.unwrap_or(0);
+        imported.meshes.get(mesh_index)
+            .map(|mesh| mesh.geometry.clone())
+            .ok_or_else(|| format!("Geometry asset '{}' has no mesh at index {}", reference.asset, mesh_index))
     }
 
     fn load_runtime_material_document(path: &str) -> Option<RuntimeMaterialDocument> {
@@ -267,7 +319,7 @@ use winit::{application::ApplicationHandler,dpi::{LogicalSize,PhysicalPosition},
     fn load_project(
         rhi: &mut dyn RhiDevice,
         renderer: &mut VoodooRenderer,
-    ) -> Result<(Scene, u8, CompiledProgram, HashMap<EntityId, CompiledProgram>, PhysicsWorld, SoftBodyRuntimeSystem, OrbitCameraController, Vec<RuntimeAnimation>, Vec<SavedCinematicPath>), String> {
+    ) -> Result<(Scene, u8, CompiledProgram, HashMap<EntityId, CompiledProgram>, PhysicsWorld, SoftBodyRuntimeSystem, OrbitCameraController, Vec<RuntimeAnimation>, Vec<SavedCinematicPath>, Vec<(u32, u32, f32)>), String> {
         let json = std::fs::read_to_string(runtime_root().join("projects").join("voodoo-runtime-project.json"))
             .map_err(|error| format!("Could not read packaged project projects/voodoo-runtime-project.json: {error}"))?;
         let doc = SavedProjectFile::from_json(&json)?;
@@ -291,15 +343,19 @@ use winit::{application::ApplicationHandler,dpi::{LogicalSize,PhysicalPosition},
             scene.probes.insert(*probe);
         }
 
-        let buckets: Vec<_> = doc
-            .mesh_geometries
+        // Legacy projects still provide an indexed inline geometry table. New projects
+        // resolve every mesh slot through its source asset reference instead.
+        let mut buckets: HashMap<usize, GeometryBucket> = doc.mesh_geometries
             .iter()
             .cloned()
-            .map(|geometry| geometry.into_bucket())
+            .enumerate()
+            .map(|(index, geometry)| (index, geometry.into_bucket()))
             .collect();
+        let mut asset_geometry_indices = HashSet::new();
         let mut uploaded_meshes = HashMap::new();
         let mut material_textures = HashMap::new();
         let mut entities_by_name = HashMap::new();
+        let mut entity_geometry: HashMap<EntityId, GeometryBucket> = HashMap::new();
         let mut saved_entity_ids = Vec::with_capacity(doc.entities.len());
         let mut entity_sub_scripts = HashMap::new();
         let mut soft_bodies = SoftBodyRuntimeSystem::default();
@@ -336,12 +392,23 @@ use winit::{application::ApplicationHandler,dpi::{LogicalSize,PhysicalPosition},
             }
 
             for slot in &saved.mesh_slots {
-                let Some(bucket) = buckets.get(slot.geometry_index) else {
+                if let Some(reference) = slot.geometry_asset.as_ref() {
+                    if !asset_geometry_indices.contains(&slot.geometry_index) {
+                        let bucket = load_runtime_geometry_asset(reference)
+                            .map_err(|error| format!("Entity '{}': {error}", saved.name))?;
+                        buckets.insert(slot.geometry_index, bucket);
+                        asset_geometry_indices.insert(slot.geometry_index);
+                    }
+                } else if !buckets.contains_key(&slot.geometry_index) {
                     return Err(format!(
-                        "Entity '{}' references missing mesh geometry {}",
+                        "Entity '{}' references missing mesh geometry {} and has no geometry asset reference",
                         saved.name, slot.geometry_index
                     ));
-                };
+                }
+                let bucket = buckets.get(&slot.geometry_index).ok_or_else(|| {
+                    format!("Entity '{}' references unavailable mesh geometry {}", saved.name, slot.geometry_index)
+                })?;
+                entity_geometry.entry(entity).or_insert_with(|| bucket.clone());
                 let mesh = *uploaded_meshes
                     .entry(slot.geometry_index)
                     .or_insert_with(|| renderer.geometry.push_geometry(bucket));
@@ -423,7 +490,7 @@ use winit::{application::ApplicationHandler,dpi::{LogicalSize,PhysicalPosition},
                 continue;
             };
             let Some(&mesh) = uploaded_meshes.get(&slot.geometry_index) else { continue };
-            let Some(geometry) = buckets.get(slot.geometry_index) else { continue };
+            let Some(geometry) = buckets.get(&slot.geometry_index) else { continue };
             let world = scene.transforms.world(entity).unwrap_or(Mat4::IDENTITY);
             if let Err(error) = soft_bodies.attach(entity, mesh, geometry, world, settings) {
                 log::warn!("[SoftBody] Could not restore '{}' in native runtime: {error}", saved.name);
@@ -456,11 +523,22 @@ use winit::{application::ApplicationHandler,dpi::{LogicalSize,PhysicalPosition},
         let mut physics = PhysicsWorld::new(Vec3::new(0.0, -9.81, 0.0));
         let mut registered_bodies = 0usize;
         for saved in &doc.entities {
-            let Some(saved_physics) = saved.physics else { continue };
+            let Some(saved_physics) = saved.physics.as_ref() else { continue };
             let Some(&entity) = entities_by_name.get(&saved.name) else { continue };
             let Some(world_matrix) = scene.transforms.world(entity) else { continue };
             let (world_scale, world_rotation, world_translation) = world_matrix.to_scale_rotation_translation();
             let transform = Transform { translation: world_translation, rotation: world_rotation, scale: world_scale };
+            let referenced_geometry = entity_geometry.get(&entity).cloned().or_else(|| {
+                saved_physics.mesh_asset.as_ref().and_then(|reference| {
+                    match load_runtime_geometry_asset(reference) {
+                        Ok(bucket) => Some(bucket),
+                        Err(error) => {
+                            log::warn!("[RuntimePhysics] Entity '{}': {error}", saved.name);
+                            None
+                        }
+                    }
+                })
+            });
             let shape = match saved_physics.shape_kind {
                 0 => BodyShape::Box {
                     half_extents: Vec3::from_array(saved_physics.half_extents),
@@ -472,9 +550,38 @@ use winit::{application::ApplicationHandler,dpi::{LogicalSize,PhysicalPosition},
                         saved_physics.half_extents[2].max(0.01),
                     ),
                 },
+                3 => {
+                    let points = referenced_geometry.as_ref().map(|bucket| bucket.vertices.iter()
+                        .map(|vertex| vertex.position).collect::<Vec<_>>()).unwrap_or_default();
+                    if has_usable_convex_hull(&points) {
+                        BodyShape::ConvexHull { points, max_convex_radius: 0.05 }
+                    } else {
+                        log::warn!("[RuntimePhysics] Convex collider on '{}' has no compatible parent mesh; using cube guard", saved.name);
+                        BodyShape::Box { half_extents: Vec3::splat(0.75) }
+                    }
+                },
+                4 => {
+                    if let Some(bucket) = referenced_geometry.as_ref().filter(|bucket| {
+                        bucket.vertices.len() >= 3 && bucket.lod_indices[0].len() >= 3 && bucket.lod_indices[0].iter().all(|index| (*index as usize) < bucket.vertices.len())
+                    }) {
+                        BodyShape::TriangleMesh {
+                            vertices: bucket.vertices.iter().map(|vertex| vertex.position).collect(),
+                            indices: bucket.lod_indices[0].clone(),
+                        }
+                    } else if !saved_physics.mesh_vertices.is_empty() && saved_physics.mesh_indices.len() >= 3 {
+                        // Compatibility path for legacy inline collider geometry.
+                        BodyShape::TriangleMesh {
+                            vertices: saved_physics.mesh_vertices.clone(),
+                            indices: saved_physics.mesh_indices.clone(),
+                        }
+                    } else {
+                        log::warn!("[RuntimePhysics] Mesh collider on '{}' has no compatible parent mesh; using cube guard", saved.name);
+                        BodyShape::Box { half_extents: Vec3::splat(0.75) }
+                    }
+                },
                 kind => {
-                    log::warn!("[RuntimePhysics] Unsupported saved collider shape {kind} on '{}'; skipping", saved.name);
-                    continue;
+                    log::warn!("[RuntimePhysics] Unsupported saved collider shape {kind} on '{}'; using cube guard", saved.name);
+                    BodyShape::Box { half_extents: Vec3::splat(0.75) }
                 }
             };
             let motion = match saved_physics.motion {
@@ -516,8 +623,16 @@ use winit::{application::ApplicationHandler,dpi::{LogicalSize,PhysicalPosition},
         renderer.settings.bloom_strength = doc.render.bloom_strength;
         renderer.settings.motion_blur_strength = doc.render.motion_blur_strength;
         renderer.settings.exposure = doc.render.exposure;
+        let network_settings: Vec<(u32, u32, f32)> = doc.entities.iter()
+            .zip(saved_entity_ids.iter().copied())
+            .filter_map(|(saved, entity)| {
+                if saved.network.mask == 0 { return None; }
+                scene.transforms.slot_of(entity)
+                    .map(|slot| (slot as u32, saved.network.mask, saved.network.rate_hz))
+            })
+            .collect();
         log::info!("[RuntimeScript] Compiled {} entity sub-scripts", entity_sub_scripts.len());
-        Ok((scene, doc.camera_mode, script, entity_sub_scripts, physics, soft_bodies, orbit, runtime_animations, cinematic_paths))
+        Ok((scene, doc.camera_mode, script, entity_sub_scripts, physics, soft_bodies, orbit, runtime_animations, cinematic_paths, network_settings))
     }
 
     struct RuntimeScriptHost<'a> {
@@ -1261,7 +1376,7 @@ let view=match s.rhi.acquire_surface_view(){Ok(v)=>v,Err(e)=>{log::warn!("Runtim
 struct RuntimeApp{window:Option<Arc<Window>>,state:Option<RuntimeState>,last:Instant}
 impl Default for RuntimeApp{fn default()->Self{Self{window:None,state:None,last:Instant::now()}}}
 impl ApplicationHandler for RuntimeApp{
- fn resumed(&mut self,el:&ActiveEventLoop){if self.window.is_some(){return}let root=runtime_root();let app_name=std::fs::read_to_string(root.join("voodoo.runtime.json")).ok().and_then(|j|serde_json::from_str::<serde_json::Value>(&j).ok()).and_then(|v|v.get("app_name").and_then(serde_json::Value::as_str).map(str::to_owned)).filter(|name|!name.trim().is_empty()).unwrap_or_else(||"Voodoo Rust Runtime".to_owned());let full=std::fs::read_to_string(root.join("voodoo.desktop.config.json")).ok().and_then(|j|serde_json::from_str::<serde_json::Value>(&j).ok()).and_then(|v|v.get("desktop_start_fullscreen").and_then(serde_json::Value::as_bool)).unwrap_or(false);let attrs=Window::default_attributes().with_title(&app_name).with_inner_size(LogicalSize::new(1280.0,720.0)).with_fullscreen(if full{Some(Fullscreen::Borderless(None))}else{None});let win=Arc::new(el.create_window(attrs).expect("create runtime window"));let z=win.inner_size();let mut rhi=WgpuRhiDevice::new(win.clone(),z.width.max(1),z.height.max(1)).expect("initialize native RHI");let mut renderer=VoodooRenderer::new(&mut rhi);let(mut scene,mode,script,entity_sub_scripts,mut physics,soft_bodies,orbit,animations,cinematic_paths)=load_project(&mut rhi,&mut renderer).unwrap_or_else(|e|panic!("Runtime project startup failed: {e}"));let f=scene.camera.forward.normalize_or_zero();let yaw=f.x.atan2(f.z);let feet=if mode==1{Vec3::new(scene.camera.position.x,100.0,scene.camera.position.z)}else{scene.camera.position-Vec3::Y*1.72};if mode==1{scene.camera.position=feet+Vec3::Y*1.72;scene.camera.forward=Vec3::new(yaw.sin(),0.0,yaw.cos()).normalize_or_zero();}let character_controller=if mode==1{let created=physics.create_character(feet,0.35,0.55);if created{log::info!("[RuntimePhysics] FPS character controller created at {:?} (backend: {})",feet,physics.backend_name());}else{log::error!("[RuntimePhysics] FPS character controller creation failed; using legacy movement");}created}else{false};let sub_script_count=entity_sub_scripts.len();self.state=Some(RuntimeState{rhi,renderer,scene,net:NetworkSession::new(),net_entities_scratch:Vec::with_capacity(128),remote_motion_types:HashMap::with_capacity(64),soft_bodies,animations,cinematic_paths,cinematic_playback:RuntimeCinematicPlayback::default(),orbit,physics,physics_collisions:Vec::with_capacity(64),script,vm:ScriptVm::new(),started:false,vm_running:true,entity_sub_script_vms:entity_sub_scripts.keys().copied().map(|entity|(entity,ScriptVm::new())).collect(),entity_sub_scripts,sub_scripts_dispatched_loaded:HashSet::with_capacity(sub_script_count),active_sub_script_ids:Vec::with_capacity(sub_script_count),collision_entities_scratch:Vec::with_capacity(128),width:z.width.max(1),height:z.height.max(1),yaw,pitch:if mode==1{0.0}else{f.y.clamp(-1.0,1.0).asin()},cursor:None,drag:false,keys:[false;8],mode,character_controller,feet,velocity:Vec3::ZERO,grounded:true,bob:0.0});self.window=Some(win);self.last=Instant::now()}
+ fn resumed(&mut self,el:&ActiveEventLoop){if self.window.is_some(){return}let root=runtime_root();let app_name=std::fs::read_to_string(root.join("voodoo.runtime.json")).ok().and_then(|j|serde_json::from_str::<serde_json::Value>(&j).ok()).and_then(|v|v.get("app_name").and_then(serde_json::Value::as_str).map(str::to_owned)).filter(|name|!name.trim().is_empty()).unwrap_or_else(||"Voodoo Rust Runtime".to_owned());let full=std::fs::read_to_string(root.join("voodoo.desktop.config.json")).ok().and_then(|j|serde_json::from_str::<serde_json::Value>(&j).ok()).and_then(|v|v.get("desktop_start_fullscreen").and_then(serde_json::Value::as_bool)).unwrap_or(false);let attrs=Window::default_attributes().with_title(&app_name).with_inner_size(LogicalSize::new(1280.0,720.0)).with_fullscreen(if full{Some(Fullscreen::Borderless(None))}else{None});let win=Arc::new(el.create_window(attrs).expect("create runtime window"));let z=win.inner_size();let mut rhi=WgpuRhiDevice::new(win.clone(),z.width.max(1),z.height.max(1)).expect("initialize native RHI");let mut renderer=VoodooRenderer::new(&mut rhi);let(mut scene,mode,script,entity_sub_scripts,mut physics,soft_bodies,orbit,animations,cinematic_paths,network_settings)=load_project(&mut rhi,&mut renderer).unwrap_or_else(|e|panic!("Runtime project startup failed: {e}"));let f=scene.camera.forward.normalize_or_zero();let yaw=f.x.atan2(f.z);let feet=if mode==1{Vec3::new(scene.camera.position.x,100.0,scene.camera.position.z)}else{scene.camera.position-Vec3::Y*1.72};if mode==1{scene.camera.position=feet+Vec3::Y*1.72;scene.camera.forward=Vec3::new(yaw.sin(),0.0,yaw.cos()).normalize_or_zero();}let character_controller=if mode==1{let created=physics.create_character(feet,0.35,0.55);if created{log::info!("[RuntimePhysics] FPS character controller created at {:?} (backend: {})",feet,physics.backend_name());}else{log::error!("[RuntimePhysics] FPS character controller creation failed; using legacy movement");}created}else{false};let sub_script_count=entity_sub_scripts.len();let mut net=NetworkSession::new();for(slot,mask,rate_hz)in network_settings{net.set_entity_sync(slot,voodoo_net::NetEmitMask(mask),rate_hz);}self.state=Some(RuntimeState{rhi,renderer,scene,net,net_entities_scratch:Vec::with_capacity(128),remote_motion_types:HashMap::with_capacity(64),soft_bodies,animations,cinematic_paths,cinematic_playback:RuntimeCinematicPlayback::default(),orbit,physics,physics_collisions:Vec::with_capacity(64),script,vm:ScriptVm::new(),started:false,vm_running:true,entity_sub_script_vms:entity_sub_scripts.keys().copied().map(|entity|(entity,ScriptVm::new())).collect(),entity_sub_scripts,sub_scripts_dispatched_loaded:HashSet::with_capacity(sub_script_count),active_sub_script_ids:Vec::with_capacity(sub_script_count),collision_entities_scratch:Vec::with_capacity(128),width:z.width.max(1),height:z.height.max(1),yaw,pitch:if mode==1{0.0}else{f.y.clamp(-1.0,1.0).asin()},cursor:None,drag:false,keys:[false;8],mode,character_controller,feet,velocity:Vec3::ZERO,grounded:true,bob:0.0});self.window=Some(win);self.last=Instant::now()}
  fn window_event(&mut self,el:&ActiveEventLoop,_:WindowId,e:WindowEvent){match e{
  WindowEvent::CloseRequested=>el.exit(),
  WindowEvent::Resized(z)=>if let Some(s)=self.state.as_mut(){if z.width>0&&z.height>0{s.rhi.resize_surface(z.width,z.height);s.renderer.resize(&mut s.rhi,z.width,z.height);s.width=z.width;s.height=z.height}},

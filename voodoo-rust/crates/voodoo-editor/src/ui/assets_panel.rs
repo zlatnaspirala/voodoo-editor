@@ -119,7 +119,7 @@ pub fn paint_asset_icon(
     painter: &egui::Painter,
     rect: Rect,
     kind: AssetKind,
-    ext: &str,
+    _ext: &str,
     texture: Option<&egui::TextureHandle>,
 ) {
     if let Some(texture) = texture {
@@ -349,6 +349,10 @@ pub struct AssetsPanelState {
     pub category: AssetCategoryFilter,
     pub subfolder_filter: String,
     cached: Option<CachedAssetPreview>,
+    delete_confirmation: Option<String>,
+    rename_target: Option<String>,
+    rename_name: String,
+    status_message: Option<String>,
     folder_index_scratch: Vec<usize>,
     matching_index_scratch: Vec<usize>,
     icon_textures: HashMap<String, egui::TextureHandle>,
@@ -455,7 +459,7 @@ impl AssetsPanelState {
                             let (rect, response) = ui.allocate_exact_size(tile_size, egui::Sense::click());
                             if selected {
                                 ui.painter().rect_filled(rect, 5.0, Color32::from_rgb(33, 62, 102));
-                                ui.painter().rect_stroke(rect, 5.0, Stroke::new(1.0, Color32::from_rgb(60, 130, 230)));
+                                ui.painter().rect_stroke(rect, 5.0, Stroke::new(1.0_f32, Color32::from_rgb(60, 130, 230)));
                             } else if response.hovered() {
                                 ui.painter().rect_filled(rect, 5.0, Color32::from_rgb(30, 36, 48));
                             }
@@ -466,18 +470,18 @@ impl AssetsPanelState {
                             let p1 = center + Vec2::new(0.0, -7.0);
                             let p2 = center + Vec2::new(20.0, 5.0);
                             let path_color = Color32::from_rgb(96, 210, 190);
-                            let path_stroke = Stroke::new(2.0, path_color);
+                            let path_stroke = Stroke::new(2.0_f32, path_color);
                             ui.painter().line_segment([p0, p1], path_stroke);
                             ui.painter().line_segment([p1, p2], path_stroke);
                             for point in [p0, p1, p2] {
                                 ui.painter().circle_filled(point, 3.5, Color32::from_rgb(20, 24, 34));
-                                ui.painter().circle_stroke(point, 3.5, Stroke::new(1.5, path_color));
+                                ui.painter().circle_stroke(point, 3.5, Stroke::new(1.5_f32, path_color));
                             }
                             let camera = Rect::from_center_size(center + Vec2::new(0.0, 0.0), Vec2::new(12.0, 8.0));
-                            ui.painter().rect_stroke(camera, 1.5, Stroke::new(1.2, Color32::from_rgb(190, 220, 255)));
+                            ui.painter().rect_stroke(camera, 1.5, Stroke::new(1.2_f32, Color32::from_rgb(190, 220, 255)));
                             ui.painter().line_segment(
                                 [Pos2::new(camera.max.x, camera.center().y - 2.0), Pos2::new(camera.max.x + 4.0, camera.center().y - 4.0)],
-                                Stroke::new(1.2, Color32::from_rgb(190, 220, 255)),
+                                Stroke::new(1.2_f32, Color32::from_rgb(190, 220, 255)),
                             );
 
                             let name_clip = Rect::from_min_max(
@@ -709,7 +713,7 @@ impl AssetsPanelState {
                                 ui.painter().rect_stroke(
                                     item_rect,
                                     5.0,
-                                    Stroke::new(1.0, Color32::from_rgb(60, 130, 230)),
+                                    Stroke::new(1.0_f32, Color32::from_rgb(60, 130, 230)),
                                 );
                             } else if item_response.hovered() {
                                 ui.painter().rect_filled(
@@ -773,6 +777,8 @@ impl AssetsPanelState {
         ui.separator();
 
         // Selected Asset Preview Card
+        let mut request_delete: Option<String> = None;
+        let mut request_rename: Option<String> = None;
         if let Some(selected_path) = self.selected_rel_path.clone() {
             let needs_refresh = self
                 .cached
@@ -855,24 +861,127 @@ impl AssetsPanelState {
                                 | AssetKind::Texture
                         );
 
-                        if can_spawn || can_node {
-                            ui.separator();
-                            ui.horizontal_wrapped(|ui| {
-                                if can_spawn && ui.button("Spawn in Scene").clicked() {
-                                    action = AssetsPanelAction::SpawnAsset(preview.rel_path.clone());
-                                }
-                                if can_node && ui.button("+ Asset Node").clicked() {
-                                    action = AssetsPanelAction::AddScriptNode(
-                                        preview.rel_path.clone(),
-                                        preview.kind,
-                                    );
-                                }
-                            });
-                        }
+                        ui.separator();
+                        ui.horizontal_wrapped(|ui| {
+                            if can_spawn && ui.button("Spawn in Scene").clicked() {
+                                action = AssetsPanelAction::SpawnAsset(preview.rel_path.clone());
+                            }
+                            if can_node && ui.button("+ Asset Node").clicked() {
+                                action = AssetsPanelAction::AddScriptNode(
+                                    preview.rel_path.clone(),
+                                    preview.kind,
+                                );
+                            }
+                            let is_bundled = assets.is_bundled_asset(&preview.rel_path);
+                            if preview.kind == AssetKind::Material
+                                && ui.add_enabled(!is_bundled, egui::Button::new("Rename")).clicked()
+                            {
+                                self.rename_name = Path::new(&preview.rel_path)
+                                    .file_stem()
+                                    .and_then(|stem| stem.to_str())
+                                    .unwrap_or("Material")
+                                    .to_string();
+                                request_rename = Some(preview.rel_path.clone());
+                            }
+                            if ui.add_enabled(!is_bundled, egui::Button::new("Delete"))
+                                .on_hover_text(if is_bundled {
+                                    "Bundled engine assets cannot be deleted"
+                                } else {
+                                    "Delete only this selected asset"
+                                })
+                                .clicked()
+                            {
+                                request_delete = Some(preview.rel_path.clone());
+                            }
+                        });
                     });
             }
         } else {
             ui.label("No assets found matching current filters.");
+        }
+
+        if let Some(path) = request_rename {
+            self.rename_target = Some(path);
+        }
+        if let Some(path) = self.rename_target.clone() {
+            let mut open = true;
+            let mut confirm_rename = false;
+            let mut cancel_rename = false;
+            egui::Window::new("Rename material asset")
+                .collapsible(false)
+                .resizable(false)
+                .open(&mut open)
+                .show(ui.ctx(), |ui| {
+                    ui.label(format!("Rename assets/{path}"));
+                    ui.horizontal(|ui| {
+                        ui.label("Name:");
+                        ui.add(egui::TextEdit::singleline(&mut self.rename_name).desired_width(190.0));
+                        ui.label(".material");
+                    });
+                    ui.horizontal(|ui| {
+                        if ui.button("Rename").clicked() {
+                            confirm_rename = true;
+                        }
+                        if ui.button("Cancel").clicked() {
+                            cancel_rename = true;
+                        }
+                    });
+                });
+            if confirm_rename {
+                match assets.rename_material_asset(&path, &self.rename_name) {
+                    Ok(new_path) => {
+                        self.selected_rel_path = Some(new_path.clone());
+                        self.cached = None;
+                        self.status_message = Some(format!("Renamed material to {new_path}"));
+                    }
+                    Err(error) => self.status_message = Some(error),
+                }
+                self.rename_target = None;
+            } else if cancel_rename || !open {
+                self.rename_target = None;
+            }
+        }
+
+        if let Some(path) = request_delete {
+            self.delete_confirmation = Some(path);
+        }
+
+        if let Some(path) = self.delete_confirmation.clone() {
+            let mut open = true;
+            let mut confirm_delete = false;
+            let mut cancel_delete = false;
+            egui::Window::new("Delete selected asset?")
+                .collapsible(false)
+                .resizable(false)
+                .open(&mut open)
+                .show(ui.ctx(), |ui| {
+                    ui.label(format!("Delete assets/{path}?"));
+                    ui.label(RichText::new("This removes the file from the project assets folder.").weak());
+                    ui.horizontal(|ui| {
+                        if ui.button(RichText::new("Delete").color(Color32::from_rgb(255, 120, 120))).clicked() {
+                            confirm_delete = true;
+                        }
+                        if ui.button("Cancel").clicked() {
+                            cancel_delete = true;
+                        }
+                    });
+                });
+            if confirm_delete {
+                match assets.delete_asset(&path) {
+                    Ok(()) => {
+                        self.selected_rel_path = None;
+                        self.cached = None;
+                        self.status_message = Some(format!("Deleted {path}"));
+                    }
+                    Err(error) => self.status_message = Some(error),
+                }
+                self.delete_confirmation = None;
+            } else if cancel_delete || !open {
+                self.delete_confirmation = None;
+            }
+        }
+        if let Some(message) = &self.status_message {
+            ui.label(RichText::new(message).color(Color32::from_rgb(145, 210, 170)));
         }
 
         action

@@ -164,7 +164,12 @@ impl SavedMeshGeometry {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SavedMeshSlot {
     pub slot_index: usize,
+    /// Legacy index into SavedProjectFile::mesh_geometries. New projects use geometry_asset.
+    #[serde(default)]
     pub geometry_index: usize,
+    /// Reusable geometry asset reference, relative to the project's assets root.
+    #[serde(default)]
+    pub geometry_asset: Option<SavedGeometryRef>,
     #[serde(default)]
     pub material: Option<SavedMaterial>,
     #[serde(default)]
@@ -179,12 +184,30 @@ pub struct SavedMeshSlot {
     pub visible: bool,
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+/// Stable reference to geometry stored under the project's assets directory.
+/// mesh_index selects a mesh within imported multi-mesh assets; None means a single-geometry asset.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SavedGeometryRef {
+    pub asset: String,
+    #[serde(default)]
+    pub mesh_index: Option<usize>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SavedPhysics {
-    /// 0 = Box, 1 = Sphere, 2 = finite Plane
+    /// 0 = Box, 1 = Sphere, 2 = finite Plane, 3 = parent-mesh convex hull, 4 = parent-mesh static triangle mesh
     pub shape_kind: u8,
     pub half_extents: [f32; 3],
     pub radius: f32,
+    /// Asset containing collider geometry. Prefer this over inline geometry in new projects.
+    #[serde(default)]
+    pub mesh_asset: Option<SavedGeometryRef>,
+    /// Legacy triangle-mesh vertices in collider-local space; retained for migration only.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mesh_vertices: Vec<[f32; 3]>,
+    /// Legacy triangle-mesh indices; retained for migration only.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mesh_indices: Vec<u32>,
     /// 0 = Static, 1 = Kinematic, 2 = Dynamic
     pub motion: u8,
     pub mass: f32,
@@ -231,6 +254,21 @@ impl SubScriptData {
     }
 }
 
+/// Small per-entity networking configuration. Runtime counters and ownership leases are transient.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SavedNetworkSettings {
+    /// NetEmitMask bit flags: position, rotation, scale, vertex animation, sprite animation, material.
+    pub mask: u32,
+    pub rate_hz: f32,
+}
+
+impl Default for SavedNetworkSettings {
+    fn default() -> Self {
+        Self { mask: 0, rate_hz: 20.0 }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SavedEntity {
     pub name: String,
@@ -254,6 +292,9 @@ pub struct SavedEntity {
     /// Optional XPBD cloth / volumetric soft-body simulation attached to a mesh slot.
     #[serde(default)]
     pub soft_body: Option<SoftBodySettings>,
+    /// Per-entity automatic replication channels; legacy projects default to disabled.
+    #[serde(default)]
+    pub network: SavedNetworkSettings,
     pub vertex_anim: Option<VertexAnimParams>,
     pub sprite: Option<SpriteSheetAnim>,
     #[serde(default)]
@@ -350,8 +391,9 @@ pub struct SavedProjectFile {
     /// Skeletal animation clips mapped to stable indices in the saved entity array.
     #[serde(default)]
     pub animations: Vec<SavedAnimationClip>,
-    /// Deduplicated geometry table; mesh slots reference entries by index.
-    #[serde(default)]
+    /// Legacy inline geometry table retained for loading older projects during migration.
+    /// New projects should store geometry in Assets and leave this empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mesh_geometries: Vec<SavedMeshGeometry>,
     pub lights: Vec<LightData>,
     pub probes: Vec<ReflectionProbeData>,
@@ -400,6 +442,26 @@ mod tests {
     use voodoo_gltf::{AnimationChannel, AnimationValues};
 
     #[test]
+    fn network_settings_round_trip_and_legacy_defaults() {
+        let legacy = r#"{
+            "name":"LegacyCube","active":true,
+            "transform":{"translation":[0.0,0.0,0.0],"rotation":[0.0,0.0,0.0,1.0],"scale":[1.0,1.0,1.0]},
+            "primitive":"Box","water":null,"light":null,"material":null,
+            "physics":null,"vertex_anim":null,"sprite":null
+        }"#;
+        let old_entity: SavedEntity = serde_json::from_str(legacy).unwrap();
+        assert_eq!(old_entity.network.mask, 0);
+        assert_eq!(old_entity.network.rate_hz, 20.0);
+
+        let mut entity = old_entity;
+        entity.network = SavedNetworkSettings { mask: 0b11_0101, rate_hz: 48.0 };
+        let json = serde_json::to_string(&entity).unwrap();
+        let decoded: SavedEntity = serde_json::from_str(&json).unwrap();
+        assert_eq!(decoded.network.mask, 0b11_0101);
+        assert_eq!(decoded.network.rate_hz, 48.0);
+    }
+
+    #[test]
     fn legacy_entity_json_remains_compatible() {
         let json = r#"{
             "name":"LegacyCube","active":true,
@@ -443,6 +505,43 @@ mod tests {
         assert!((decoded.speed - 1.5).abs() < f32::EPSILON);
         assert!(!decoded.playing);
         assert_eq!(decoded.clip.channels.len(), 1);
+    }
+
+
+    #[test]
+    fn geometry_asset_reference_round_trips() {
+        let reference = SavedGeometryRef { asset: "models/props/rock.glb".into(), mesh_index: Some(2) };
+        let slot = SavedMeshSlot {
+            slot_index: 1, geometry_index: 0, geometry_asset: Some(reference.clone()),
+            material: None, material_asset: None, vertex_anim: None, sprite: None,
+            cast_shadows: true, visible: true,
+        };
+        let json = serde_json::to_string(&slot).expect("serialize mesh slot");
+        let decoded: SavedMeshSlot = serde_json::from_str(&json).expect("deserialize mesh slot");
+        assert_eq!(decoded.geometry_asset, Some(reference));
+        assert_eq!(decoded.geometry_index, 0);
+    }
+
+    #[test]
+    fn legacy_inline_collider_geometry_remains_readable_and_empty_data_is_omitted() {
+        let legacy = r#"{
+            "shape_kind":4,"half_extents":[0.0,0.0,0.0],"radius":0.0,
+            "mesh_vertices":[[0.0,0.0,0.0],[1.0,0.0,0.0],[0.0,1.0,0.0]],
+            "mesh_indices":[0,1,2],"motion":0,"mass":1.0,"restitution":0.0
+        }"#;
+        let decoded: SavedPhysics = serde_json::from_str(legacy).expect("read legacy collider");
+        assert_eq!(decoded.mesh_indices, vec![0, 1, 2]);
+        assert!(decoded.mesh_asset.is_none());
+        let current = SavedPhysics {
+            shape_kind: 4, half_extents: [0.0; 3], radius: 0.0,
+            mesh_asset: Some(SavedGeometryRef { asset: "models/rock.glb".into(), mesh_index: Some(1) }),
+            mesh_vertices: Vec::new(), mesh_indices: Vec::new(),
+            motion: 0, mass: 1.0, restitution: 0.0,
+        };
+        let json = serde_json::to_string(&current).expect("serialize asset-backed collider");
+        assert!(!json.contains("mesh_vertices"));
+        assert!(!json.contains("mesh_indices"));
+        assert!(json.contains("models/rock.glb"));
     }
 
     #[test]

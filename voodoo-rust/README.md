@@ -94,6 +94,11 @@ See [`voodoo-rust/examples/README.md`](voodoo-rust/examples/README.md) for descr
 
 ## Building on Desktop (Linux, macOS, Windows)
 
+General/Run voodoo editor:
+>
+>  cargo run -p voodoo-editor --release --features voodoo-physics/jolt-cpp
+>
+
 ### Linux (Vulkan)
 Install Vulkan loader + windowing system dev packages before compiling:
 

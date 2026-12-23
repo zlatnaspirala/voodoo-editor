@@ -1,6 +1,7 @@
 {
+  "schema_version": 1,
   "type_name": "PBR",
-  "name": "NewPBR2",
+  "name": "voodooWhite",
   "textures": {
     "base_color": null,
     "normal": null,
@@ -26,5 +27,11 @@
     1.0,
     1.0,
     1.0
-  ]
+  ],
+  "emissive_factor": [
+    0.0,
+    0.0,
+    0.0
+  ],
+  "shader_graph": null
 }

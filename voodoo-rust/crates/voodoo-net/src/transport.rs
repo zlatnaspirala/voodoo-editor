@@ -395,6 +395,11 @@ impl NetworkSession {
             .unwrap_or(NetEmitMask::NONE)
     }
 
+    /// Returns the configured automatic replication rate, or the default rate for an untracked slot.
+    pub fn entity_sync_rate_hz(&self, slot: u32) -> f32 {
+        self.tracked.get(&slot).map(|track| track.emit_hz).unwrap_or(20.0)
+    }
+
     pub fn tracked_slots(&self) -> Vec<(u32, NetEmitMask)> {
         self.tracked.iter().map(|(&s, t)| (s, t.mask)).collect()
     }

@@ -228,12 +228,18 @@ impl NodeCanvasState {
                 }
                 ScriptNodeKind::SetVariable(id) => {
                     if let Some(variable) = self.script_variables.iter().find(|variable| variable.id == id) {
-                        let (pin_type, default_value) = script_variable_pin(variable);
+                        let (pin_type, variable_default) = script_variable_pin(variable);
                         let value_pin_name = if variable.ty == ScriptVariableType::Object { "json" } else { "value" };
+                        // A Set node owns its editable fallback value. Preserve it across
+                        // recompiles/renames; only reset it when the variable's pin type changes.
+                        let node_default = node.inputs.get(1)
+                            .filter(|pin| pin.ty == pin_type)
+                            .map(|pin| pin.default_value.clone())
+                            .unwrap_or(variable_default);
                         node.title = format!("Set {}", variable.name);
                         node.inputs = vec![
                             PinDef::input_exec("exec"),
-                            PinDef::input(value_pin_name, pin_type, default_value),
+                            PinDef::input(value_pin_name, pin_type, node_default),
                         ];
                     }
                 }
@@ -1111,6 +1117,13 @@ fn draw_graph_nodes<K>(
     assets: Option<&AssetRegistry>,
     node_color: impl Fn(&K) -> Color32,
 ) -> (bool, bool) {
+    // Enforce the graph viewport as a hard boundary for both painting and
+    // interaction. Nodes and wires may extend beyond it in graph space, but
+    // must never spill into adjacent editor panels.
+    let clip_rect = canvas_rect.intersect(ui.clip_rect());
+    ui.set_clip_rect(clip_rect);
+    let painter = painter.with_clip_rect(clip_rect);
+
     let origin = canvas_rect.left_top().to_vec2() + pan;
     let mut graph_dirty = false;
     let mut node_moved = false;
@@ -1270,6 +1283,7 @@ fn draw_graph_nodes<K>(
                         .max_rect(edit_rect)
                         .layout(egui::Layout::left_to_right(egui::Align::Center)),
                 );
+                child.set_clip_rect(clip_rect);
                 child.spacing_mut().item_spacing.x = 2.0;
                 match &mut pin.default_value {
                     PinDefault::Float(v) => {

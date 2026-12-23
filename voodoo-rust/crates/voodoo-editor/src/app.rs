@@ -3,7 +3,7 @@ use crate::egui_rhi::EguiRhiRenderer;
 use crate::input::{ControllerKind, ControllerRuntime, EditorCameraState, KeyboardState};
 use crate::project::{
     ProjectState, SavedAnimationClip, SavedEntity, SavedMaterial, SavedPhysics, SavedPrimitiveKind, SavedProjectFile,
-    SavedRenderSettings, SavedMeshGeometry, SavedMeshMaterial, SavedMeshSlot, SavedCinematicPath, SubScriptData,
+    SavedRenderSettings, SavedMeshGeometry, SavedMeshMaterial, SavedMeshSlot, SavedGeometryRef, SavedCinematicPath, SavedNetworkSettings, SubScriptData,
 };
 use crate::ui::assets_panel::{AssetsPanelAction, AssetsPanelState};
 use crate::ui::game_ui::UiCanvasEditorExt;
@@ -1096,6 +1096,44 @@ fn run_platform_package_build(
     }
 }
 
+fn asset_reference_path(raw: &str) -> String {
+    let normalized = raw.trim().replace('\\', "/");
+    normalized
+        .strip_prefix("./assets/")
+        .or_else(|| normalized.strip_prefix("/assets/"))
+        .or_else(|| normalized.strip_prefix("assets/"))
+        .or_else(|| normalized.strip_prefix("./"))
+        .unwrap_or(&normalized)
+        .to_string()
+}
+
+fn has_usable_convex_hull(points: &[[f32; 3]]) -> bool {
+    if points.len() < 4 {
+        return false;
+    }
+    let origin = Vec3::from_array(points[0]);
+    let mut first_axis: Option<Vec3> = None;
+    let mut normal = None;
+    for point in points.iter().skip(1) {
+        let axis = Vec3::from_array(*point) - origin;
+        if axis.length_squared() > 1.0e-10 {
+            if let Some(existing) = first_axis {
+                let cross = existing.cross(axis);
+                if cross.length_squared() > 1.0e-10 {
+                    normal = Some(cross);
+                    break;
+                }
+            } else {
+                first_axis = Some(axis);
+            }
+        }
+    }
+    let Some(normal) = normal else { return false; };
+    points.iter().skip(1).any(|point| {
+        normal.dot(Vec3::from_array(*point) - origin).abs() > 1.0e-6
+    })
+}
+
 fn decode_model_bytes(asset_path: &str, bytes: &[u8]) -> Result<SceneImport, GltfError> {
     let lower = asset_path.trim().to_ascii_lowercase();
     if lower.ends_with(".obj") {
@@ -1125,6 +1163,7 @@ struct AppScriptHost<'a> {
     imported_asset_cache: &'a mut HashMap<String, CachedModelAsset>,
     mesh_hull_points: &'a mut HashMap<MeshId, Vec<[f32; 3]>>,
     mesh_buckets: &'a mut HashMap<MeshId, GeometryBucket>,
+    mesh_asset_refs: &'a mut HashMap<MeshId, SavedGeometryRef>,
     assets: &'a AssetRegistry,
     net: &'a mut NetworkSession,
     http_response: Arc<Mutex<HttpResponseState>>,
@@ -1251,6 +1290,12 @@ impl<'a> AppScriptHost<'a> {
         let Some(cached) = self.imported_asset_cache.get(&cache_key) else {
             return 0;
         };
+        for (mesh_index, mesh_id) in cached.mesh_ids.iter().enumerate() {
+            self.mesh_asset_refs.insert(*mesh_id, SavedGeometryRef {
+                asset: asset_reference_path(asset_path),
+                mesh_index: Some(mesh_index),
+            });
+        }
 
         let root_rot = Quat::from_euler(
             EulerRot::XYZ,
@@ -3228,6 +3273,8 @@ pub struct VoodooEditorApp {
     pub assets: AssetRegistry,
     pub mesh_hull_points: HashMap<MeshId, Vec<[f32; 3]>>,
     pub mesh_buckets: HashMap<MeshId, GeometryBucket>,
+    /// Original asset source for imported mesh geometry; generated geometry is externalized on save.
+    pub mesh_asset_refs: HashMap<MeshId, SavedGeometryRef>,
     pub entity_primitives: HashMap<EntityId, SavedPrimitiveKind>,
     pub entity_physics_desc: HashMap<EntityId, BodyDesc>,
     pub soft_bodies: SoftBodyRuntimeSystem,
@@ -3599,6 +3646,7 @@ impl VoodooEditorApp {
             imported_asset_cache: &mut self.imported_asset_cache,
             mesh_hull_points: &mut self.mesh_hull_points,
             mesh_buckets: &mut self.mesh_buckets,
+            mesh_asset_refs: &mut self.mesh_asset_refs,
             assets: &self.assets,
             net: &mut self.net,
             http_response: Arc::clone(&self.http_response),
@@ -3660,6 +3708,7 @@ impl VoodooEditorApp {
             imported_asset_cache: &mut self.imported_asset_cache,
             mesh_hull_points: &mut self.mesh_hull_points,
             mesh_buckets: &mut self.mesh_buckets,
+            mesh_asset_refs: &mut self.mesh_asset_refs,
             assets: &self.assets,
             net: &mut self.net,
             http_response: Arc::clone(&self.http_response),
@@ -3714,7 +3763,8 @@ impl VoodooEditorApp {
             return;
         }
         let project_json = if matches!(target, PackageTarget::Web | PackageTarget::Windows) {
-            match self.capture_snapshot().to_json() { Ok(json)=>Some(json), Err(error)=>{self.package_status=format!("Could not serialize the open project for runtime packaging: {error}");return;} }
+            let doc = match self.capture_snapshot() { Ok(doc) => doc, Err(error) => { self.package_status = format!("Could not save project geometry assets: {error}"); return; } };
+            match doc.to_json() { Ok(json)=>Some(json), Err(error)=>{self.package_status=format!("Could not serialize the open project for runtime packaging: {error}");return;} }
         } else { None };
         let options = PackageBuildOptions {
             web_project_json: if target == PackageTarget::Web { project_json.clone() } else { None },
@@ -4054,7 +4104,7 @@ impl VoodooEditorApp {
         visuals.override_text_color = Some(egui::Color32::from_rgb(232, 236, 244));
         egui_ctx.set_visuals(visuals);
 
-        let mut app = Self {
+        let app = Self {
             scene: Scene::new(),
             physics: PhysicsWorld::new(Vec3::new(0.0, -9.81, 0.0)),
             renderer: VoodooRenderer::new(rhi),
@@ -4071,6 +4121,7 @@ impl VoodooEditorApp {
             assets: AssetRegistry::new(),
             mesh_hull_points: HashMap::new(),
             mesh_buckets: HashMap::new(),
+            mesh_asset_refs: HashMap::new(),
             entity_primitives: HashMap::new(),
             entity_physics_desc: HashMap::new(),
             soft_bodies: SoftBodyRuntimeSystem::default(),
@@ -4317,7 +4368,7 @@ impl VoodooEditorApp {
             .insert(sun_eid, SavedPrimitiveKind::Light);
 
         app.hierarchy.selected_entity = Some(hero);
-        app.undo_baseline = Some(app.capture_snapshot());
+        app.undo_baseline = app.capture_snapshot().ok();
 
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -4428,8 +4479,16 @@ impl VoodooEditorApp {
         raw_input: egui::RawInput,
     ) -> egui::PlatformOutput {
         let mut primary_clicked = false;
+        let mut editor_zoom_delta = 0.0_f32;
         for event in &raw_input.events {
             match event {
+                egui::Event::MouseWheel { unit, delta, .. } => {
+                    editor_zoom_delta += match unit {
+                        egui::MouseWheelUnit::Line => delta.y * 0.8,
+                        egui::MouseWheelUnit::Point => delta.y * 0.01,
+                        egui::MouseWheelUnit::Page => delta.y * 5.0,
+                    };
+                }
                 egui::Event::PointerMoved(pos) => self.pointer_pos = Some(*pos),
                 egui::Event::PointerGone => self.pointer_pos = None,
                 egui::Event::PointerButton {
@@ -4514,6 +4573,7 @@ impl VoodooEditorApp {
                 imported_asset_cache: &mut self.imported_asset_cache,
                 mesh_hull_points: &mut self.mesh_hull_points,
                 mesh_buckets: &mut self.mesh_buckets,
+                mesh_asset_refs: &mut self.mesh_asset_refs,
                 assets: &self.assets,
                 net: &mut self.net,
                 http_response: Arc::clone(&self.http_response),
@@ -4794,7 +4854,7 @@ impl VoodooEditorApp {
         }
 
         if self.undo_baseline.is_none() {
-            self.undo_baseline = Some(self.capture_snapshot());
+            self.undo_baseline = self.capture_snapshot().ok();
         }
 
         // 3. Build pure-Rust egui UI
@@ -4892,7 +4952,6 @@ impl VoodooEditorApp {
             egui::TopBottomPanel::top("top_bar").show(ctx, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     ui.strong("VOODOO RUST");
-                    if ui.button("Output").clicked() { self.output_panel_open = !self.output_panel_open; }
                     ui.separator();
 
                     ui.menu_button("File", |ui| {
@@ -5215,7 +5274,7 @@ impl VoodooEditorApp {
                         {
                             self.undo_stack.clear();
                             self.redo_stack.clear();
-                            self.undo_baseline = Some(self.capture_snapshot());
+                            self.undo_baseline = self.capture_snapshot().ok();
                             self.has_uncommitted_edit = false;
                             ui.close_menu();
                         }
@@ -5467,6 +5526,11 @@ impl VoodooEditorApp {
                     });
 
                     ui.menu_button("View", |ui| {
+                        if ui.button("Output").clicked() {
+                            self.output_panel_open = !self.output_panel_open;
+                            ui.close_menu();
+                        }
+                        ui.separator();
                         ui.checkbox(&mut self.show_panels, "Master Editor Panels");
                         ui.separator();
                         ui.checkbox(
@@ -6926,6 +6990,15 @@ impl VoodooEditorApp {
                 && !self.egui_ctx.wants_pointer_input()
                 && !self.gizmo.is_interacting()
         });
+        if pointer_in_viewport
+            && !self.node_canvas.script_running
+            && self.cinematic_preview_previous_controller.is_none()
+            && editor_zoom_delta.abs() > f32::EPSILON
+        {
+            let zoom = editor_zoom_delta.clamp(-20.0, 20.0) * 0.65;
+            self.editor_camera.position += self.editor_camera.forward() * zoom;
+            self.scene.camera.position = self.editor_camera.position;
+        }
         let current_hit = if pointer_in_viewport {
             self.pointer_pos
                 .and_then(|pos| pick_scene_mesh(&self.scene, pos, screen_rect))
@@ -7680,7 +7753,7 @@ impl VoodooEditorApp {
         self.project.status_message = "New unsaved project".into();
         self.undo_stack.clear();
         self.redo_stack.clear();
-        self.undo_baseline = Some(self.capture_snapshot());
+        self.undo_baseline = self.capture_snapshot().ok();
         self.has_uncommitted_edit = false;
     }
 
@@ -7755,6 +7828,12 @@ impl VoodooEditorApp {
             );
         }
         if let Some(cached) = self.imported_asset_cache.get(&cache_key) {
+            for (mesh_index, mesh_id) in cached.mesh_ids.iter().enumerate() {
+                self.mesh_asset_refs.insert(*mesh_id, SavedGeometryRef {
+                    asset: asset_reference_path(rel_path),
+                    mesh_index: Some(mesh_index),
+                });
+            }
             let mut node_entities: Vec<Option<EntityId>> =
                 vec![None; cached.imported.nodes.len()];
             for (idx, node) in cached.imported.nodes.iter().enumerate() {
@@ -7810,7 +7889,10 @@ impl VoodooEditorApp {
     }
 
     fn commit_undo_step(&mut self) {
-        let current = self.capture_snapshot();
+        let current = match self.capture_snapshot() {
+            Ok(snapshot) => snapshot,
+            Err(error) => { self.project.status_message = error; return; }
+        };
         if let Some(prev) = self.undo_baseline.replace(current) {
             self.undo_stack.push(prev);
             if self.undo_stack.len() > 40 {
@@ -7825,10 +7907,14 @@ impl VoodooEditorApp {
         if self.has_uncommitted_edit {
             self.commit_undo_step();
         }
-        let Some(prev) = self.undo_stack.pop() else {
+        let Some(prev) = self.undo_stack.last().cloned() else {
             return;
         };
-        let current = self.capture_snapshot();
+        let current = match self.capture_snapshot() {
+            Ok(snapshot) => snapshot,
+            Err(error) => { self.project.status_message = error; return; }
+        };
+        self.undo_stack.pop();
         self.redo_stack.push(current);
         self.restore_snapshot(rhi, &prev, true);
         self.undo_baseline = Some(prev);
@@ -7837,10 +7923,14 @@ impl VoodooEditorApp {
     }
 
     fn perform_redo(&mut self, rhi: &mut dyn RhiDevice) {
-        let Some(next) = self.redo_stack.pop() else {
+        let Some(next) = self.redo_stack.last().cloned() else {
             return;
         };
-        let current = self.capture_snapshot();
+        let current = match self.capture_snapshot() {
+            Ok(snapshot) => snapshot,
+            Err(error) => { self.project.status_message = error; return; }
+        };
+        self.redo_stack.pop();
         self.undo_stack.push(current);
         self.restore_snapshot(rhi, &next, true);
         self.undo_baseline = Some(next);
@@ -7849,7 +7939,10 @@ impl VoodooEditorApp {
     }
 
     fn build_package_bundle(&mut self) {
-        let doc = self.capture_snapshot();
+        let doc = match self.capture_snapshot() {
+            Ok(doc) => doc,
+            Err(error) => { self.package_status = format!("Could not save project geometry assets: {error}"); return; }
+        };
         let safe_name = ProjectState::sanitize_name(&doc.project_name);
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -7920,10 +8013,34 @@ impl VoodooEditorApp {
         }
     }
 
-    pub fn capture_snapshot(&self) -> SavedProjectFile {
+    pub fn capture_snapshot(&mut self) -> Result<SavedProjectFile, String> {
+        // Every referenced mesh must resolve to an asset. Imported meshes reuse their
+        // original model file; generated geometry is content-addressed under Assets/internal.
+        let mesh_ids: Vec<MeshId> = self.scene.instances.iter().map(|instance| instance.mesh).collect();
+        let mut wrote_internal_assets = false;
+        for mesh_id in mesh_ids {
+            if self.mesh_asset_refs.contains_key(&mesh_id) {
+                continue;
+            }
+            let geometry = self.mesh_buckets.get(&mesh_id)
+                .ok_or_else(|| format!("Cannot save mesh {:?}: CPU geometry is unavailable", mesh_id))?;
+            let asset_data = serde_json::to_vec(&SavedMeshGeometry::from_bucket(geometry))
+                .map_err(|error| format!("Could not serialize generated mesh {:?}: {error}", mesh_id))?;
+            let asset_path = self.assets.save_internal_asset("meshes", "vmesh", &asset_data)?;
+            wrote_internal_assets = true;
+            self.mesh_asset_refs.insert(mesh_id, SavedGeometryRef {
+                asset: asset_path,
+                mesh_index: None,
+            });
+        }
+        if wrote_internal_assets {
+            self.assets.rescan();
+        }
+
         let mut saved_entities = Vec::new();
         let mut saved_entity_indices: HashMap<EntityId, usize> = HashMap::new();
-        let mut saved_mesh_geometries = Vec::new();
+        let saved_mesh_geometries = Vec::new();
+        // Keep stable per-snapshot mesh IDs for runtime caches and soft-body lookup.
         let mut mesh_geometry_indices: HashMap<MeshId, usize> = HashMap::new();
         let mut linked_lights = Vec::new();
         for (eid, meta) in &self.scene.entities {
@@ -7972,15 +8089,15 @@ impl VoodooEditorApp {
                 .filter(|instance| instance.entity == eid)
                 .enumerate()
                 .filter_map(|(slot_index, instance)| {
-                    let geometry = self.mesh_buckets.get(&instance.mesh)?;
+                    let _geometry = self.mesh_buckets.get(&instance.mesh)?;
                     let geometry_index = if let Some(index) = mesh_geometry_indices.get(&instance.mesh) {
                         *index
                     } else {
-                        let index = saved_mesh_geometries.len();
-                        saved_mesh_geometries.push(SavedMeshGeometry::from_bucket(geometry));
+                        let index = mesh_geometry_indices.len();
                         mesh_geometry_indices.insert(instance.mesh, index);
                         index
                     };
+                    let geometry_asset = self.mesh_asset_refs.get(&instance.mesh)?.clone();
                     let material = self.renderer.material_snapshot(instance.material)
                         .map(|(base_color, metallic, roughness, emissive)| SavedMaterial {
                             textures: self.hierarchy.material_textures.get(&instance.material).cloned().unwrap_or_default(),
@@ -7992,6 +8109,7 @@ impl VoodooEditorApp {
                     Some(SavedMeshSlot {
                         slot_index,
                         geometry_index,
+                        geometry_asset: Some(geometry_asset),
                         material,
                         material_asset: self.hierarchy.material_assets.get(&(eid, instance.material)).cloned(),
                         vertex_anim: Some(instance.vertex_anim),
@@ -8005,11 +8123,20 @@ impl VoodooEditorApp {
             let material = material_slots.first().and_then(|slot| slot.material.clone());
             let material_asset = material_slots.first().and_then(|slot| slot.material_asset.clone());
             let physics = self.entity_physics_desc.get(&eid).map(|desc| {
-                let (shape_kind, half_extents, radius) = match desc.shape {
-                    BodyShape::Sphere { radius } => (1, [radius; 3], radius),
+                // Collider geometry always comes from the entity's parent/render mesh asset.
+                // No collider-local geometry is written into the project document.
+                let parent_geometry = mesh_slots.first()
+                    .and_then(|slot| slot.geometry_asset.clone());
+                let (shape_kind, half_extents, radius) = match &desc.shape {
+                    BodyShape::Sphere { radius } => (1, [*radius; 3], *radius),
                     BodyShape::Box { half_extents } => (0, half_extents.to_array(), 0.75),
                     BodyShape::Plane { half_extents } => (2, [half_extents.x, 0.0, half_extents.y], 0.0),
-                    _ => (0, [0.75; 3], 0.75),
+                    BodyShape::TriangleMesh { .. } => {
+                        if parent_geometry.is_some() { (4, [0.75; 3], 0.0) } else { (0, [0.75; 3], 0.75) }
+                    }
+                    BodyShape::ConvexHull { .. } => {
+                        if parent_geometry.is_some() { (3, [0.75; 3], 0.75) } else { (0, [0.75; 3], 0.75) }
+                    }
                 };
                 let motion = match self.physics.motion_type(eid).unwrap_or(desc.motion) {
                     MotionType::Static => 0,
@@ -8017,12 +8144,9 @@ impl VoodooEditorApp {
                     MotionType::Dynamic => 2,
                 };
                 SavedPhysics {
-                    shape_kind,
-                    half_extents,
-                    radius,
-                    motion,
-                    mass: desc.mass,
-                    restitution: desc.restitution,
+                    shape_kind, half_extents, radius, mesh_asset: parent_geometry,
+                    mesh_vertices: Vec::new(), mesh_indices: Vec::new(),
+                    motion, mass: desc.mass, restitution: desc.restitution,
                 }
             });
             let parent_name = self
@@ -8030,6 +8154,12 @@ impl VoodooEditorApp {
                 .parent(eid)
                 .and_then(|pid| self.scene.entities.get(pid).map(|m| m.name.clone()));
             let sub_script = self.entity_sub_scripts.get(&eid).cloned();
+            let network = self.scene.transforms.slot_of(eid)
+                .map(|slot| SavedNetworkSettings {
+                    mask: self.net.entity_sync_mask(slot as u32).0,
+                    rate_hz: self.net.entity_sync_rate_hz(slot as u32),
+                })
+                .unwrap_or_default();
             saved_entities.push(SavedEntity {
                 name: meta.name.clone(),
                 active: meta.active,
@@ -8043,6 +8173,7 @@ impl VoodooEditorApp {
                 mesh_slots,
                 physics,
                 soft_body: self.hierarchy.soft_body_settings.get(&eid).cloned(),
+                network,
                 vertex_anim: inst_opt.map(|i| i.vertex_anim),
                 sprite: inst_opt.map(|i| i.sprite),
                 parent_name,
@@ -8073,7 +8204,7 @@ impl VoodooEditorApp {
             })
             .collect();
 
-        SavedProjectFile {
+        Ok(SavedProjectFile {
             version: 1,
             project_name: self.project.name.clone(),
             camera_mode: match self.controllers.active {
@@ -8129,11 +8260,14 @@ impl VoodooEditorApp {
             script_variables: self.node_canvas.script_variables.clone(),
             next_script_variable_id: self.node_canvas.next_script_variable_id,
             ui_canvas: Some(self.ui_canvas.clone()),
-        }
+        })
     }
 
     fn save_current_project(&mut self) {
-        let doc = self.capture_snapshot();
+        let doc = match self.capture_snapshot() {
+            Ok(doc) => doc,
+            Err(error) => { self.project.status_message = error; return; }
+        };
         match doc.to_json() {
             Ok(json) => {
                 if let Err(err) = self.project.save_json(&json) {
@@ -8215,9 +8349,15 @@ impl VoodooEditorApp {
         doc: &SavedProjectFile,
         preserve_project_meta: bool,
     ) {
+        // Network tracks are keyed by transform-pool slot. Clear the previous
+        // project's tracks before rebuilding the scene so reused slots cannot inherit flags.
+        for (slot, _) in self.net.tracked_slots() {
+            self.net.set_entity_sync(slot, NetEmitMask::NONE, 20.0);
+        }
         self.scene = Scene::new();
         self.mesh_hull_points.clear();
         self.mesh_buckets.clear();
+        self.mesh_asset_refs.clear();
         self.imported_asset_cache.clear();
         self.hierarchy.material_textures.clear();
         self.hierarchy.material_assets.clear();
@@ -8251,6 +8391,7 @@ impl VoodooEditorApp {
 
         let mut restored_material_ids: HashMap<String, MaterialId> = HashMap::new();
         let mut restored_mesh_ids: HashMap<usize, MeshId> = HashMap::new();
+        let mut restored_asset_mesh_ids: HashMap<(String, Option<usize>), MeshId> = HashMap::new();
         let mut name_to_eid = HashMap::new();
         let mut restored_entity_ids = Vec::with_capacity(doc.entities.len());
         let mut first_entity = None;
@@ -8327,24 +8468,70 @@ impl VoodooEditorApp {
                 let mut mesh_slots = se.mesh_slots.clone();
                 mesh_slots.sort_by_key(|slot| slot.slot_index);
                 for slot in mesh_slots {
-                    let Some(saved_geometry) = doc.mesh_geometries.get(slot.geometry_index) else {
-                        continue;
-                    };
-                    let (mesh, bounds) = if let Some(mesh) = restored_mesh_ids.get(&slot.geometry_index) {
-                        let bounds = self.mesh_buckets.get(mesh)
-                            .map(|bucket| bucket.bounds)
-                            .unwrap_or_default();
-                        (*mesh, bounds)
+                    let (mesh, bounds) = if let Some(reference) = slot.geometry_asset.as_ref() {
+                        let key = (reference.asset.clone(), reference.mesh_index);
+                        if let Some(mesh) = restored_asset_mesh_ids.get(&key) {
+                            let bounds = self.mesh_buckets.get(mesh)
+                                .map(|bucket| bucket.bounds)
+                                .unwrap_or_default();
+                            (*mesh, bounds)
+                        } else {
+                            let bytes = self.assets.read_bytes(&reference.asset)
+                                .ok_or_else(|| format!("Missing geometry asset {}", reference.asset));
+                            let bucket_result: Result<GeometryBucket, String> = bytes.and_then(|bytes| {
+                                let extension = Path::new(&reference.asset)
+                                    .extension().and_then(|ext| ext.to_str()).unwrap_or("");
+                                if extension.eq_ignore_ascii_case("vmesh") {
+                                    let geometry: SavedMeshGeometry = serde_json::from_slice(&bytes)
+                                        .map_err(|error| format!("Invalid geometry asset {}: {error}", reference.asset))?;
+                                    Ok(geometry.into_bucket())
+                                } else {
+                                    let imported = decode_model_bytes(&reference.asset, &bytes)
+                                        .map_err(|error| format!("Could not decode geometry asset {}: {error}", reference.asset))?;
+                                    let mesh_index = reference.mesh_index.unwrap_or(0);
+                                    imported.meshes.get(mesh_index)
+                                        .map(|mesh| mesh.geometry.clone())
+                                        .ok_or_else(|| format!("Geometry asset {} has no mesh at index {}", reference.asset, mesh_index))
+                                }
+                            });
+                            let bucket = match bucket_result {
+                                Ok(bucket) => bucket,
+                                Err(error) => {
+                                    log::error!("[ProjectLoad] Entity '{}': {error}", se.name);
+                                    continue;
+                                }
+                            };
+                            let mesh = self.renderer.geometry.push_geometry(&bucket);
+                            self.mesh_hull_points.insert(
+                                mesh,
+                                bucket.vertices.iter().map(|vertex| vertex.position).collect(),
+                            );
+                            self.mesh_buckets.insert(mesh, bucket.clone());
+                            self.mesh_asset_refs.insert(mesh, reference.clone());
+                            restored_asset_mesh_ids.insert(key, mesh);
+                            (mesh, bucket.bounds)
+                        }
+                    } else if let Some(saved_geometry) = doc.mesh_geometries.get(slot.geometry_index) {
+                        if let Some(mesh) = restored_mesh_ids.get(&slot.geometry_index) {
+                            let bounds = self.mesh_buckets.get(mesh)
+                                .map(|bucket| bucket.bounds)
+                                .unwrap_or_default();
+                            (*mesh, bounds)
+                        } else {
+                            let bucket = saved_geometry.clone().into_bucket();
+                            let mesh = self.renderer.geometry.push_geometry(&bucket);
+                            self.mesh_hull_points.insert(
+                                mesh,
+                                bucket.vertices.iter().map(|vertex| vertex.position).collect(),
+                            );
+                            self.mesh_buckets.insert(mesh, bucket.clone());
+                            restored_mesh_ids.insert(slot.geometry_index, mesh);
+                            (mesh, bucket.bounds)
+                        }
                     } else {
-                        let bucket = saved_geometry.clone().into_bucket();
-                        let mesh = self.renderer.geometry.push_geometry(&bucket);
-                        self.mesh_hull_points.insert(
-                            mesh,
-                            bucket.vertices.iter().map(|vertex| vertex.position).collect(),
-                        );
-                        self.mesh_buckets.insert(mesh, bucket.clone());
-                        restored_mesh_ids.insert(slot.geometry_index, mesh);
-                        (mesh, bucket.bounds)
+                        log::error!("[ProjectLoad] Entity '{}' mesh slot {} has no valid geometry asset or legacy geometry index {}",
+                            se.name, slot.slot_index, slot.geometry_index);
+                        continue;
                     };
                     let material = self.restore_mesh_material(
                         rhi,
@@ -8408,10 +8595,41 @@ impl VoodooEditorApp {
                 }
             }
 
-            if let Some(sp) = se.physics {
+            if let Some(sp) = se.physics.as_ref() {
+                let parent_bucket = self.scene.instances.iter()
+                    .find(|instance| instance.entity == eid)
+                    .and_then(|instance| self.mesh_buckets.get(&instance.mesh));
+                let parent_is_referenced = sp.mesh_asset.as_ref().is_some()
+                    || se.mesh_slots.iter().any(|slot| slot.geometry_asset.is_some());
                 let shape = match sp.shape_kind {
                     1 => BodyShape::Sphere { radius: sp.radius },
                     2 => BodyShape::Plane { half_extents: Vec2::new(sp.half_extents[0], sp.half_extents[2]) },
+                    3 => {
+                        let points = parent_bucket.map(|bucket| bucket.vertices.iter()
+                            .map(|vertex| vertex.position).collect::<Vec<_>>()).unwrap_or_default();
+                        if parent_is_referenced && has_usable_convex_hull(&points) {
+                            BodyShape::ConvexHull { points, max_convex_radius: 0.05 }
+                        } else {
+                            log::warn!("[ProjectLoad] Convex collider on '{}' has no compatible parent mesh; using cube guard", se.name);
+                            BodyShape::Box { half_extents: Vec3::splat(0.75) }
+                        }
+                    }
+                    4 => {
+                        if let Some(bucket) = parent_bucket.filter(|bucket| {
+                            bucket.vertices.len() >= 3 && bucket.lod_indices[0].len() >= 3 && bucket.lod_indices[0].iter().all(|index| (*index as usize) < bucket.vertices.len())
+                        }) {
+                            BodyShape::TriangleMesh {
+                                vertices: bucket.vertices.iter().map(|vertex| vertex.position).collect(),
+                                indices: bucket.lod_indices[0].clone(),
+                            }
+                        } else if !sp.mesh_vertices.is_empty() && sp.mesh_indices.len() >= 3 {
+                            // Compatibility path for projects saved before parent-asset colliders.
+                            BodyShape::TriangleMesh { vertices: sp.mesh_vertices.clone(), indices: sp.mesh_indices.clone() }
+                        } else {
+                            log::warn!("[ProjectLoad] Mesh collider on '{}' has no compatible parent mesh; using cube guard", se.name);
+                            BodyShape::Box { half_extents: Vec3::splat(0.75) }
+                        }
+                    }
                     _ => BodyShape::Box { half_extents: Vec3::from_array(sp.half_extents) },
                 };
                 let motion = match sp.motion {
@@ -8442,6 +8660,15 @@ impl VoodooEditorApp {
         }
         self.scene.transforms.propagate();
         for (saved_entity, &entity) in doc.entities.iter().zip(restored_entity_ids.iter()) {
+            if saved_entity.network.mask != 0 {
+                if let Some(slot) = self.scene.transforms.slot_of(entity) {
+                    self.net.set_entity_sync(
+                        slot as u32,
+                        NetEmitMask(saved_entity.network.mask),
+                        saved_entity.network.rate_hz,
+                    );
+                }
+            }
             if let Some(settings) = saved_entity.soft_body.clone() {
                 let mesh = self.scene.instances.iter()
                     .find(|instance| instance.entity == entity)

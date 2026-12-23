@@ -1,14 +1,14 @@
 {
   "schema_version": 1,
   "type_name": "PBR",
-  "name": "NewPBR",
+  "name": "voodooBlack",
   "textures": {
-    "base_color": null,
+    "base_color": "textures/concrete_floor_worn_001/concrete_floor_worn_001_diff_1k.jpg",
     "normal": null,
     "roughness": null,
     "metallic": null,
     "ao": null,
-    "orm": "Voodoo Rust Skull Emblem.png",
+    "orm": "textures/concrete_floor_worn_001/concrete_floor_worn_001_rough_1k.jpg",
     "displacement": null,
     "normal_map_type": "OpenGL",
     "uv_scale": [
@@ -20,12 +20,12 @@
       0.0
     ]
   },
-  "metallic_factor": 1.0,
+  "metallic_factor": 0.73,
   "roughness_factor": 0.75,
   "base_color_factor": [
-    0.0071944077,
-    0.0071944077,
-    0.0071944077,
+    0.0,
+    -0.0,
+    0.0,
     1.0
   ],
   "emissive_factor": [

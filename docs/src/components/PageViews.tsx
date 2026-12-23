@@ -26,6 +26,11 @@ import { ApiItemCard, KinematicVsPhysicsNotice } from './ApiItemCard';
 import { CodeBlock } from './CodeBlock';
 import { NodeCatalogTable } from './NodeCatalogTable';
 import { TerrainSchemaPlayground } from './TerrainSchemaPlayground';
+import networkingScreenshot from '../../../screenshots/activate-networking-in-gameplay-voodoo-editor.png';
+import windowsBuildScreenshot from '../../../screenshots/built-windows-target-exe.png';
+import runtimeUiScreenshot from '../../../screenshots/hot-to-use-ui-in-voodoo-editor.png';
+import toolchainScreenshot from '../../../screenshots/package-toolchain-configuration.png';
+import dedicatedServerScreenshot from '../../../screenshots/starting-dedicated-server-from-editor.png';
 
 const QUICKSTART_RUN = `git clone https://github.com/zlatnaspirala/voodoo-rust.git
 cd voodoo-rust/voodoo-rust
@@ -73,7 +78,7 @@ export function GeneralOverviewPage({ onNavigate }: PageNavProps) {
         <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono text-emerald-700 dark:text-emerald-400">
           <span>ALIAS: voodoo</span>
           <span aria-hidden="true">/</span>
-          <span>RUST EDITION 2024</span>
+          <span>BETA 0.4 PRE-RELEASE</span>
           <span aria-hidden="true">/</span>
           <span>13 CRATES</span>
           <span aria-hidden="true">/</span>
@@ -81,16 +86,16 @@ export function GeneralOverviewPage({ onNavigate }: PageNavProps) {
         </div>
 
         <h1 className="font-display text-2xl sm:text-4xl font-bold tracking-tight text-zinc-900 dark:text-zinc-50">
-          Voodoo Rust — Architecture &amp; Systems Manual
+          Build worlds visually. Ship them across platforms.
         </h1>
 
         <p className="text-xs sm:text-sm text-zinc-600 dark:text-zinc-300 leading-relaxed max-w-3xl">
-          Voodoo Rust is labeled version 0.2 beta and remains work in progress (the Rust crate manifests currently use version 0.1.0). The workspace includes a pure-Rust scene graph and AABB kinematics, GPU-driven renderer, optional Jolt integration, visual scripting, runtime UI, and platform-specific networking. Native clients use WebSocket transport; the Emscripten bridge supports WebRTC DataChannels. Target support depends on the backend and platform toolchain.
+          Voodoo Rust is a Rust-based real-time 3D engine with a visual editor built around a node-based scripting VM. Create scenes, connect assets, build gameplay logic, configure physics, and test multiplayer sessions in one workflow. The engine combines a GPU renderer, optional Jolt physics, runtime UI, and native and browser build paths.
         </p>
 
-        <div className="rounded border border-amber-900/70 bg-black px-3 py-2 text-xs leading-relaxed text-amber-200">
-          <strong className="font-mono">PROJECT STATUS · 0.2 BETA / WIP</strong>
-          <span className="ml-2 text-zinc-300">The CI workflow builds Linux, Windows, macOS, Android, Android TV, Raspberry Pi, and Emscripten targets. Other listed platform guides are build paths and may need additional validation on their target hardware.</span>
+        <div className="rounded border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-[#111] px-3 py-2 text-xs leading-relaxed text-zinc-600 dark:text-zinc-300">
+          <strong className="font-mono">BETA 0.4 · PRE-RELEASE</strong>
+          <span className="ml-2 text-zinc-600 dark:text-zinc-300">The editor, Visual Script workflow and multiplayer path have reached a stable milestone. Platform support and optional integrations still depend on the selected backend and toolchain.</span>
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-4 border border-zinc-200 dark:border-emerald-950/80 rounded divide-y sm:divide-y-0 sm:divide-x divide-zinc-200 dark:divide-emerald-950/70 bg-zinc-50 dark:bg-[#070b08]">
@@ -120,6 +125,33 @@ export function GeneralOverviewPage({ onNavigate }: PageNavProps) {
           </div>
         </div>
       </div>
+
+      <section className="space-y-3">
+        <div className="flex flex-wrap items-end justify-between gap-2">
+          <div>
+            <div className="text-[10px] font-mono tracking-[0.18em] text-zinc-500 dark:text-zinc-500">THE WORKBENCH</div>
+            <h2 className="font-display text-base sm:text-xl font-bold text-zinc-900 dark:text-zinc-100">A visual workflow, from scene to session</h2>
+          </div>
+          <span className="text-[10px] font-mono text-zinc-500 dark:text-zinc-500">BETA 0.4</span>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <figure className="overflow-hidden rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#101010]">
+            <img src={runtimeUiScreenshot} alt="Voodoo Rust editor showing the in-game UI workflow" className="block w-full aspect-video object-cover" loading="lazy" />
+            <figcaption className="px-3 py-2 text-xs text-zinc-600 dark:text-zinc-400">Build interactive runtime UI from the editor.</figcaption>
+          </figure>
+          <figure className="overflow-hidden rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#101010]">
+            <img src={windowsBuildScreenshot} alt="Voodoo Rust packaged Windows runtime executable" className="block w-full aspect-video object-cover" loading="lazy" />
+            <figcaption className="px-3 py-2 text-xs text-zinc-600 dark:text-zinc-400">Package a standalone Windows runtime.</figcaption>
+          </figure>
+        </div>
+      </section>
+
+      <section className="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#101010] p-4 sm:p-5 space-y-2">
+        <h3 className="font-display text-sm sm:text-base font-semibold text-zinc-900 dark:text-zinc-100">Asset workflow</h3>
+        <p className="text-xs sm:text-sm leading-relaxed text-zinc-600 dark:text-zinc-300">
+          Manage project assets from the editor's Assets view: remove the selected asset without deleting an entire asset category, and rename material assets through the rename dialog. Scene and material references remain part of the project workflow.
+        </p>
+      </section>
 
       <div className="space-y-3">
         <div className="flex items-baseline justify-between gap-2">
@@ -577,6 +609,17 @@ export function PlatformsPage() {
         <CodeBlock code={selected.commands} label={`build · ${selected.id}`} />
       </div>
 
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+        <figure className="overflow-hidden rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#101010]">
+          <img src={toolchainScreenshot} alt="Voodoo Rust package toolchain configuration" className="block w-full aspect-video object-cover" loading="lazy" />
+          <figcaption className="px-3 py-2 text-xs text-zinc-600 dark:text-zinc-400">Configure platform SDKs and validate the packaging toolchain.</figcaption>
+        </figure>
+        <figure className="overflow-hidden rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#101010]">
+          <img src={windowsBuildScreenshot} alt="Standalone Windows runtime package output" className="block w-full aspect-video object-cover" loading="lazy" />
+          <figcaption className="px-3 py-2 text-xs text-zinc-600 dark:text-zinc-400">The packaged runtime is separate from the editor application.</figcaption>
+        </figure>
+      </div>
+
       <div className="space-y-3">
         <h2 className="font-display text-base sm:text-lg font-bold text-zinc-900 dark:text-zinc-100">
           Automatic GPU RenderTier Fallback Matrix
@@ -677,8 +720,8 @@ export function CoreApiPage() {
 
   return (
     <div className="space-y-5 sm:space-y-6">
-      <div className="rounded border border-amber-900/70 bg-black px-3 py-2 text-xs text-amber-200">
-        API status: version 0.2 beta / work in progress. This overview tracks the workspace source; signatures and target support can change between revisions.
+      <div className="rounded border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-[#111] px-3 py-2 text-xs text-zinc-600 dark:text-zinc-300">
+        API reference · Beta 0.4 pre-release. This overview tracks the workspace source; signatures and target support can change between revisions.
       </div>
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-lg border border-zinc-200 dark:border-emerald-950/70 bg-white dark:bg-[#0b120d] p-3 sm:p-4">
         <div className="flex flex-wrap gap-1.5">
@@ -794,7 +837,14 @@ export function ScriptingPage() {
         </div>
       )}
 
-      <div className="space-y-3">
+        <section className="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#101010] p-4 sm:p-5 space-y-2">
+        <h3 className="font-display text-sm sm:text-base font-semibold text-zinc-900 dark:text-zinc-100">Variable nodes carry their own default value</h3>
+        <p className="text-xs sm:text-sm leading-relaxed text-zinc-600 dark:text-zinc-300">
+          A <span className="font-mono">Set Variable</span> node exposes the variable's value as an editable input pin with a typed default. Set a Boolean directly on the node for simple true/false switches, or connect another node when the value should be computed. A separate constant node is not required for a fixed value.
+        </p>
+      </section>
+
+    <div className="space-y-3">
         <div>
           <h2 className="font-display text-base sm:text-xl font-bold text-zinc-900 dark:text-zinc-100">
             Visual Script &amp; WGSL Node Catalog
@@ -817,7 +867,7 @@ export function NetworkingPage() {
     <div className="space-y-5 sm:space-y-6">
       <div className="rounded-lg border border-zinc-200 dark:border-emerald-950/70 bg-white dark:bg-[#0b120d] p-4 sm:p-5 space-y-3">
         <h2 className="font-display text-base sm:text-lg font-semibold text-zinc-900 dark:text-zinc-100">
-          WebSocket Signaling &amp; DataChannel Wire Packets
+          Multiplayer sessions, replication &amp; signaling
         </h2>
         <div className="overflow-x-auto rounded border border-zinc-200 dark:border-emerald-950/70">
           <table className="w-full text-left border-collapse text-[11px] sm:text-xs">
@@ -847,7 +897,17 @@ export function NetworkingPage() {
         </div>
       </div>
 
-      <CodeBlock code={NET_SCRIPT_SNIPPET} label="rust · granular NetEmitMask sync" />
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+        <figure className="overflow-hidden rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#101010]">
+          <img src={networkingScreenshot} alt="Networking configuration inside a Voodoo Rust gameplay visual script" className="block w-full aspect-video object-cover" loading="lazy" />
+          <figcaption className="px-3 py-2 text-xs text-zinc-600 dark:text-zinc-400">Configure networking as part of gameplay logic.</figcaption>
+        </figure>
+        <figure className="overflow-hidden rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#101010]">
+          <img src={dedicatedServerScreenshot} alt="Starting the Voodoo Rust dedicated signaling server from the editor" className="block w-full aspect-video object-cover" loading="lazy" />
+          <figcaption className="px-3 py-2 text-xs text-zinc-600 dark:text-zinc-400">Launch and monitor the dedicated signaling server.</figcaption>
+        </figure>
+      </div>
+\n      <CodeBlock code={NET_SCRIPT_SNIPPET} label="rust · granular NetEmitMask sync" />
 
       <div className="space-y-4">
         {netItems.map((item) => (
