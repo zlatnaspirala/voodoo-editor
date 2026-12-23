@@ -98,6 +98,8 @@ fn winit_to_egui_key(code: KeyCode) -> Option<egui::Key> {
         KeyCode::End => Some(egui::Key::End),
         KeyCode::PageUp => Some(egui::Key::PageUp),
         KeyCode::PageDown => Some(egui::Key::PageDown),
+        KeyCode::KeyC => Some(egui::Key::C),
+        KeyCode::KeyD => Some(egui::Key::D),
         KeyCode::KeyZ => Some(egui::Key::Z),
         KeyCode::KeyY => Some(egui::Key::Y),
         KeyCode::KeyV => Some(egui::Key::V),
