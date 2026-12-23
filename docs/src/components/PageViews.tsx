@@ -713,8 +713,8 @@ export function CoreApiPage() {
 
   return (
     <div className="space-y-5 sm:space-y-6">
-      <div className="rounded border border-amber-900/70 bg-black px-3 py-2 text-xs text-amber-200">
-        API status: version 0.2 beta / work in progress. This overview tracks the workspace source; signatures and target support can change between revisions.
+      <div className="rounded border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-[#111] px-3 py-2 text-xs text-zinc-600 dark:text-zinc-300">
+        API reference · Beta 0.4 pre-release. This overview tracks the workspace source; signatures and target support can change between revisions.
       </div>
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-lg border border-zinc-200 dark:border-emerald-950/70 bg-white dark:bg-[#0b120d] p-3 sm:p-4">
         <div className="flex flex-wrap gap-1.5">
