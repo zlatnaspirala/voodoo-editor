@@ -3339,6 +3339,8 @@ pub struct VoodooEditorApp {
     package_build_running: bool,
     package_build_rx: Option<Receiver<String>>,
     pending_package_build: Option<PackageTarget>,
+    entity_clipboard: Option<SavedEntity>,
+    entity_clipboard_paste_count: u32,
     undo_stack: Vec<SavedProjectFile>,
     redo_stack: Vec<SavedProjectFile>,
     undo_baseline: Option<SavedProjectFile>,
@@ -3586,6 +3588,72 @@ impl VoodooEditorApp {
         }
     }
 
+
+    fn copy_selected_entity(&mut self) {
+        let Some(selected) = self.hierarchy.selected_entity else {
+            self.project.status_message = "Select one scene entity to copy.".into();
+            return;
+        };
+        let Some(index) = self.scene.entities.keys().position(|entity| *entity == selected) else {
+            self.project.status_message = "The selected scene entity no longer exists.".into();
+            return;
+        };
+        match self.capture_snapshot() {
+            Ok(snapshot) => {
+                if let Some(entity) = snapshot.entities.get(index) {
+                    self.entity_clipboard = Some(entity.clone());
+                    self.entity_clipboard_paste_count = 0;
+                    self.project.status_message = format!("Copied scene entity '{}'.", entity.name);
+                } else {
+                    self.project.status_message = "Could not capture the selected scene entity.".into();
+                }
+            }
+            Err(error) => self.project.status_message = error,
+        }
+    }
+
+    fn paste_entity(&mut self, rhi: &mut dyn RhiDevice) {
+        let Some(mut copied) = self.entity_clipboard.clone() else {
+            self.project.status_message = "The scene clipboard is empty. Select an entity and press Ctrl+C.".into();
+            return;
+        };
+        let mut snapshot = match self.capture_snapshot() {
+            Ok(snapshot) => snapshot,
+            Err(error) => {
+                self.project.status_message = error;
+                return;
+            }
+        };
+
+        let base_name = format!("{} Copy", copied.name);
+        let mut name = base_name.clone();
+        let mut suffix = 2u32;
+        while self.scene.entities.values().any(|meta| meta.name == name) {
+            name = format!("{base_name} {suffix}");
+            suffix += 1;
+        }
+        copied.name = name.clone();
+        copied.parent_name = None;
+        copied.transform.translation.x += 1.5 * (self.entity_clipboard_paste_count as f32 + 1.0);
+        snapshot.entities.push(copied);
+
+        self.restore_snapshot(rhi, &snapshot, true);
+        self.hierarchy.selected_entity = self.scene.entities.iter()
+            .find(|(_, meta)| meta.name == name)
+            .map(|(entity, _)| *entity);
+        self.hierarchy.selected_ui_element = None;
+        self.entity_clipboard_paste_count = self.entity_clipboard_paste_count.saturating_add(1);
+        self.project.dirty = true;
+        self.has_uncommitted_edit = true;
+        self.project.status_message = format!("Pasted scene entity '{name}'.");
+    }
+
+    fn duplicate_selected_entity(&mut self, rhi: &mut dyn RhiDevice) {
+        self.copy_selected_entity();
+        if self.entity_clipboard.is_some() {
+            self.paste_entity(rhi);
+        }
+    }
 
     fn despawn_entity_full(&mut self, eid: EntityId) {
         for instance in self.scene.instances.iter().filter(|instance| instance.entity == eid) {
@@ -4188,6 +4256,8 @@ impl VoodooEditorApp {
             package_build_running: false,
             package_build_rx: None,
             pending_package_build: None,
+            entity_clipboard: None,
+            entity_clipboard_paste_count: 0,
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
             undo_baseline: None,
@@ -4863,17 +4933,26 @@ impl VoodooEditorApp {
         let mut screen_rect_out = None;
         let full_output = self.egui_ctx.clone().run(raw_input, |ctx| {
             if !ctx.wants_keyboard_input() {
-                let (cmd_z, cmd_y, cmd_shift_z) = ctx.input(|i| {
+                let (cmd_z, cmd_y, cmd_shift_z, cmd_c, cmd_v, cmd_d) = ctx.input(|i| {
                     (
                         i.modifiers.command && !i.modifiers.shift && i.key_pressed(egui::Key::Z),
                         i.modifiers.command && i.key_pressed(egui::Key::Y),
                         i.modifiers.command && i.modifiers.shift && i.key_pressed(egui::Key::Z),
+                        i.modifiers.command && i.key_pressed(egui::Key::C),
+                        i.modifiers.command && i.key_pressed(egui::Key::V),
+                        i.modifiers.command && i.key_pressed(egui::Key::D),
                     )
                 });
                 if cmd_z {
                     self.pending_undo = true;
                 } else if cmd_y || cmd_shift_z {
                     self.pending_redo = true;
+                } else if cmd_c {
+                    self.copy_selected_entity();
+                } else if cmd_v {
+                    self.paste_entity(rhi);
+                } else if cmd_d {
+                    self.duplicate_selected_entity(rhi);
                 }
             }
 
