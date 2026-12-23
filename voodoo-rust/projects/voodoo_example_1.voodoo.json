@@ -104,9 +104,9 @@
       "active": true,
       "transform": {
         "translation": [
-          10.074725,
-          -6.344635e-9,
-          -5.865852
+          11.914715,
+          2.1686718,
+          5.321663
         ],
         "rotation": [
           8.63291e-9,
@@ -501,7 +501,7 @@
         "translation": [
           3.7165554,
           0.8545368,
-          -1.9508302
+          0.6730604
         ],
         "rotation": [
           0.526696,
@@ -732,7 +732,7 @@
       "active": true,
       "transform": {
         "translation": [
-          14.856385,
+          2.9484227,
           0.7348046,
           6.527235
         ],
@@ -935,7 +935,7 @@
       "active": true,
       "transform": {
         "translation": [
-          13.996863,
+          2.6540499,
           0.674945,
           4.35097
         ],
@@ -1138,9 +1138,9 @@
       "active": true,
       "transform": {
         "translation": [
-          -1.4458909,
-          0.74708444,
-          -0.12346734
+          0.48501077,
+          1.4415675,
+          3.255563
         ],
         "rotation": [
           0.16058955,
@@ -1863,397 +1863,6 @@
           "edges": []
         }
       }
-    },
-    {
-      "name": "ScriptPyramid",
-      "active": true,
-      "transform": {
-        "translation": [
-          -8.5,
-          0.2,
-          0.0
-        ],
-        "rotation": [
-          0.0,
-          0.041875973,
-          0.0,
-          0.99912286
-        ],
-        "scale": [
-          1.0,
-          1.0,
-          1.0
-        ]
-      },
-      "primitive": "Empty",
-      "water": null,
-      "light": null,
-      "material": null,
-      "material_asset": null,
-      "material_slots": [],
-      "mesh_slots": [],
-      "physics": null,
-      "soft_body": null,
-      "network": {
-        "mask": 0,
-        "rate_hz": 20.0
-      },
-      "vertex_anim": null,
-      "sprite": null,
-      "parent_name": null,
-      "sub_script": null
-    },
-    {
-      "name": "ScriptPyramid",
-      "active": true,
-      "transform": {
-        "translation": [
-          -8.5,
-          0.2,
-          0.0
-        ],
-        "rotation": [
-          0.0,
-          0.0,
-          0.0,
-          1.0
-        ],
-        "scale": [
-          1.0,
-          1.0,
-          1.0
-        ]
-      },
-      "primitive": "Empty",
-      "water": null,
-      "light": null,
-      "material": null,
-      "material_asset": null,
-      "material_slots": [],
-      "mesh_slots": [],
-      "physics": null,
-      "soft_body": null,
-      "network": {
-        "mask": 0,
-        "rate_hz": 20.0
-      },
-      "vertex_anim": null,
-      "sprite": null,
-      "parent_name": null,
-      "sub_script": null
-    },
-    {
-      "name": "ScriptKnot",
-      "active": true,
-      "transform": {
-        "translation": [
-          6.9,
-          2.4,
-          0.0
-        ],
-        "rotation": [
-          0.0,
-          -0.0,
-          0.0,
-          1.0
-        ],
-        "scale": [
-          0.7501373,
-          0.7501373,
-          0.7501373
-        ]
-      },
-      "primitive": "Empty",
-      "water": null,
-      "light": null,
-      "material": {
-        "textures": {
-          "base_color": null,
-          "normal": null,
-          "roughness": null,
-          "metallic": null,
-          "ao": null,
-          "orm": null,
-          "displacement": null,
-          "normal_map_type": "OpenGL",
-          "uv_scale": [
-            0.0,
-            0.0
-          ],
-          "uv_offset": [
-            0.0,
-            0.0
-          ]
-        },
-        "base_color": [
-          0.25,
-          0.82,
-          0.96,
-          1.0
-        ],
-        "metallic": 0.85,
-        "roughness": 0.18,
-        "emissive": [
-          0.0,
-          0.0,
-          0.0
-        ]
-      },
-      "material_asset": null,
-      "material_slots": [
-        {
-          "slot_index": 0,
-          "material": {
-            "textures": {
-              "base_color": null,
-              "normal": null,
-              "roughness": null,
-              "metallic": null,
-              "ao": null,
-              "orm": null,
-              "displacement": null,
-              "normal_map_type": "OpenGL",
-              "uv_scale": [
-                0.0,
-                0.0
-              ],
-              "uv_offset": [
-                0.0,
-                0.0
-              ]
-            },
-            "base_color": [
-              0.25,
-              0.82,
-              0.96,
-              1.0
-            ],
-            "metallic": 0.85,
-            "roughness": 0.18,
-            "emissive": [
-              0.0,
-              0.0,
-              0.0
-            ]
-          },
-          "material_asset": null
-        }
-      ],
-      "mesh_slots": [
-        {
-          "slot_index": 0,
-          "geometry_index": 4,
-          "geometry_asset": {
-            "asset": "internal/meshes/4c72f1765055248c.vmesh",
-            "mesh_index": null
-          },
-          "material": {
-            "textures": {
-              "base_color": null,
-              "normal": null,
-              "roughness": null,
-              "metallic": null,
-              "ao": null,
-              "orm": null,
-              "displacement": null,
-              "normal_map_type": "OpenGL",
-              "uv_scale": [
-                0.0,
-                0.0
-              ],
-              "uv_offset": [
-                0.0,
-                0.0
-              ]
-            },
-            "base_color": [
-              0.25,
-              0.82,
-              0.96,
-              1.0
-            ],
-            "metallic": 0.85,
-            "roughness": 0.18,
-            "emissive": [
-              0.0,
-              0.0,
-              0.0
-            ]
-          },
-          "material_asset": null,
-          "vertex_anim": {
-            "mode": "None",
-            "speed": 2.0,
-            "amplitude": 0.25,
-            "frequency": 2.5,
-            "morph_weight": 0.0,
-            "morph_base_vertex": -1
-          },
-          "sprite": {
-            "enabled": false,
-            "cols": 8,
-            "rows": 4,
-            "start_frame": 0,
-            "frame_count": 1,
-            "fps": 10.0,
-            "flip_x": false,
-            "billboard_y": false
-          },
-          "cast_shadows": true,
-          "visible": true
-        }
-      ],
-      "physics": null,
-      "soft_body": null,
-      "network": {
-        "mask": 0,
-        "rate_hz": 20.0
-      },
-      "vertex_anim": {
-        "mode": "None",
-        "speed": 2.0,
-        "amplitude": 0.25,
-        "frequency": 2.5,
-        "morph_weight": 0.0,
-        "morph_base_vertex": -1
-      },
-      "sprite": {
-        "enabled": false,
-        "cols": 8,
-        "rows": 4,
-        "start_frame": 0,
-        "frame_count": 1,
-        "fps": 10.0,
-        "flip_x": false,
-        "billboard_y": false
-      },
-      "parent_name": null,
-      "sub_script": null
-    },
-    {
-      "name": "ScriptPyramid",
-      "active": true,
-      "transform": {
-        "translation": [
-          -8.5,
-          0.2,
-          0.0
-        ],
-        "rotation": [
-          0.0,
-          0.0,
-          0.0,
-          1.0
-        ],
-        "scale": [
-          1.0,
-          1.0,
-          1.0
-        ]
-      },
-      "primitive": "Empty",
-      "water": null,
-      "light": null,
-      "material": {
-        "textures": {
-          "base_color": null,
-          "normal": null,
-          "roughness": null,
-          "metallic": null,
-          "ao": null,
-          "orm": null,
-          "displacement": null,
-          "normal_map_type": "OpenGL",
-          "uv_scale": [
-            0.0,
-            0.0
-          ],
-          "uv_offset": [
-            0.0,
-            0.0
-          ]
-        },
-        "base_color": [
-          0.95,
-          0.78,
-          0.28,
-          1.0
-        ],
-        "metallic": 0.85,
-        "roughness": 0.22,
-        "emissive": [
-          0.0,
-          0.0,
-          0.0
-        ]
-      },
-      "material_asset": null,
-      "material_slots": [
-        {
-          "slot_index": 0,
-          "material": {
-            "textures": {
-              "base_color": null,
-              "normal": null,
-              "roughness": null,
-              "metallic": null,
-              "ao": null,
-              "orm": null,
-              "displacement": null,
-              "normal_map_type": "OpenGL",
-              "uv_scale": [
-                0.0,
-                0.0
-              ],
-              "uv_offset": [
-                0.0,
-                0.0
-              ]
-            },
-            "base_color": [
-              0.95,
-              0.78,
-              0.28,
-              1.0
-            ],
-            "metallic": 0.85,
-            "roughness": 0.22,
-            "emissive": [
-              0.0,
-              0.0,
-              0.0
-            ]
-          },
-          "material_asset": null
-        }
-      ],
-      "mesh_slots": [],
-      "physics": null,
-      "soft_body": null,
-      "network": {
-        "mask": 0,
-        "rate_hz": 20.0
-      },
-      "vertex_anim": {
-        "mode": "None",
-        "speed": 2.0,
-        "amplitude": 0.25,
-        "frequency": 2.5,
-        "morph_weight": 0.0,
-        "morph_base_vertex": -1
-      },
-      "sprite": {
-        "enabled": false,
-        "cols": 8,
-        "rows": 4,
-        "start_frame": 0,
-        "frame_count": 1,
-        "fps": 10.0,
-        "flip_x": false,
-        "billboard_y": false
-      },
-      "parent_name": null,
-      "sub_script": null
     }
   ],
   "animations": [],
