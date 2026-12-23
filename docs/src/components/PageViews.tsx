@@ -146,6 +146,13 @@ export function GeneralOverviewPage({ onNavigate }: PageNavProps) {
         </div>
       </section>
 
+      <section className="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#101010] p-4 sm:p-5 space-y-2">
+        <h3 className="font-display text-sm sm:text-base font-semibold text-zinc-900 dark:text-zinc-100">Asset workflow</h3>
+        <p className="text-xs sm:text-sm leading-relaxed text-zinc-600 dark:text-zinc-300">
+          Manage project assets from the editor's Assets view: remove the selected asset without deleting an entire asset category, and rename material assets through the rename dialog. Scene and material references remain part of the project workflow.
+        </p>
+      </section>
+
       <div className="space-y-3">
         <div className="flex items-baseline justify-between gap-2">
           <h2 className="font-display text-base sm:text-xl font-bold text-zinc-900 dark:text-zinc-100">
@@ -830,7 +837,14 @@ export function ScriptingPage() {
         </div>
       )}
 
-      <div className="space-y-3">
+        <section className="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#101010] p-4 sm:p-5 space-y-2">
+        <h3 className="font-display text-sm sm:text-base font-semibold text-zinc-900 dark:text-zinc-100">Variable nodes carry their own default value</h3>
+        <p className="text-xs sm:text-sm leading-relaxed text-zinc-600 dark:text-zinc-300">
+          A <span className="font-mono">Set Variable</span> node exposes the variable's value as an editable input pin with a typed default. Set a Boolean directly on the node for simple true/false switches, or connect another node when the value should be computed. A separate constant node is not required for a fixed value.
+        </p>
+      </section>
+
+    <div className="space-y-3">
         <div>
           <h2 className="font-display text-base sm:text-xl font-bold text-zinc-900 dark:text-zinc-100">
             Visual Script &amp; WGSL Node Catalog
