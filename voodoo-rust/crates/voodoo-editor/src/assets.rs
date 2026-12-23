@@ -472,7 +472,7 @@ fn scan_dir_recursive(root: &Path, dir: &Path, out: &mut BTreeMap<String, AssetE
 
 #[cfg(test)]
 mod texture_decode_tests {
-    use super::decode_texture_rgba8;
+    use super::{decode_texture_rgba8, stable_asset_hash};
 
     #[test]
     fn internal_asset_hash_is_stable_and_content_sensitive() {
