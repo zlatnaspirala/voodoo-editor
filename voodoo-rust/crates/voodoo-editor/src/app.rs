@@ -3589,14 +3589,14 @@ impl VoodooEditorApp {
     }
 
 
-    fn copy_selected_entity(&mut self) {
+    fn copy_selected_entity(&mut self) -> bool {
         let Some(selected) = self.hierarchy.selected_entity else {
             self.project.status_message = "Select one scene entity to copy.".into();
-            return;
+            return false;
         };
         let Some(index) = self.scene.entities.keys().position(|entity| *entity == selected) else {
             self.project.status_message = "The selected scene entity no longer exists.".into();
-            return;
+            return false;
         };
         match self.capture_snapshot() {
             Ok(snapshot) => {
@@ -3604,11 +3604,16 @@ impl VoodooEditorApp {
                     self.entity_clipboard = Some(entity.clone());
                     self.entity_clipboard_paste_count = 0;
                     self.project.status_message = format!("Copied scene entity '{}'.", entity.name);
+                    true
                 } else {
                     self.project.status_message = "Could not capture the selected scene entity.".into();
+                    false
                 }
             }
-            Err(error) => self.project.status_message = error,
+            Err(error) => {
+                self.project.status_message = error;
+                false
+            }
         }
     }
 
@@ -3649,8 +3654,7 @@ impl VoodooEditorApp {
     }
 
     fn duplicate_selected_entity(&mut self, rhi: &mut dyn RhiDevice) {
-        self.copy_selected_entity();
-        if self.entity_clipboard.is_some() {
+        if self.copy_selected_entity() {
             self.paste_entity(rhi);
         }
     }
