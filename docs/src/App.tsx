@@ -136,8 +136,8 @@ export default function App() {
         </div>
       </header>
 
-      <div className="border-b border-amber-950 bg-black px-3.5 py-1.5 text-center text-[10px] sm:text-[11px] font-mono tracking-wide text-amber-200">
-        PROJECT STATUS · 0.2 BETA / WIP · CRATE MANIFESTS 0.1.0 · PLATFORM SUPPORT VARIES BY BACKEND
+      <div className="border-b border-zinc-200 dark:border-zinc-800 bg-zinc-100 dark:bg-[#101010] px-3.5 py-1.5 text-center text-[10px] sm:text-[11px] font-mono tracking-wide text-zinc-600 dark:text-zinc-400">
+        VOODOO RUST · BETA 0.4 PRE-RELEASE · DOCUMENTATION
       </div>
 
       {/* Mobile slide-down full chapter drawer */}
