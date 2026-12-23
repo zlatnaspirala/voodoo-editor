@@ -1111,6 +1111,13 @@ fn draw_graph_nodes<K>(
     assets: Option<&AssetRegistry>,
     node_color: impl Fn(&K) -> Color32,
 ) -> (bool, bool) {
+    // Enforce the graph viewport as a hard boundary for both painting and
+    // interaction. Nodes and wires may extend beyond it in graph space, but
+    // must never spill into adjacent editor panels.
+    let clip_rect = canvas_rect.intersect(ui.clip_rect());
+    ui.set_clip_rect(clip_rect);
+    let painter = painter.with_clip_rect(clip_rect);
+
     let origin = canvas_rect.left_top().to_vec2() + pan;
     let mut graph_dirty = false;
     let mut node_moved = false;
@@ -1270,6 +1277,7 @@ fn draw_graph_nodes<K>(
                         .max_rect(edit_rect)
                         .layout(egui::Layout::left_to_right(egui::Align::Center)),
                 );
+                child.set_clip_rect(clip_rect);
                 child.spacing_mut().item_spacing.x = 2.0;
                 match &mut pin.default_value {
                     PinDefault::Float(v) => {
