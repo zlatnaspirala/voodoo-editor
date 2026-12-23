@@ -451,11 +451,6 @@ fn scan_dir_recursive(root: &Path, dir: &Path, out: &mut BTreeMap<String, AssetE
             continue;
         }
         let kind = classify_extension(&path);
-        let extension = path
-            .extension()
-            .and_then(|ext| ext.to_str())
-            .unwrap_or_default()
-            .to_ascii_lowercase();
         // Keep unrecognized extensions visible in the asset browser. They use the
         // dedicated unknown-file icon and remain available for inspection.
         let Ok(rel) = path.strip_prefix(root) else {

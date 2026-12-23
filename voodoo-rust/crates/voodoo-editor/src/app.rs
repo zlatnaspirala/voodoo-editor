@@ -1112,7 +1112,7 @@ fn has_usable_convex_hull(points: &[[f32; 3]]) -> bool {
         return false;
     }
     let origin = Vec3::from_array(points[0]);
-    let mut first_axis = None;
+    let mut first_axis: Option<Vec3> = None;
     let mut normal = None;
     for point in points.iter().skip(1) {
         let axis = Vec3::from_array(*point) - origin;
@@ -4104,7 +4104,7 @@ impl VoodooEditorApp {
         visuals.override_text_color = Some(egui::Color32::from_rgb(232, 236, 244));
         egui_ctx.set_visuals(visuals);
 
-        let mut app = Self {
+        let app = Self {
             scene: Scene::new(),
             physics: PhysicsWorld::new(Vec3::new(0.0, -9.81, 0.0)),
             renderer: VoodooRenderer::new(rhi),

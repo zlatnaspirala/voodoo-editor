@@ -119,7 +119,7 @@ pub fn paint_asset_icon(
     painter: &egui::Painter,
     rect: Rect,
     kind: AssetKind,
-    ext: &str,
+    _ext: &str,
     texture: Option<&egui::TextureHandle>,
 ) {
     if let Some(texture) = texture {
@@ -455,7 +455,7 @@ impl AssetsPanelState {
                             let (rect, response) = ui.allocate_exact_size(tile_size, egui::Sense::click());
                             if selected {
                                 ui.painter().rect_filled(rect, 5.0, Color32::from_rgb(33, 62, 102));
-                                ui.painter().rect_stroke(rect, 5.0, Stroke::new(1.0, Color32::from_rgb(60, 130, 230)));
+                                ui.painter().rect_stroke(rect, 5.0, Stroke::new(1.0_f32, Color32::from_rgb(60, 130, 230)));
                             } else if response.hovered() {
                                 ui.painter().rect_filled(rect, 5.0, Color32::from_rgb(30, 36, 48));
                             }
@@ -466,15 +466,15 @@ impl AssetsPanelState {
                             let p1 = center + Vec2::new(0.0, -7.0);
                             let p2 = center + Vec2::new(20.0, 5.0);
                             let path_color = Color32::from_rgb(96, 210, 190);
-                            let path_stroke = Stroke::new(2.0, path_color);
+                            let path_stroke = Stroke::new(2.0_f32, path_color);
                             ui.painter().line_segment([p0, p1], path_stroke);
                             ui.painter().line_segment([p1, p2], path_stroke);
                             for point in [p0, p1, p2] {
                                 ui.painter().circle_filled(point, 3.5, Color32::from_rgb(20, 24, 34));
-                                ui.painter().circle_stroke(point, 3.5, Stroke::new(1.5, path_color));
+                                ui.painter().circle_stroke(point, 3.5, Stroke::new(1.5_f32, path_color));
                             }
                             let camera = Rect::from_center_size(center + Vec2::new(0.0, 0.0), Vec2::new(12.0, 8.0));
-                            ui.painter().rect_stroke(camera, 1.5, Stroke::new(1.2, Color32::from_rgb(190, 220, 255)));
+                            ui.painter().rect_stroke(camera, 1.5, Stroke::new(1.2_f32, Color32::from_rgb(190, 220, 255)));
                             ui.painter().line_segment(
                                 [Pos2::new(camera.max.x, camera.center().y - 2.0), Pos2::new(camera.max.x + 4.0, camera.center().y - 4.0)],
                                 Stroke::new(1.2, Color32::from_rgb(190, 220, 255)),
@@ -709,7 +709,7 @@ impl AssetsPanelState {
                                 ui.painter().rect_stroke(
                                     item_rect,
                                     5.0,
-                                    Stroke::new(1.0, Color32::from_rgb(60, 130, 230)),
+                                    Stroke::new(1.0_f32, Color32::from_rgb(60, 130, 230)),
                                 );
                             } else if item_response.hovered() {
                                 ui.painter().rect_filled(

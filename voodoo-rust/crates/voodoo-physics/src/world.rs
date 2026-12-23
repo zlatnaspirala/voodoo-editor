@@ -90,6 +90,7 @@ pub struct CollisionEvent {
     pub impulse: f32,
 }
 
+#[cfg(not(feature = "jolt-cpp"))]
 struct FallbackBody {
     entity: EntityId,
     shape: BodyShape,
@@ -101,6 +102,7 @@ struct FallbackBody {
     vel: Vec3,
 }
 
+#[cfg(not(feature = "jolt-cpp"))]
 struct FallbackTerrainTri {
     entity: EntityId,
     a: Vec3,
@@ -118,6 +120,7 @@ pub struct CharacterState {
 }
 
 pub struct PhysicsWorld {
+    #[cfg(not(feature = "jolt-cpp"))]
     gravity: Vec3,
     accum_dt: f32,
     body_to_entity: HashMap<u32, EntityId>,
@@ -153,6 +156,7 @@ impl PhysicsWorld {
             "Jolt failed to create a physics world; check that JOLT_PHYSICS_DIR headers and the linked Jolt library have matching versions and build settings"
         );
         Self {
+            #[cfg(not(feature = "jolt-cpp"))]
             gravity,
             accum_dt: 0.0,
             body_to_entity: HashMap::new(),
