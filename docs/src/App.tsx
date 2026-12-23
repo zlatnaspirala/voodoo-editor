@@ -76,7 +76,7 @@ export default function App() {
   const topBarPages: DocPageId[] = ['general', 'install', 'platforms', 'core-api', 'scripting'];
 
   return (
-    <div className="min-h-screen flex flex-col bg-black text-zinc-100 hacker-grid-bg">
+    <div className="min-h-screen flex flex-col bg-zinc-50 text-zinc-900 dark:bg-[#080808] dark:text-zinc-100 hacker-grid-bg">
       {/* Compact sticky top bar (48px mobile / 56px desktop -> <8% mobile viewport height) */}
       <header className="sticky top-0 z-30 h-12 sm:h-14 border-b border-zinc-200 dark:border-emerald-950/80 bg-white/95 dark:bg-[#070b08]/95 backdrop-blur">
         <div className="max-w-[1440px] mx-auto h-full px-3.5 sm:px-6 flex items-center justify-between gap-4 sm:gap-8">
@@ -127,11 +127,11 @@ export default function App() {
           <button
             type="button"
             onClick={() => setDarkMode((prev) => !prev)}
-            aria-label={darkMode ? 'Switch to light theme' : 'Switch to dark hacker theme'}
+            aria-label={darkMode ? 'Switch to light theme' : 'Switch to dark theme'}
             className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-mono rounded border border-zinc-200 dark:border-emerald-900/70 bg-white dark:bg-[#0b120d] text-zinc-800 dark:text-emerald-300 hover:bg-zinc-100 dark:hover:bg-emerald-950/40 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             {darkMode ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
-            <span>{darkMode ? 'Light' : 'Hacker'}</span>
+            <span>{darkMode ? 'Light' : 'Dark'}</span>
           </button>
         </div>
       </header>
