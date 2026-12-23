@@ -1065,6 +1065,15 @@ impl SubScriptWindowState {
         }
         let root_world = scene.transforms.world(root_eid).unwrap_or(Mat4::IDENTITY);
         let root_inverse = root_world.inverse();
+        let parent_scale = scene
+            .transforms
+            .local(root_eid)
+            .map(|t| t.scale)
+            .unwrap_or(Vec3::ONE);
+        // The preview is drawn in root-local coordinates, but unlike a full
+        // inverse-world transform it must retain the root's global scale.
+        // This keeps the visible mesh in sync with the collider wireframes.
+        let root_scale = Mat4::from_scale(parent_scale);
         let preview_meshes: Vec<(Mat4, &GeometryBucket, Color32)> = scene
             .instances
             .iter()
@@ -1077,7 +1086,7 @@ impl SubScriptWindowState {
                 } else {
                     Color32::from_rgb(105, 155, 205)
                 };
-                Some((root_inverse * world, geometry, color))
+                Some((root_scale * root_inverse * world, geometry, color))
             })
             .collect();
 
@@ -1163,12 +1172,6 @@ impl SubScriptWindowState {
         }
 
         // 3. Ground Drop Shadows
-        let parent_scale = scene
-            .transforms
-            .local(root_eid)
-            .map(|t| t.scale)
-            .unwrap_or(Vec3::ONE);
-
         let shadow_rad = (parent_scale.x.max(parent_scale.z) * 1.1).clamp(0.6, 4.0);
         let (root_ground_pos, _) = project(Vec3::ZERO);
         painter.circle_filled(
@@ -1416,7 +1419,6 @@ impl SubScriptWindowState {
         // child collider offsets and dimensions inherit the parent scale.
         if self.preview_show_colliders {
             let coll_stroke = Stroke::new(2.0_f32, Color32::from_rgb(34, 197, 94));
-            let root_scale = Mat4::from_scale(parent_scale);
             let root_transform = scene.transforms.local(root_eid).unwrap_or_default();
 
             for &eid in &subtree_entities {
