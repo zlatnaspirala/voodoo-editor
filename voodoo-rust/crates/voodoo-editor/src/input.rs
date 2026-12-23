@@ -130,7 +130,7 @@ impl Default for EditorCameraState {
             position: Vec3::new(0.0, 4.5, 12.0),
             yaw: std::f32::consts::PI,
             pitch: -0.25268,
-            move_speed: 8.0,
+            move_speed: 18.0,
         }
     }
 }
