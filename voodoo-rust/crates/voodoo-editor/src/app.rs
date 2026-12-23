@@ -3594,7 +3594,7 @@ impl VoodooEditorApp {
             self.project.status_message = "Select one scene entity to copy.".into();
             return false;
         };
-        let Some(index) = self.scene.entities.keys().position(|entity| *entity == selected) else {
+        let Some(index) = self.scene.entities.keys().position(|entity| entity == selected) else {
             self.project.status_message = "The selected scene entity no longer exists.".into();
             return false;
         };
@@ -3645,7 +3645,7 @@ impl VoodooEditorApp {
         self.restore_snapshot(rhi, &snapshot, true);
         self.hierarchy.selected_entity = self.scene.entities.iter()
             .find(|(_, meta)| meta.name == name)
-            .map(|(entity, _)| *entity);
+            .map(|(entity, _)| entity);
         self.hierarchy.selected_ui_element = None;
         self.entity_clipboard_paste_count = self.entity_clipboard_paste_count.saturating_add(1);
         self.project.dirty = true;

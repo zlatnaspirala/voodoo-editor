@@ -12,7 +12,7 @@ mod web {
     use glam::{EulerRot, Mat4, Quat, Vec3};
     use voodoo_core::{EntityId, ProjectionMode, Scene, Transform};
     use voodoo_gltf::{
-        PbrMaterialAsset, PbrMaterialTextureSet, SceneImport, create_box, create_icosphere,
+        GeometryBucket, PbrMaterialAsset, PbrMaterialTextureSet, SceneImport, create_box, create_icosphere,
         create_named_geometry, create_plane, load_glb_bytes, load_obj_bytes, load_ply_bytes,
     };
     use voodoo_graph::{CompiledProgram, EngineScriptHost, ScriptVm, compile_visual_script, compile_visual_script_with_variables};
@@ -25,7 +25,7 @@ mod web {
     use voodoo_runtime::cinematic::RuntimeCinematicPlayback;
     use voodoo_runtime::orbit_camera::OrbitCameraController;
     use voodoo_runtime::softbody::SoftBodyRuntimeSystem;
-    use voodoo_runtime::project::{SavedCinematicPath, SavedMaterial, SavedPrimitiveKind, SavedProjectFile};
+    use voodoo_runtime::project::{SavedCinematicPath, SavedGeometryRef, SavedMaterial, SavedMeshGeometry, SavedPrimitiveKind, SavedProjectFile};
 
     unsafe extern "C" {
         fn emscripten_set_main_loop_arg(
@@ -201,6 +201,40 @@ mod web {
             .map_err(|error| format!("Could not read asset '{relative}': {error}"))
     }
 
+    fn load_runtime_geometry_asset(reference: &SavedGeometryRef) -> Result<GeometryBucket, String> {
+        let bytes = read_runtime_asset_bytes(&reference.asset)?;
+        let extension = std::path::Path::new(&reference.asset)
+            .extension()
+            .and_then(|value| value.to_str())
+            .unwrap_or("");
+        if extension.eq_ignore_ascii_case("vmesh") {
+            let geometry: SavedMeshGeometry = serde_json::from_slice(&bytes)
+                .map_err(|error| format!("Invalid geometry asset '{}': {error}", reference.asset))?;
+            return Ok(geometry.into_bucket());
+        }
+
+        let lower = reference.asset.to_ascii_lowercase();
+        let imported = if lower.ends_with(".obj") {
+            load_obj_bytes(&bytes)
+        } else if lower.ends_with(".ply") {
+            load_ply_bytes(&bytes)
+        } else {
+            load_glb_bytes(&bytes)
+        }
+        .map_err(|error| format!("Could not decode geometry asset '{}': {error}", reference.asset))?;
+        let mesh_index = reference.mesh_index.unwrap_or(0);
+        imported
+            .meshes
+            .get(mesh_index)
+            .map(|mesh| mesh.geometry.clone())
+            .ok_or_else(|| {
+                format!(
+                    "Geometry asset '{}' has no mesh at index {}",
+                    reference.asset, mesh_index
+                )
+            })
+    }
+
     fn load_runtime_material_document(path: &str) -> Option<RuntimeMaterialDocument> {
         let bytes = match read_runtime_asset_bytes(path) {
             Ok(bytes) => bytes,
@@ -359,12 +393,15 @@ mod web {
             scene.probes.insert(*probe);
         }
 
-        let buckets: Vec<_> = doc
+        // Keep legacy inline geometry indexed while resolving newer asset-backed slots.
+        let mut buckets: HashMap<usize, GeometryBucket> = doc
             .mesh_geometries
             .iter()
             .cloned()
-            .map(|geometry| geometry.into_bucket())
+            .enumerate()
+            .map(|(index, geometry)| (index, geometry.into_bucket()))
             .collect();
+        let mut asset_geometry_indices = HashSet::new();
         let mut uploaded_meshes = HashMap::new();
         let mut material_textures = HashMap::new();
         let mut entities_by_name = HashMap::new();
@@ -409,12 +446,22 @@ mod web {
             }
 
             for slot in &saved.mesh_slots {
-                let Some(bucket) = buckets.get(slot.geometry_index) else {
+                if let Some(reference) = slot.geometry_asset.as_ref() {
+                    if !asset_geometry_indices.contains(&slot.geometry_index) {
+                        let bucket = load_runtime_geometry_asset(reference)
+                            .map_err(|error| format!("Entity '{}': {error}", saved.name))?;
+                        buckets.insert(slot.geometry_index, bucket);
+                        asset_geometry_indices.insert(slot.geometry_index);
+                    }
+                } else if !buckets.contains_key(&slot.geometry_index) {
                     return Err(format!(
-                        "Entity '{}' references missing mesh geometry {}",
+                        "Entity '{}' references missing mesh geometry {} and has no geometry asset reference",
                         saved.name, slot.geometry_index
                     ));
-                };
+                }
+                let bucket = buckets.get(&slot.geometry_index).ok_or_else(|| {
+                    format!("Entity '{}' references unavailable mesh geometry {}", saved.name, slot.geometry_index)
+                })?;
                 let mesh = *uploaded_meshes
                     .entry(slot.geometry_index)
                     .or_insert_with(|| renderer.geometry.push_geometry(bucket));
@@ -496,7 +543,7 @@ mod web {
                 continue;
             };
             let Some(&mesh) = uploaded_meshes.get(&slot.geometry_index) else { continue };
-            let Some(geometry) = buckets.get(slot.geometry_index) else { continue };
+            let Some(geometry) = buckets.get(&slot.geometry_index) else { continue };
             let world = scene.transforms.world(entity).unwrap_or(Mat4::IDENTITY);
             if let Err(error) = soft_bodies.attach(entity, mesh, geometry, world, settings) {
                 log::warn!("[SoftBody] Could not restore '{}' in Web runtime: {error}", saved.name);
