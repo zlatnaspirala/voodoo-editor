@@ -775,6 +775,7 @@ impl AssetsPanelState {
         ui.separator();
 
         // Selected Asset Preview Card
+        let mut request_delete: Option<String> = None;
         if let Some(selected_path) = self.selected_rel_path.clone() {
             let needs_refresh = self
                 .cached
@@ -877,13 +878,17 @@ impl AssetsPanelState {
                                 })
                                 .clicked()
                             {
-                                self.delete_confirmation = Some(preview.rel_path.clone());
+                                request_delete = Some(preview.rel_path.clone());
                             }
                         });
                     });
             }
         } else {
             ui.label("No assets found matching current filters.");
+        }
+
+        if let Some(path) = request_delete {
+            self.delete_confirmation = Some(path);
         }
 
         if let Some(path) = self.delete_confirmation.clone() {
