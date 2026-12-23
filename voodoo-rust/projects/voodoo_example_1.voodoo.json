@@ -74,8 +74,8 @@
       }
     }
   ],
-  "camera_yaw": 192.96448,
-  "camera_pitch": -0.72,
+  "camera_yaw": 190.59451,
+  "camera_pitch": -1.42,
   "camera_dist": 39.599987,
   "camera_target": [
     0.0,
@@ -104,9 +104,9 @@
       "active": true,
       "transform": {
         "translation": [
-          8.661837,
-          0.0000654161,
-          -8.112115
+          11.914715,
+          2.1686718,
+          5.321663
         ],
         "rotation": [
           8.63291e-9,
@@ -499,20 +499,20 @@
       "active": true,
       "transform": {
         "translation": [
-          3.955189,
-          0.9048037,
-          0.9016618
+          3.7165554,
+          0.8545368,
+          0.6730604
         ],
         "rotation": [
-          0.5011763,
-          -0.49970236,
-          0.500336,
-          -0.49878228
+          0.526696,
+          -0.5266961,
+          0.47179112,
+          -0.47180063
         ],
         "scale": [
-          1.2329705,
-          1.2329705,
-          1.2329705
+          1.1404347,
+          1.1404347,
+          1.1404347
         ]
       },
       "primitive": "Box",
@@ -732,14 +732,14 @@
       "active": true,
       "transform": {
         "translation": [
-          2.9484243,
-          0.73480463,
-          6.5272355
+          2.9484227,
+          0.7348046,
+          6.527235
         ],
         "rotation": [
-          0.0011571681,
-          0.2108041,
-          -0.001460251,
+          0.0011572156,
+          0.21080408,
+          -0.001460371,
           0.9775266
         ],
         "scale": [
@@ -935,15 +935,15 @@
       "active": true,
       "transform": {
         "translation": [
-          2.6540482,
-          0.67494506,
+          2.6540499,
+          0.674945,
           4.35097
         ],
         "rotation": [
-          -0.6416182,
-          -0.2971647,
-          -0.29720622,
-          0.6416289
+          -0.64161813,
+          -0.29716483,
+          -0.29720616,
+          0.641629
         ],
         "scale": [
           0.9004352,
@@ -1138,15 +1138,15 @@
       "active": true,
       "transform": {
         "translation": [
-          0.48634818,
-          0.7498076,
-          3.2563229
+          0.48501077,
+          1.4415675,
+          3.255563
         ],
         "rotation": [
-          -0.1613761,
-          -0.6883634,
-          0.6885384,
-          -0.1613338
+          0.16058955,
+          0.68778616,
+          -0.68911433,
+          0.16211915
         ],
         "scale": [
           1.0,
@@ -1863,358 +1863,6 @@
           "edges": []
         }
       }
-    },
-    {
-      "name": "PlySplat",
-      "active": true,
-      "transform": {
-        "translation": [
-          0.0,
-          5.0,
-          0.0
-        ],
-        "rotation": [
-          1.0,
-          0.0,
-          0.0,
-          -4.371139e-8
-        ],
-        "scale": [
-          10.0,
-          10.0,
-          10.0
-        ]
-      },
-      "primitive": "Empty",
-      "water": null,
-      "light": null,
-      "material": null,
-      "material_asset": null,
-      "material_slots": [],
-      "mesh_slots": [],
-      "physics": null,
-      "soft_body": null,
-      "network": {
-        "mask": 0,
-        "rate_hz": 20.0
-      },
-      "vertex_anim": null,
-      "sprite": null,
-      "parent_name": null,
-      "sub_script": null
-    },
-    {
-      "name": "ScriptKnot",
-      "active": true,
-      "transform": {
-        "translation": [
-          6.9,
-          2.4,
-          0.0
-        ],
-        "rotation": [
-          0.0,
-          -0.0,
-          0.0,
-          1.0
-        ],
-        "scale": [
-          1.0607426,
-          1.0607426,
-          1.0607426
-        ]
-      },
-      "primitive": "Empty",
-      "water": null,
-      "light": null,
-      "material": {
-        "textures": {
-          "base_color": null,
-          "normal": null,
-          "roughness": null,
-          "metallic": null,
-          "ao": null,
-          "orm": null,
-          "displacement": null,
-          "normal_map_type": "OpenGL",
-          "uv_scale": [
-            0.0,
-            0.0
-          ],
-          "uv_offset": [
-            0.0,
-            0.0
-          ]
-        },
-        "base_color": [
-          0.25,
-          0.82,
-          0.96,
-          1.0
-        ],
-        "metallic": 0.85,
-        "roughness": 0.18,
-        "emissive": [
-          0.0,
-          0.0,
-          0.0
-        ]
-      },
-      "material_asset": null,
-      "material_slots": [
-        {
-          "slot_index": 0,
-          "material": {
-            "textures": {
-              "base_color": null,
-              "normal": null,
-              "roughness": null,
-              "metallic": null,
-              "ao": null,
-              "orm": null,
-              "displacement": null,
-              "normal_map_type": "OpenGL",
-              "uv_scale": [
-                0.0,
-                0.0
-              ],
-              "uv_offset": [
-                0.0,
-                0.0
-              ]
-            },
-            "base_color": [
-              0.25,
-              0.82,
-              0.96,
-              1.0
-            ],
-            "metallic": 0.85,
-            "roughness": 0.18,
-            "emissive": [
-              0.0,
-              0.0,
-              0.0
-            ]
-          },
-          "material_asset": null
-        }
-      ],
-      "mesh_slots": [
-        {
-          "slot_index": 0,
-          "geometry_index": 4,
-          "geometry_asset": {
-            "asset": "internal/meshes/4c72f1765055248c.vmesh",
-            "mesh_index": null
-          },
-          "material": {
-            "textures": {
-              "base_color": null,
-              "normal": null,
-              "roughness": null,
-              "metallic": null,
-              "ao": null,
-              "orm": null,
-              "displacement": null,
-              "normal_map_type": "OpenGL",
-              "uv_scale": [
-                0.0,
-                0.0
-              ],
-              "uv_offset": [
-                0.0,
-                0.0
-              ]
-            },
-            "base_color": [
-              0.25,
-              0.82,
-              0.96,
-              1.0
-            ],
-            "metallic": 0.85,
-            "roughness": 0.18,
-            "emissive": [
-              0.0,
-              0.0,
-              0.0
-            ]
-          },
-          "material_asset": null,
-          "vertex_anim": {
-            "mode": "None",
-            "speed": 2.0,
-            "amplitude": 0.25,
-            "frequency": 2.5,
-            "morph_weight": 0.0,
-            "morph_base_vertex": -1
-          },
-          "sprite": {
-            "enabled": false,
-            "cols": 8,
-            "rows": 4,
-            "start_frame": 0,
-            "frame_count": 1,
-            "fps": 10.0,
-            "flip_x": false,
-            "billboard_y": false
-          },
-          "cast_shadows": true,
-          "visible": true
-        }
-      ],
-      "physics": null,
-      "soft_body": null,
-      "network": {
-        "mask": 0,
-        "rate_hz": 20.0
-      },
-      "vertex_anim": {
-        "mode": "None",
-        "speed": 2.0,
-        "amplitude": 0.25,
-        "frequency": 2.5,
-        "morph_weight": 0.0,
-        "morph_base_vertex": -1
-      },
-      "sprite": {
-        "enabled": false,
-        "cols": 8,
-        "rows": 4,
-        "start_frame": 0,
-        "frame_count": 1,
-        "fps": 10.0,
-        "flip_x": false,
-        "billboard_y": false
-      },
-      "parent_name": null,
-      "sub_script": null
-    },
-    {
-      "name": "ScriptPyramid",
-      "active": true,
-      "transform": {
-        "translation": [
-          -8.5,
-          0.2,
-          0.0
-        ],
-        "rotation": [
-          0.0,
-          -0.71447235,
-          0.0,
-          0.69966364
-        ],
-        "scale": [
-          1.0,
-          1.0,
-          1.0
-        ]
-      },
-      "primitive": "Empty",
-      "water": null,
-      "light": null,
-      "material": {
-        "textures": {
-          "base_color": null,
-          "normal": null,
-          "roughness": null,
-          "metallic": null,
-          "ao": null,
-          "orm": null,
-          "displacement": null,
-          "normal_map_type": "OpenGL",
-          "uv_scale": [
-            0.0,
-            0.0
-          ],
-          "uv_offset": [
-            0.0,
-            0.0
-          ]
-        },
-        "base_color": [
-          0.95,
-          0.78,
-          0.28,
-          1.0
-        ],
-        "metallic": 0.85,
-        "roughness": 0.22,
-        "emissive": [
-          0.0,
-          0.0,
-          0.0
-        ]
-      },
-      "material_asset": null,
-      "material_slots": [
-        {
-          "slot_index": 0,
-          "material": {
-            "textures": {
-              "base_color": null,
-              "normal": null,
-              "roughness": null,
-              "metallic": null,
-              "ao": null,
-              "orm": null,
-              "displacement": null,
-              "normal_map_type": "OpenGL",
-              "uv_scale": [
-                0.0,
-                0.0
-              ],
-              "uv_offset": [
-                0.0,
-                0.0
-              ]
-            },
-            "base_color": [
-              0.95,
-              0.78,
-              0.28,
-              1.0
-            ],
-            "metallic": 0.85,
-            "roughness": 0.22,
-            "emissive": [
-              0.0,
-              0.0,
-              0.0
-            ]
-          },
-          "material_asset": null
-        }
-      ],
-      "mesh_slots": [],
-      "physics": null,
-      "soft_body": null,
-      "network": {
-        "mask": 0,
-        "rate_hz": 20.0
-      },
-      "vertex_anim": {
-        "mode": "None",
-        "speed": 2.0,
-        "amplitude": 0.25,
-        "frequency": 2.5,
-        "morph_weight": 0.0,
-        "morph_base_vertex": -1
-      },
-      "sprite": {
-        "enabled": false,
-        "cols": 8,
-        "rows": 4,
-        "start_frame": 0,
-        "frame_count": 1,
-        "fps": 10.0,
-        "flip_x": false,
-        "billboard_y": false
-      },
-      "parent_name": null,
-      "sub_script": null
     }
   ],
   "animations": [],
@@ -3417,45 +3065,6 @@
             "default_value": "None"
           }
         ]
-      },
-      {
-        "id": 32,
-        "title": "UI On Switch Toggle",
-        "kind": "UiOnSwitchToggle",
-        "pos": [
-          2048.0,
-          -253.0
-        ],
-        "inputs": [
-          {
-            "name": "element_name",
-            "dir": "Input",
-            "ty": "String",
-            "default_value": {
-              "String": "SoundSwitch"
-            }
-          }
-        ],
-        "outputs": [
-          {
-            "name": "exec",
-            "dir": "Output",
-            "ty": "Exec",
-            "default_value": "None"
-          },
-          {
-            "name": "element_name",
-            "dir": "Output",
-            "ty": "String",
-            "default_value": "None"
-          },
-          {
-            "name": "is_checked",
-            "dir": "Output",
-            "ty": "Bool",
-            "default_value": "None"
-          }
-        ]
       }
     ],
     "edges": [
@@ -3746,7 +3355,7 @@
         "y": 126.0,
         "w": 208.0,
         "h": 30.0,
-        "text": "Add splat",
+        "text": "Sound",
         "font_size": 14.0,
         "text_color": [
           0.95,
