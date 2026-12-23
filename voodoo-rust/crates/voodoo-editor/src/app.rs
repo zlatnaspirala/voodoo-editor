@@ -4479,8 +4479,16 @@ impl VoodooEditorApp {
         raw_input: egui::RawInput,
     ) -> egui::PlatformOutput {
         let mut primary_clicked = false;
+        let mut editor_zoom_delta = 0.0_f32;
         for event in &raw_input.events {
             match event {
+                egui::Event::MouseWheel { unit, delta, .. } => {
+                    editor_zoom_delta += match unit {
+                        egui::MouseWheelUnit::Line => delta.y * 0.8,
+                        egui::MouseWheelUnit::Point => delta.y * 0.01,
+                        egui::MouseWheelUnit::Page => delta.y * 5.0,
+                    };
+                }
                 egui::Event::PointerMoved(pos) => self.pointer_pos = Some(*pos),
                 egui::Event::PointerGone => self.pointer_pos = None,
                 egui::Event::PointerButton {
@@ -4944,7 +4952,6 @@ impl VoodooEditorApp {
             egui::TopBottomPanel::top("top_bar").show(ctx, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     ui.strong("VOODOO RUST");
-                    if ui.button("Output").clicked() { self.output_panel_open = !self.output_panel_open; }
                     ui.separator();
 
                     ui.menu_button("File", |ui| {
@@ -5519,6 +5526,11 @@ impl VoodooEditorApp {
                     });
 
                     ui.menu_button("View", |ui| {
+                        if ui.button("Output").clicked() {
+                            self.output_panel_open = !self.output_panel_open;
+                            ui.close_menu();
+                        }
+                        ui.separator();
                         ui.checkbox(&mut self.show_panels, "Master Editor Panels");
                         ui.separator();
                         ui.checkbox(
@@ -6978,6 +6990,15 @@ impl VoodooEditorApp {
                 && !self.egui_ctx.wants_pointer_input()
                 && !self.gizmo.is_interacting()
         });
+        if pointer_in_viewport
+            && !self.node_canvas.script_running
+            && self.cinematic_preview_previous_controller.is_none()
+            && editor_zoom_delta.abs() > f32::EPSILON
+        {
+            let zoom = editor_zoom_delta.clamp(-20.0, 20.0) * 0.65;
+            self.editor_camera.position += self.editor_camera.forward() * zoom;
+            self.scene.camera.position = self.editor_camera.position;
+        }
         let current_hit = if pointer_in_viewport {
             self.pointer_pos
                 .and_then(|pos| pick_scene_mesh(&self.scene, pos, screen_rect))
