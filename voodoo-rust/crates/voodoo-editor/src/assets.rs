@@ -308,6 +308,77 @@ impl AssetRegistry {
         Ok(())
     }
 
+    /// Rename a material asset and keep its embedded display name in sync.
+    /// Texture references remain unchanged because they are project-relative paths.
+    pub fn rename_material_asset(&mut self, rel_path: &str, requested_name: &str) -> Result<String, String> {
+        let normalized = sanitize_rel_path(rel_path)
+            .ok_or_else(|| "Invalid material asset path".to_string())?;
+        if Path::new(&normalized).extension().and_then(|ext| ext.to_str()) != Some("material") {
+            return Err("Only .material assets can be renamed here".into());
+        }
+        if self.bundled.contains_key(&normalized) {
+            return Err("Bundled engine assets cannot be renamed".into());
+        }
+
+        let name = requested_name.trim();
+        let safe_name: String = name.chars()
+            .map(|character| {
+                if character.is_ascii_alphanumeric() || character == '-' || character == '_' {
+                    character
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        let safe_name = safe_name.trim_matches('_');
+        if safe_name.is_empty() {
+            return Err("Enter a valid material name".into());
+        }
+
+        let old_file_name = Path::new(&normalized).file_stem()
+            .and_then(|stem| stem.to_str())
+            .ok_or_else(|| "Invalid current material filename".to_string())?;
+        if old_file_name == safe_name {
+            return Ok(normalized);
+        }
+
+        let root = self.root_dir.as_ref()
+            .ok_or_else(|| "Assets folder is unavailable".to_string())?;
+        let old_path = root.join(&normalized);
+        let canonical_root = std::fs::canonicalize(root)
+            .map_err(|error| format!("Could not resolve assets folder: {error}"))?;
+        let canonical_old = std::fs::canonicalize(&old_path)
+            .map_err(|error| format!("Could not resolve selected material: {error}"))?;
+        if !canonical_old.starts_with(&canonical_root) || !canonical_old.is_file() {
+            return Err("Selected material is not a file inside the assets folder".into());
+        }
+
+        let parent_rel = Path::new(&normalized).parent().unwrap_or_else(|| Path::new(""));
+        let new_rel = parent_rel.join(format!("{safe_name}.material"))
+            .to_string_lossy().replace('\\', "/");
+        let new_path = root.join(&new_rel);
+        if new_path.exists() {
+            return Err(format!("A material named '{safe_name}' already exists in this folder"));
+        }
+
+        let bytes = std::fs::read(&canonical_old)
+            .map_err(|error| format!("Could not read material asset: {error}"))?;
+        let mut document = serde_json::from_slice::<PbrMaterialDocument>(&bytes)
+            .map_err(|error| format!("Invalid material asset {normalized}: {error}"))?;
+        document.name = safe_name.to_string();
+        let updated = serde_json::to_vec_pretty(&document)
+            .map_err(|error| format!("Could not serialize renamed material: {error}"))?;
+
+        std::fs::write(&new_path, updated)
+            .map_err(|error| format!("Could not write renamed material: {error}"))?;
+        if let Err(error) = std::fs::remove_file(&canonical_old) {
+            let _ = std::fs::remove_file(&new_path);
+            return Err(format!("Could not remove old material file: {error}"));
+        }
+        self.rescan();
+        Ok(new_rel)
+    }
+
     /// Create a uniquely named standard PBR material in materials/ and return its asset path.
     pub fn create_pbr_material(&mut self, base_name: &str) -> Result<String, String> {
         let safe_name: String = base_name.trim().chars()
