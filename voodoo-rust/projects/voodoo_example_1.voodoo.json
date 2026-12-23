@@ -74,8 +74,8 @@
       }
     }
   ],
-  "camera_yaw": 190.59451,
-  "camera_pitch": -1.42,
+  "camera_yaw": 189.93457,
+  "camera_pitch": -0.35500005,
   "camera_dist": 39.599987,
   "camera_target": [
     0.0,
@@ -104,9 +104,9 @@
       "active": true,
       "transform": {
         "translation": [
-          11.914715,
-          2.1686718,
-          5.321663
+          11.161794,
+          2.5460947,
+          10.140455
         ],
         "rotation": [
           8.63291e-9,
@@ -500,8 +500,8 @@
       "transform": {
         "translation": [
           3.7165554,
-          0.8545368,
-          0.6730604
+          4.951287,
+          -0.0057258755
         ],
         "rotation": [
           0.526696,
@@ -510,9 +510,9 @@
           -0.47180063
         ],
         "scale": [
-          1.1404347,
-          1.1404347,
-          1.1404347
+          3.0,
+          3.0,
+          3.0
         ]
       },
       "primitive": "Box",
@@ -522,10 +522,10 @@
         "textures": {
           "base_color": "icons/html5.png",
           "normal": null,
-          "roughness": null,
+          "roughness": "Voodoo Rust Skull Emblem.png",
           "metallic": null,
           "ao": null,
-          "orm": "Voodoo Rust Skull Emblem.png",
+          "orm": null,
           "displacement": null,
           "normal_map_type": "OpenGL",
           "uv_scale": [
@@ -543,15 +543,15 @@
           1.0,
           1.0
         ],
-        "metallic": 0.81,
-        "roughness": 0.77,
+        "metallic": 0.78,
+        "roughness": 0.76,
         "emissive": [
           0.0,
           0.0,
           0.0
         ]
       },
-      "material_asset": null,
+      "material_asset": "materials/voodoo-html5.material",
       "material_slots": [
         {
           "slot_index": 0,
@@ -559,10 +559,10 @@
             "textures": {
               "base_color": "icons/html5.png",
               "normal": null,
-              "roughness": null,
+              "roughness": "Voodoo Rust Skull Emblem.png",
               "metallic": null,
               "ao": null,
-              "orm": "Voodoo Rust Skull Emblem.png",
+              "orm": null,
               "displacement": null,
               "normal_map_type": "OpenGL",
               "uv_scale": [
@@ -580,15 +580,15 @@
               1.0,
               1.0
             ],
-            "metallic": 0.81,
-            "roughness": 0.77,
+            "metallic": 0.78,
+            "roughness": 0.76,
             "emissive": [
               0.0,
               0.0,
               0.0
             ]
           },
-          "material_asset": null
+          "material_asset": "materials/voodoo-html5.material"
         }
       ],
       "mesh_slots": [
@@ -603,10 +603,10 @@
             "textures": {
               "base_color": "icons/html5.png",
               "normal": null,
-              "roughness": null,
+              "roughness": "Voodoo Rust Skull Emblem.png",
               "metallic": null,
               "ao": null,
-              "orm": "Voodoo Rust Skull Emblem.png",
+              "orm": null,
               "displacement": null,
               "normal_map_type": "OpenGL",
               "uv_scale": [
@@ -624,15 +624,15 @@
               1.0,
               1.0
             ],
-            "metallic": 0.81,
-            "roughness": 0.77,
+            "metallic": 0.78,
+            "roughness": 0.76,
             "emissive": [
               0.0,
               0.0,
               0.0
             ]
           },
-          "material_asset": null,
+          "material_asset": "materials/voodoo-html5.material",
           "vertex_anim": {
             "mode": "None",
             "speed": 2.0,
@@ -655,22 +655,7 @@
           "visible": true
         }
       ],
-      "physics": {
-        "shape_kind": 0,
-        "half_extents": [
-          0.75,
-          0.75,
-          0.75
-        ],
-        "radius": 0.75,
-        "mesh_asset": {
-          "asset": "internal/meshes/87ab3e18923a3c5c.vmesh",
-          "mesh_index": null
-        },
-        "motion": 2,
-        "mass": 1.0,
-        "restitution": 0.3
-      },
+      "physics": null,
       "soft_body": null,
       "network": {
         "mask": 3,
@@ -728,24 +713,24 @@
       }
     },
     {
-      "name": "ANDROID",
+      "name": "wall1",
       "active": true,
       "transform": {
         "translation": [
-          4.904696,
-          2.121546,
-          6.527235
+          -25.303492,
+          7.094163,
+          -0.7708872
         ],
         "rotation": [
-          0.0011572156,
-          0.21080408,
-          -0.001460371,
-          0.9775266
+          0.0,
+          0.0,
+          0.0,
+          1.0
         ],
         "scale": [
-          1.0,
-          1.0,
-          1.0
+          2.4,
+          10.5,
+          34.4
         ]
       },
       "primitive": "Box",
@@ -866,412 +851,6 @@
             ]
           },
           "material_asset": "materials/voodooBlack.material",
-          "vertex_anim": {
-            "mode": "None",
-            "speed": 2.0,
-            "amplitude": 0.25,
-            "frequency": 2.5,
-            "morph_weight": 0.0,
-            "morph_base_vertex": -1
-          },
-          "sprite": {
-            "enabled": false,
-            "cols": 8,
-            "rows": 4,
-            "start_frame": 0,
-            "frame_count": 1,
-            "fps": 10.0,
-            "flip_x": false,
-            "billboard_y": false
-          },
-          "cast_shadows": true,
-          "visible": true
-        }
-      ],
-      "physics": {
-        "shape_kind": 0,
-        "half_extents": [
-          0.75,
-          0.75,
-          0.75
-        ],
-        "radius": 0.75,
-        "mesh_asset": {
-          "asset": "internal/meshes/87ab3e18923a3c5c.vmesh",
-          "mesh_index": null
-        },
-        "motion": 2,
-        "mass": 2.0,
-        "restitution": 0.45
-      },
-      "soft_body": null,
-      "network": {
-        "mask": 3,
-        "rate_hz": 20.0
-      },
-      "vertex_anim": {
-        "mode": "None",
-        "speed": 2.0,
-        "amplitude": 0.25,
-        "frequency": 2.5,
-        "morph_weight": 0.0,
-        "morph_base_vertex": -1
-      },
-      "sprite": {
-        "enabled": false,
-        "cols": 8,
-        "rows": 4,
-        "start_frame": 0,
-        "frame_count": 1,
-        "fps": 10.0,
-        "flip_x": false,
-        "billboard_y": false
-      },
-      "parent_name": null,
-      "sub_script": null
-    },
-    {
-      "name": "linux",
-      "active": true,
-      "transform": {
-        "translation": [
-          2.6540499,
-          0.674945,
-          4.35097
-        ],
-        "rotation": [
-          -0.64161813,
-          -0.29716483,
-          -0.29720616,
-          0.641629
-        ],
-        "scale": [
-          0.9004352,
-          0.9004352,
-          0.9004352
-        ]
-      },
-      "primitive": "Box",
-      "water": null,
-      "light": null,
-      "material": {
-        "textures": {
-          "base_color": "icons/linux.webp",
-          "normal": null,
-          "roughness": null,
-          "metallic": null,
-          "ao": null,
-          "orm": null,
-          "displacement": null,
-          "normal_map_type": "OpenGL",
-          "uv_scale": [
-            0.0,
-            0.0
-          ],
-          "uv_offset": [
-            0.0,
-            0.0
-          ]
-        },
-        "base_color": [
-          1.0,
-          1.0,
-          1.0,
-          1.0
-        ],
-        "metallic": 0.9,
-        "roughness": 0.24,
-        "emissive": [
-          0.0,
-          0.0,
-          0.0
-        ]
-      },
-      "material_asset": null,
-      "material_slots": [
-        {
-          "slot_index": 0,
-          "material": {
-            "textures": {
-              "base_color": "icons/linux.webp",
-              "normal": null,
-              "roughness": null,
-              "metallic": null,
-              "ao": null,
-              "orm": null,
-              "displacement": null,
-              "normal_map_type": "OpenGL",
-              "uv_scale": [
-                0.0,
-                0.0
-              ],
-              "uv_offset": [
-                0.0,
-                0.0
-              ]
-            },
-            "base_color": [
-              1.0,
-              1.0,
-              1.0,
-              1.0
-            ],
-            "metallic": 0.9,
-            "roughness": 0.24,
-            "emissive": [
-              0.0,
-              0.0,
-              0.0
-            ]
-          },
-          "material_asset": null
-        }
-      ],
-      "mesh_slots": [
-        {
-          "slot_index": 0,
-          "geometry_index": 1,
-          "geometry_asset": {
-            "asset": "internal/meshes/87ab3e18923a3c5c.vmesh",
-            "mesh_index": null
-          },
-          "material": {
-            "textures": {
-              "base_color": "icons/linux.webp",
-              "normal": null,
-              "roughness": null,
-              "metallic": null,
-              "ao": null,
-              "orm": null,
-              "displacement": null,
-              "normal_map_type": "OpenGL",
-              "uv_scale": [
-                0.0,
-                0.0
-              ],
-              "uv_offset": [
-                0.0,
-                0.0
-              ]
-            },
-            "base_color": [
-              1.0,
-              1.0,
-              1.0,
-              1.0
-            ],
-            "metallic": 0.9,
-            "roughness": 0.24,
-            "emissive": [
-              0.0,
-              0.0,
-              0.0
-            ]
-          },
-          "material_asset": null,
-          "vertex_anim": {
-            "mode": "None",
-            "speed": 2.0,
-            "amplitude": 0.25,
-            "frequency": 2.5,
-            "morph_weight": 0.0,
-            "morph_base_vertex": -1
-          },
-          "sprite": {
-            "enabled": false,
-            "cols": 8,
-            "rows": 4,
-            "start_frame": 0,
-            "frame_count": 1,
-            "fps": 10.0,
-            "flip_x": false,
-            "billboard_y": false
-          },
-          "cast_shadows": true,
-          "visible": true
-        }
-      ],
-      "physics": {
-        "shape_kind": 0,
-        "half_extents": [
-          0.75,
-          0.75,
-          0.75
-        ],
-        "radius": 0.75,
-        "mesh_asset": {
-          "asset": "internal/meshes/87ab3e18923a3c5c.vmesh",
-          "mesh_index": null
-        },
-        "motion": 2,
-        "mass": 2.0,
-        "restitution": 0.45
-      },
-      "soft_body": null,
-      "network": {
-        "mask": 0,
-        "rate_hz": 20.0
-      },
-      "vertex_anim": {
-        "mode": "None",
-        "speed": 2.0,
-        "amplitude": 0.25,
-        "frequency": 2.5,
-        "morph_weight": 0.0,
-        "morph_base_vertex": -1
-      },
-      "sprite": {
-        "enabled": false,
-        "cols": 8,
-        "rows": 4,
-        "start_frame": 0,
-        "frame_count": 1,
-        "fps": 10.0,
-        "flip_x": false,
-        "billboard_y": false
-      },
-      "parent_name": null,
-      "sub_script": null
-    },
-    {
-      "name": "vulkan",
-      "active": true,
-      "transform": {
-        "translation": [
-          0.48501077,
-          1.4415675,
-          3.255563
-        ],
-        "rotation": [
-          0.16058955,
-          0.68778616,
-          -0.68911433,
-          0.16211915
-        ],
-        "scale": [
-          1.0,
-          1.0,
-          1.0
-        ]
-      },
-      "primitive": "Box",
-      "water": null,
-      "light": null,
-      "material": {
-        "textures": {
-          "base_color": "icons/vulkan.png",
-          "normal": null,
-          "roughness": null,
-          "metallic": null,
-          "ao": null,
-          "orm": null,
-          "displacement": null,
-          "normal_map_type": "OpenGL",
-          "uv_scale": [
-            0.0,
-            0.0
-          ],
-          "uv_offset": [
-            0.0,
-            0.0
-          ]
-        },
-        "base_color": [
-          1.0,
-          1.0,
-          1.0,
-          1.0
-        ],
-        "metallic": 0.9,
-        "roughness": 0.24,
-        "emissive": [
-          0.0,
-          0.0,
-          0.0
-        ]
-      },
-      "material_asset": null,
-      "material_slots": [
-        {
-          "slot_index": 0,
-          "material": {
-            "textures": {
-              "base_color": "icons/vulkan.png",
-              "normal": null,
-              "roughness": null,
-              "metallic": null,
-              "ao": null,
-              "orm": null,
-              "displacement": null,
-              "normal_map_type": "OpenGL",
-              "uv_scale": [
-                0.0,
-                0.0
-              ],
-              "uv_offset": [
-                0.0,
-                0.0
-              ]
-            },
-            "base_color": [
-              1.0,
-              1.0,
-              1.0,
-              1.0
-            ],
-            "metallic": 0.9,
-            "roughness": 0.24,
-            "emissive": [
-              0.0,
-              0.0,
-              0.0
-            ]
-          },
-          "material_asset": null
-        }
-      ],
-      "mesh_slots": [
-        {
-          "slot_index": 0,
-          "geometry_index": 1,
-          "geometry_asset": {
-            "asset": "internal/meshes/87ab3e18923a3c5c.vmesh",
-            "mesh_index": null
-          },
-          "material": {
-            "textures": {
-              "base_color": "icons/vulkan.png",
-              "normal": null,
-              "roughness": null,
-              "metallic": null,
-              "ao": null,
-              "orm": null,
-              "displacement": null,
-              "normal_map_type": "OpenGL",
-              "uv_scale": [
-                0.0,
-                0.0
-              ],
-              "uv_offset": [
-                0.0,
-                0.0
-              ]
-            },
-            "base_color": [
-              1.0,
-              1.0,
-              1.0,
-              1.0
-            ],
-            "metallic": 0.9,
-            "roughness": 0.24,
-            "emissive": [
-              0.0,
-              0.0,
-              0.0
-            ]
-          },
-          "material_asset": null,
           "vertex_anim": {
             "mode": "None",
             "speed": 2.0,
@@ -1657,7 +1236,7 @@
       "light": null,
       "material": {
         "textures": {
-          "base_color": "icons/html5.png",
+          "base_color": null,
           "normal": null,
           "roughness": null,
           "metallic": null,
@@ -1675,26 +1254,26 @@
           ]
         },
         "base_color": [
-          0.82,
-          0.84,
-          0.88,
+          1.0,
+          1.0,
+          1.0,
           1.0
         ],
-        "metallic": 0.15,
-        "roughness": 0.35,
+        "metallic": 1.0,
+        "roughness": 1.0,
         "emissive": [
           0.0,
           0.0,
           0.0
         ]
       },
-      "material_asset": null,
+      "material_asset": "materials/voodooWhite.material",
       "material_slots": [
         {
           "slot_index": 0,
           "material": {
             "textures": {
-              "base_color": "icons/html5.png",
+              "base_color": null,
               "normal": null,
               "roughness": null,
               "metallic": null,
@@ -1712,20 +1291,20 @@
               ]
             },
             "base_color": [
-              0.82,
-              0.84,
-              0.88,
+              1.0,
+              1.0,
+              1.0,
               1.0
             ],
-            "metallic": 0.15,
-            "roughness": 0.35,
+            "metallic": 1.0,
+            "roughness": 1.0,
             "emissive": [
               0.0,
               0.0,
               0.0
             ]
           },
-          "material_asset": null
+          "material_asset": "materials/voodooWhite.material"
         }
       ],
       "mesh_slots": [
@@ -1738,7 +1317,7 @@
           },
           "material": {
             "textures": {
-              "base_color": "icons/html5.png",
+              "base_color": null,
               "normal": null,
               "roughness": null,
               "metallic": null,
@@ -1756,20 +1335,20 @@
               ]
             },
             "base_color": [
-              0.82,
-              0.84,
-              0.88,
+              1.0,
+              1.0,
+              1.0,
               1.0
             ],
-            "metallic": 0.15,
-            "roughness": 0.35,
+            "metallic": 1.0,
+            "roughness": 1.0,
             "emissive": [
               0.0,
               0.0,
               0.0
             ]
           },
-          "material_asset": null,
+          "material_asset": "materials/voodooWhite.material",
           "vertex_anim": {
             "mode": "None",
             "speed": 2.0,
@@ -1810,7 +1389,7 @@
       },
       "soft_body": null,
       "network": {
-        "mask": 0,
+        "mask": 3,
         "rate_hz": 20.0
       },
       "vertex_anim": {
