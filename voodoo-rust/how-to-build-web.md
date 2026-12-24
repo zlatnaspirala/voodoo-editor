@@ -29,3 +29,9 @@ Cargo Web Runtime build
              v
 packages/web
 </pre>
+
+
+Terminal cmd test :
+```
+cargo build -vv --target wasm32-unknown-emscripten --features voodoo-physics/jolt-cpp
+```
