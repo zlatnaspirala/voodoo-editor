@@ -1,5 +1,6 @@
 pub mod ai_catalog;
 pub mod ai_operations;
+pub mod ai_validation;
 pub mod node;
 pub mod script_bytecode;
 pub mod script_compiler;
@@ -13,6 +14,10 @@ pub mod wgsl_validate;
 pub use ai_operations::{
     AbstractAction, AbstractValue, InputBinding, LoweredNode, LoweredOperation,
     OperationDescriptor, OperationError, OperationRegistry, OutputReference,
+};
+pub use ai_validation::{
+    AiValidationIssue, AiValidationReport, MAX_AI_VALIDATION_ISSUES,
+    validate_abstract_actions, validate_lowered_operations,
 };
 pub use ai_catalog::{
     CatalogNode, CatalogPin, CatalogSelection, resolve_script_node_id, script_ai_catalog,
