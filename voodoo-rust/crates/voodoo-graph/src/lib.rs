@@ -1,3 +1,4 @@
+pub mod ai_catalog;
 pub mod node;
 pub mod script_bytecode;
 pub mod script_compiler;
@@ -8,6 +9,10 @@ pub mod shader_graph;
 #[cfg(feature = "shader-authoring")]
 pub mod wgsl_validate;
 
+pub use ai_catalog::{
+    CatalogNode, CatalogPin, CatalogSelection, resolve_script_node_id, script_ai_catalog,
+    select_script_ai_nodes,
+};
 pub use node::{
     GraphEdge, GraphError, GraphNode, NodeGraph, NodeId, PinDef, PinDefault, PinDir, PinType,
 };
