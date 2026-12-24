@@ -82,9 +82,9 @@ pub fn select_script_ai_nodes(query: &str, max_nodes: usize) -> CatalogSelection
         score_b.cmp(score_a).then_with(|| node_a.id.cmp(&node_b.id))
     });
 
-    // Reserve room for execution and vector helpers instead of allowing generic
-    // words such as "add" to crowd all useful support nodes out of the context.
-    let action_limit = if limit >= 4 { limit - 2 } else { limit };
+    // Reserve room for execution, physics and vector helpers instead of allowing
+    // generic words such as "add" to crowd useful support nodes out of the context.
+    let action_limit = if limit >= 5 { limit - 3 } else { limit };
     let mut nodes: Vec<CatalogNode> = ranked
         .into_iter()
         .take(action_limit)
@@ -98,6 +98,18 @@ pub fn select_script_ai_nodes(query: &str, max_nodes: usize) -> CatalogSelection
         let start = describe_node(ScriptNodeKind::Event(EventKind::OnStart));
         if !nodes.iter().any(|node| node.id == start.id) {
             nodes.insert(0, start);
+        }
+    }
+
+    // Applying an impulse only works on a body. Surface the collider capability
+    // whenever an impulse action is selected so the generator can build a valid setup.
+    let needs_body = nodes.iter().any(|node| {
+        node.id == node_id(ScriptNodeKind::ApplyImpulse)
+    });
+    if needs_body && nodes.len() < limit {
+        let collider = describe_node(ScriptNodeKind::AddConvexHullCollider);
+        if !nodes.iter().any(|node| node.id == collider.id) {
+            nodes.push(collider);
         }
     }
 
@@ -268,6 +280,7 @@ mod tests {
         assert!(titles.contains(&"Add Mesh / Asset"));
         assert!(titles.contains(&"Apply Jolt Impulse"));
         assert!(titles.contains(&"Event: OnStart"));
+        assert!(titles.contains(&"Add Hull Collider"));
         assert!(titles.contains(&"Vec3"));
     }
 
