@@ -1,31 +1,103 @@
+param(
+    [string]$EmsdkPath = $env:EMSDK,
+    [string]$JoltPath = $env:JOLT_PHYSICS_DIR
+)
+
 $ErrorActionPreference = "Stop"
 
-if ([string]::IsNullOrWhiteSpace($env:JOLT_PHYSICS_DIR)) {
-    throw "Set JOLT_PHYSICS_DIR to the JoltPhysics source root before running this script."
+if ([string]::IsNullOrWhiteSpace($EmsdkPath)) {
+    throw "Emscripten SDK path is missing. Configure it in the Voodoo Editor or pass -EmsdkPath."
+}
+if ([string]::IsNullOrWhiteSpace($JoltPath)) {
+    throw "Jolt source path is missing. Configure Jolt Physics in the Voodoo Editor or pass -JoltPath."
 }
 
-$joltRoot = (Resolve-Path $env:JOLT_PHYSICS_DIR).Path
-$buildDir = Join-Path $joltRoot "Build/WASM_Distribution"
+$emsdkRoot = (Resolve-Path $EmsdkPath).Path
+$joltRoot = (Resolve-Path $JoltPath).Path
+$emsdkEnv = Join-Path $emsdkRoot "emsdk_env.bat"
+if (-not (Test-Path $emsdkEnv -PathType Leaf)) {
+    throw "emsdk_env.bat was not found under the configured SDK root: $emsdkRoot"
+}
+if (-not (Test-Path (Join-Path $joltRoot "Build/CMakeLists.txt") -PathType Leaf)) {
+    throw "Jolt Build/CMakeLists.txt was not found under: $joltRoot"
+}
+if (-not (Test-Path (Join-Path $joltRoot "Jolt/Jolt.h") -PathType Leaf)) {
+    throw "Jolt/Jolt.h was not found under: $joltRoot"
+}
 
-if (-not (Get-Command emcmake -ErrorAction SilentlyContinue)) {
-    throw "emcmake was not found. Activate the Emscripten SDK environment first."
+# Import the SDK environment into this PowerShell process. This supports
+# Emscripten 6.x .exe launchers and older SDK layouts.
+$env:EMSDK = $emsdkRoot
+$environmentLines = & $env:ComSpec /d /s /c ('call "' + $emsdkEnv + '" >nul && set')
+if ($LASTEXITCODE -ne 0) {
+    throw "Could not initialize the Emscripten SDK using $emsdkEnv"
+}
+foreach ($line in $environmentLines) {
+    if ($line -match "^([^=]+)=(.*)$") {
+        [Environment]::SetEnvironmentVariable($matches[1], $matches[2], "Process")
+    }
+}
+$env:EMSDK = $emsdkRoot
+$env:JOLT_PHYSICS_DIR = $joltRoot
+
+$emcmake = Get-Command emcmake -ErrorAction SilentlyContinue
+if (-not $emcmake) {
+    $candidate = Join-Path $emsdkRoot "upstream/emscripten/emcmake.exe"
+    if (Test-Path $candidate -PathType Leaf) {
+        $emcmake = Get-Item $candidate
+    } else {
+        throw "emcmake was not found after initializing EMSDK at $emsdkRoot"
+    }
 }
 if (-not (Get-Command cmake -ErrorAction SilentlyContinue)) {
-    throw "cmake was not found. Install CMake and ensure it is on PATH."
+    throw "CMake was not found. Install CMake and ensure cmake is on PATH."
 }
 
-Write-Host "[JoltWeb] Configuring deterministic Emscripten Distribution build..."
-& emcmake cmake -S $joltRoot -B $buildDir -DCMAKE_BUILD_TYPE=Distribution -DTARGET_HELLO_WORLD=OFF -DTARGET_PERFORMANCE_TEST=OFF -DCROSS_PLATFORM_DETERMINISTIC=ON -DDISABLE_CUSTOM_ALLOCATOR=ON -DUSE_WASM_SIMD=OFF
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+$buildDir = Join-Path $joltRoot "Build/WASM_Distribution"
+$cmakeSource = Join-Path $joltRoot "Build"
+
+Write-Host "[JoltWeb] EMSDK: $emsdkRoot"
+Write-Host "[JoltWeb] Jolt:  $joltRoot"
+Write-Host "[JoltWeb] Configuring deterministic, non-SIMD WebAssembly build..."
+
+$cmakeArgs = @(
+    "cmake", "-S", $cmakeSource, "-B", $buildDir,
+    "-DCMAKE_BUILD_TYPE=Distribution",
+    "-DCROSS_PLATFORM_DETERMINISTIC=ON",
+    "-DENABLE_ALL_WARNINGS=OFF",
+    "-DINTERPROCEDURAL_OPTIMIZATION=OFF",
+    "-DENABLE_OBJECT_STREAM=OFF",
+    "-DDEBUG_RENDERER_IN_DEBUG_AND_RELEASE=OFF",
+    "-DPROFILER_IN_DEBUG_AND_RELEASE=OFF",
+    "-DUSE_AVX2=OFF", "-DUSE_AVX=OFF",
+    "-DUSE_SSE4_1=OFF", "-DUSE_SSE4_2=OFF",
+    "-DUSE_LZCNT=OFF", "-DUSE_TZCNT=OFF",
+    "-DUSE_F16C=OFF", "-DUSE_FMADD=OFF",
+    "-DUSE_WASM_SIMD=OFF",
+    "-DTARGET_UNIT_TESTS=OFF",
+    "-DTARGET_HELLO_WORLD=OFF",
+    "-DTARGET_PERFORMANCE_TEST=OFF",
+    "-DTARGET_SAMPLES=OFF",
+    "-DTARGET_VIEWER=OFF",
+    "-DDISABLE_CUSTOM_ALLOCATOR=ON"
+)
+& $emcmake.Source @cmakeArgs
+if ($LASTEXITCODE -ne 0) {
+    throw "Jolt WebAssembly CMake configuration failed with exit code $LASTEXITCODE"
+}
 
 Write-Host "[JoltWeb] Building static Jolt library..."
 & cmake --build $buildDir --config Distribution --target Jolt --parallel
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-$archive = Get-ChildItem -Path $buildDir -Filter "libJolt.a" -File -Recurse | Select-Object -First 1
-if (-not $archive) {
-    throw "Jolt build completed but libJolt.a was not found under $buildDir."
+if ($LASTEXITCODE -ne 0) {
+    throw "Jolt WebAssembly compilation failed with exit code $LASTEXITCODE"
 }
 
-Write-Host "[JoltWeb] Ready: $($archive.FullName)"
-Write-Host "[JoltWeb] Next, set VOODOO_WEB_JOLT=1 and run web/build-runtime.ps1."
+$archive = Get-ChildItem -Path $buildDir -Filter "libJolt.a" -File -Recurse |
+    Sort-Object FullName |
+    Select-Object -First 1
+if (-not $archive) {
+    throw "Jolt build completed but libJolt.a was not found under $buildDir"
+}
+
+Write-Host "[JoltWeb] SUCCESS: $($archive.FullName)"
+Write-Host "[JoltWeb] Cargo will use this archive through JOLT_WASM_LIBRARY_DIR."
