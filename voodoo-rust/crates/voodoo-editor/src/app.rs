@@ -164,8 +164,10 @@ impl PackageConfig {
 
         // Accept either the SDK root (…/emsdk) or its Emscripten binary
         // directory (…/emsdk/upstream/emscripten).
+        // Emscripten 6.x on Windows ships emcc.exe; older SDKs may
+        // still expose emcc.bat or the Python launcher.
         let has_emcc = |dir: &Path| {
-            ["emcc", "emcc.bat", "emcc.py"]
+            ["emcc.exe", "emcc", "emcc.bat", "emcc.py"]
                 .iter()
                 .any(|name| dir.join(name).is_file())
         };
