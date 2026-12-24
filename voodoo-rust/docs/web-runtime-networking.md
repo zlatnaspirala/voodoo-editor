@@ -13,7 +13,7 @@ The standalone Web Runtime uses the shared `voodoo-net` protocol and the Emscrip
 5. Enable Network Sync for a pre-existing scene entity in the saved project. Start with Position + Rotation + Scale at 20 Hz.
 6. Confirm both tabs report `[RuntimeNet] Connected`, and that the peer count changes when the second tab joins.
 7. Move the synchronized entity on the client that receives ownership. Confirm the other tab receives its transform updates and reports non-zero `received_packets`.
-8. Trigger **Net Disconnect** and confirm the signaling socket closes and peer count returns to zero.
+8. Disconnect the client that owns the synchronized entity. Confirm the other tab receives `[RuntimeNet] Ownership released`, claims the now-unowned slot, and resumes simulation; then confirm its peer count returns to zero after the final client disconnects.
 
 The test deliberately uses an entity already present in both copies of the scene. Transform replication addresses scene slots, so both clients must load the same entity ordering. Runtime prefab instantiation and network-ID-based dynamic spawn/despawn are not implemented yet; a received spawn/despawn event is diagnosed rather than silently treated as a spawned scene object.
 
