@@ -33,5 +33,58 @@
     0.0,
     0.0
   ],
-  "shader_graph": null
+  "shader_graph": {
+    "next_id": 2,
+    "nodes": [
+      {
+        "id": 1,
+        "title": "PBR Surface Output",
+        "kind": "PbrOutput",
+        "pos": [
+          438.0,
+          42.0
+        ],
+        "inputs": [
+          {
+            "name": "albedo",
+            "dir": "Input",
+            "ty": "Vec3",
+            "default_value": {
+              "Vec3": [
+                0.8,
+                0.7,
+                0.8
+              ]
+            }
+          },
+          {
+            "name": "roughness",
+            "dir": "Input",
+            "ty": "Float",
+            "default_value": {
+              "Float": 2.7
+            }
+          },
+          {
+            "name": "emissive",
+            "dir": "Input",
+            "ty": "Float",
+            "default_value": {
+              "Float": 0.0
+            }
+          },
+          {
+            "name": "metallic",
+            "dir": "Input",
+            "ty": "Float",
+            "default_value": {
+              "Float": 0.0
+            }
+          }
+        ],
+        "outputs": []
+      }
+    ],
+    "edges": []
+  }
 }
