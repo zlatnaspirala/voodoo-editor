@@ -23,7 +23,7 @@ in the browser, first build a target-compatible Jolt static library for
 Emscripten as described in `web-runtime-networking.md`, then set:
 
 ```powershell
-$env:JOLT_PHYSICS_DIR = "F:\\path\\to\\JoltPhysics"
+$env:JOLT_PHYSICS_DIR = "F:\path\to\JoltPhysics"
 $env:VOODOO_WEB_JOLT = "1"
 ```
 
