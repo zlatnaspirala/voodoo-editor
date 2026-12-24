@@ -34,25 +34,28 @@ The browser build must link a Jolt library compiled for WebAssembly; a native Wi
 
 ### Build Jolt for WebAssembly
 
-Use the same JoltPhysics checkout referenced by `JOLT_PHYSICS_DIR`. Activate the Emscripten SDK in the terminal first, then build Jolt's static library from the Jolt repository root:
+Use the same JoltPhysics checkout referenced by `JOLT_PHYSICS_DIR`. Activate
+the Emscripten SDK in the terminal, then run the repository helper from the
+Voodoo Rust root:
 
 ```powershell
-emcmake cmake -S . -B Build/WASM_Distribution -DCMAKE_BUILD_TYPE=Distribution -DTARGET_HELLO_WORLD=OFF -DTARGET_PERFORMANCE_TEST=OFF -DCROSS_PLATFORM_DETERMINISTIC=ON -DDISABLE_CUSTOM_ALLOCATOR=ON -DUSE_WASM_SIMD=OFF
-cmake --build Build/WASM_Distribution --config Release --target Jolt
+$env:JOLT_PHYSICS_DIR = "F:\\path\\to\\JoltPhysics"
+web/build-jolt-wasm.ps1
+$env:VOODOO_WEB_JOLT = "1"
+web/build-runtime.ps1
 ```
 
-The expected output is `Build/WASM_Distribution/libJolt.a`. The Emscripten Jolt build is kept single-threaded and without WASM SIMD initially to avoid requiring cross-origin isolation headers or a SIMD-only browser. Once the baseline works, SIMD can be enabled as a separate measured optimization.
+The helper builds Jolt's static `libJolt.a` in
+`Build/WASM_Distribution` with cross-platform determinism enabled, the custom
+allocator disabled, and WASM SIMD/threads disabled for the initial baseline.
+The physics build script searches the standard `Build/WASM_Distribution`,
+`Build/WASM_Release`, and `Build/WASM_Debug` output folders for that archive.
+If the library is stored elsewhere, set `JOLT_WASM_LIBRARY_DIR` to the folder
+containing it.
 
-Set `JOLT_PHYSICS_DIR` to the Jolt source root. The physics build script searches the standard `Build/WASM_Distribution`, `Build/WASM_Release`, and `Build/WASM_Debug` output folders for `libJolt.a`. If the library is elsewhere, set `JOLT_WASM_LIBRARY_DIR` to the folder containing it.
-
-Build the Web runtime with the Jolt feature enabled:
-
-```powershell
-cargo build --release --target wasm32-unknown-emscripten --features voodoo-physics/jolt-cpp --bin voodoo-runtime-web
-```
-
-The Windows runtime continues to link the Windows Jolt library using the same feature. Builds without `jolt-cpp` intentionally keep the deterministic fallback.
-
+The Windows runtime continues to link the Windows Jolt library using the same
+feature. Web builds without `VOODOO_WEB_JOLT=1` intentionally keep the
+deterministic fallback.
 ### Fallback capability limits
 
 The deterministic fallback remains intentionally limited:
