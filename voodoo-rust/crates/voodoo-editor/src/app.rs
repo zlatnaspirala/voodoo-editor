@@ -833,6 +833,17 @@ fn run_platform_package_build(
                 "--config",
                 config_path,
             ]);
+            // The editor's package workflow builds Web Runtime directly rather
+            // than invoking web/build-runtime.ps1, so propagate the same opt-in
+            // Jolt feature and its configured source path here.
+            if target == PackageTarget::Web && options.use_jolt {
+                let jolt_root = match config.validate_jolt() {
+                    Ok(path) => path,
+                    Err(error) => return format!("Web Jolt configuration invalid: {error}"),
+                };
+                command.env("JOLT_PHYSICS_DIR", jolt_root);
+                command.args(["--features", "voodoo-physics/jolt-cpp"]);
+            }
             if let Err(e) = run_package_command(&mut command, build_label) {
                 return e;
             }
@@ -6722,6 +6733,20 @@ impl VoodooEditorApp {
                                 match self.package_config.validate_emsdk() {
                                     Ok(_) => { ui.colored_label(egui::Color32::LIGHT_GREEN, "Emscripten SDK ready"); }
                                     Err(e) => { ui.colored_label(egui::Color32::YELLOW, e); }
+                                }
+                                if target == PackageTarget::Web {
+                                    ui.checkbox(&mut self.package_use_jolt, "Compile Web Runtime with Jolt Physics (Emscripten)");
+                                    if self.package_use_jolt {
+                                        match self.package_config.validate_jolt() {
+                                            Ok(_) => {
+                                                ui.colored_label(egui::Color32::LIGHT_GREEN, "Jolt source path valid");
+                                                ui.small("Build web/build-jolt-wasm.ps1 first; it must produce Build/WASM_Distribution/libJolt.a.");
+                                            }
+                                            Err(error) => {
+                                                ui.colored_label(egui::Color32::YELLOW, error);
+                                            }
+                                        }
+                                    }
                                 }
                             }
                             PackageTarget::SteamDeck => {
