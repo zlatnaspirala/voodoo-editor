@@ -1500,6 +1500,7 @@ mod web {
         fps_feet: Vec3,
         fps_velocity: Vec3,
         fps_grounded: bool,
+        fps_character_controller: bool,
         fps_bob_phase: f32,
     }
 
@@ -1755,14 +1756,22 @@ mod web {
                 state.fps_velocity.y = 8.0;
                 state.fps_grounded = false;
             }
-            state.fps_velocity.y -= 21.0 * dt;
-            state.fps_feet += state.fps_velocity * dt;
-            if state.fps_feet.y <= 0.0 {
-                state.fps_feet.y = 0.0;
-                state.fps_velocity.y = 0.0;
-                state.fps_grounded = true;
+            if state.fps_character_controller {
+                if let Some(character) = state.physics.move_character(state.fps_velocity, dt) {
+                    state.fps_feet = character.position;
+                    state.fps_velocity = character.velocity;
+                    state.fps_grounded = character.grounded;
+                }
             } else {
-                state.fps_grounded = false;
+                state.fps_velocity.y -= 21.0 * dt;
+                state.fps_feet += state.fps_velocity * dt;
+                if state.fps_feet.y <= 0.0 {
+                    state.fps_feet.y = 0.0;
+                    state.fps_velocity.y = 0.0;
+                    state.fps_grounded = true;
+                } else {
+                    state.fps_grounded = false;
+                }
             }
 
             let horizontal_speed = state.fps_velocity.x.hypot(state.fps_velocity.z);
@@ -1840,7 +1849,7 @@ mod web {
             EmdawnRhiDevice::new("#canvas", 1280, 720).expect("initialize Voodoo Emscripten RHI");
         let (width, height) = rhi.surface_size();
         let mut renderer = VoodooRenderer::new(&mut rhi);
-        let (scene, camera_mode, script, entity_sub_scripts, physics, soft_bodies, orbit, animations, cinematic_paths, network_settings) = match load_project(&mut rhi, &mut renderer) {
+        let (scene, camera_mode, script, entity_sub_scripts, mut physics, soft_bodies, orbit, animations, cinematic_paths, network_settings) = match load_project(&mut rhi, &mut renderer) {
             Ok(project) => project,
             Err(error) => {
                 panic!("Voodoo Runtime project startup failed: {error}");
@@ -1848,6 +1857,19 @@ mod web {
         };
         let forward = scene.camera.forward.normalize_or_zero();
         let fps_feet = scene.camera.position - Vec3::Y * 1.72;
+        // Match the native runtime: FPS movement must be resolved by the physics
+        // character controller, not by moving the camera through scene geometry.
+        let fps_character_controller = if camera_mode == 1 {
+            let created = physics.create_character(fps_feet, 0.35, 0.55);
+            if created {
+                log::info!("[RuntimePhysics] FPS character controller created at {:?} (backend: {})", fps_feet, physics.backend_name());
+            } else {
+                log::error!("[RuntimePhysics] FPS character controller creation failed; using legacy movement");
+            }
+            created
+        } else {
+            false
+        };
         let boxed = Box::new(RuntimeState {
             rhi,
             renderer,
@@ -1894,6 +1916,7 @@ mod web {
             fps_feet,
             fps_velocity: Vec3::ZERO,
             fps_grounded: true,
+            fps_character_controller,
             fps_bob_phase: 0.0,
         });
         let state_ptr = Box::into_raw(boxed) as *mut c_void;
