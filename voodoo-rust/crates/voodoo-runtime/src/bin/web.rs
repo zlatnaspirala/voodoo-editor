@@ -11,6 +11,7 @@ mod web {
 
     use glam::{EulerRot, Mat4, Quat, Vec3};
     use voodoo_core::{EntityId, ProjectionMode, Scene, Transform};
+    use voodoo_runtime::physics::{BodyDesc, BodyShape, CollisionEvent, MotionType, PhysicsWorld};
     use voodoo_gltf::{
         GeometryBucket, PbrMaterialAsset, PbrMaterialTextureSet, SceneImport, create_box, create_icosphere,
         create_named_geometry, create_plane, load_glb_bytes, load_obj_bytes, load_ply_bytes,
@@ -398,10 +399,27 @@ mod web {
         }
     }
 
+    fn has_usable_convex_hull(points: &[[f32; 3]]) -> bool {
+        if points.len() < 4 { return false; }
+        let origin = Vec3::from_array(points[0]);
+        let mut first_axis: Option<Vec3> = None;
+        let mut normal = None;
+        for point in points.iter().skip(1) {
+            let axis = Vec3::from_array(*point) - origin;
+            if axis.length_squared() > 1.0e-10 {
+                if let Some(existing) = first_axis {
+                    let cross = existing.cross(axis);
+                    if cross.length_squared() > 1.0e-10 { normal = Some(cross); break; }
+                } else { first_axis = Some(axis); }
+            }
+        }
+        let Some(normal) = normal else { return false; };
+        points.iter().skip(1).any(|point| normal.dot(Vec3::from_array(*point) - origin).abs() > 1.0e-6)
+    }
     fn load_project(
         rhi: &mut dyn RhiDevice,
         renderer: &mut VoodooRenderer,
-    ) -> Result<(Scene, u8, CompiledProgram, HashMap<EntityId, CompiledProgram>, SoftBodyRuntimeSystem, OrbitCameraController, Vec<RuntimeAnimation>, Vec<SavedCinematicPath>), String> {
+    ) -> Result<(Scene, u8, CompiledProgram, HashMap<EntityId, CompiledProgram>, PhysicsWorld, SoftBodyRuntimeSystem, OrbitCameraController, Vec<RuntimeAnimation>, Vec<SavedCinematicPath>), String> {
         let json = std::fs::read_to_string(PROJECT_PATH)
             .map_err(|error| format!("Could not read packaged project {PROJECT_PATH}: {error}"))?;
         let doc = SavedProjectFile::from_json(&json)?;
@@ -582,6 +600,45 @@ mod web {
             }
         }
 
+        // Restore editor-authored colliders using the shared saved-project schema.
+        // Emscripten uses the deterministic fallback backend, never native Jolt.
+        let mut physics = PhysicsWorld::new(Vec3::new(0.0, -9.81, 0.0));
+        let mut registered_bodies = 0usize;
+        for (saved, entity) in doc.entities.iter().zip(saved_entity_ids.iter().copied()) {
+            let Some(saved_physics) = saved.physics.as_ref() else { continue };
+            let Some(world_matrix) = scene.transforms.world(entity) else { continue };
+            let (world_scale, world_rotation, world_translation) = world_matrix.to_scale_rotation_translation();
+            let transform = Transform { translation: world_translation, rotation: world_rotation, scale: world_scale };
+            let referenced_geometry = saved.mesh_slots.iter().find_map(|slot| buckets.get(&slot.geometry_index)).cloned().or_else(|| {
+                saved_physics.mesh_asset.as_ref().and_then(|reference| match load_runtime_geometry_asset(reference) {
+                    Ok(bucket) => Some(bucket),
+                    Err(error) => { log::warn!("[RuntimePhysics] Entity '{}': {error}", saved.name); None }
+                })
+            });
+            let shape = match saved_physics.shape_kind {
+                0 => BodyShape::Box { half_extents: Vec3::from_array(saved_physics.half_extents) },
+                1 => BodyShape::Sphere { radius: saved_physics.radius.max(0.01) },
+                2 => BodyShape::Plane { half_extents: glam::Vec2::new(saved_physics.half_extents[0].max(0.01), saved_physics.half_extents[2].max(0.01)) },
+                3 => {
+                    let points = referenced_geometry.as_ref().map(|bucket| bucket.vertices.iter().map(|v| v.position).collect::<Vec<_>>()).unwrap_or_default();
+                    if has_usable_convex_hull(&points) { BodyShape::ConvexHull { points, max_convex_radius: 0.05 } }
+                    else { log::warn!("[RuntimePhysics] Convex collider on '{}' has no compatible parent mesh; using cube guard", saved.name); BodyShape::Box { half_extents: Vec3::splat(0.75) } }
+                }
+                4 => {
+                    if let Some(bucket) = referenced_geometry.as_ref().filter(|bucket| bucket.vertices.len() >= 3 && bucket.lod_indices[0].len() >= 3 && bucket.lod_indices[0].iter().all(|i| (*i as usize) < bucket.vertices.len())) {
+                        BodyShape::TriangleMesh { vertices: bucket.vertices.iter().map(|v| v.position).collect(), indices: bucket.lod_indices[0].clone() }
+                    } else if !saved_physics.mesh_vertices.is_empty() && saved_physics.mesh_indices.len() >= 3 {
+                        BodyShape::TriangleMesh { vertices: saved_physics.mesh_vertices.clone(), indices: saved_physics.mesh_indices.clone() }
+                    } else { log::warn!("[RuntimePhysics] Mesh collider on '{}' has no compatible parent mesh; using cube guard", saved.name); BodyShape::Box { half_extents: Vec3::splat(0.75) } }
+                }
+                kind => { log::warn!("[RuntimePhysics] Unsupported saved collider shape {kind} on '{}'; using cube guard", saved.name); BodyShape::Box { half_extents: Vec3::splat(0.75) } }
+            };
+            let motion = match saved_physics.motion { 0 => MotionType::Static, 1 => MotionType::Kinematic, _ => MotionType::Dynamic };
+            physics.add_body(entity, transform, BodyDesc { shape, motion, mass: saved_physics.mass.max(0.001), restitution: saved_physics.restitution.clamp(0.0, 1.0) });
+            registered_bodies += 1;
+        }
+        let capabilities = physics.capabilities();
+        log::info!("[RuntimePhysics] Backend: {}; registered {} saved bodies; rigid_body_dynamics={}, collision_events={}, triangle_mesh_collision={}, convex_hull_collision={}", physics.backend_name(), registered_bodies, capabilities.rigid_body_dynamics, capabilities.collision_events, capabilities.triangle_mesh_collision, capabilities.convex_hull_collision);
         let mut runtime_animations = Vec::with_capacity(doc.animations.len());
         for saved_animation in &doc.animations {
             let node_entities: Vec<EntityId> = saved_animation.node_entity_indices
@@ -628,7 +685,7 @@ mod web {
         renderer.settings.bloom_strength = doc.render.bloom_strength;
         renderer.settings.motion_blur_strength = doc.render.motion_blur_strength;
         renderer.settings.exposure = doc.render.exposure;
-        Ok((scene, doc.camera_mode, script, entity_sub_scripts, soft_bodies, orbit, runtime_animations, cinematic_paths))
+        Ok((scene, doc.camera_mode, script, entity_sub_scripts, physics, soft_bodies, orbit, runtime_animations, cinematic_paths))
     }
 
     struct RuntimeScriptHost<'a> {
@@ -1324,6 +1381,9 @@ mod web {
         rhi: EmdawnRhiDevice,
         renderer: VoodooRenderer,
         scene: Scene,
+        physics: PhysicsWorld,
+        physics_collisions: Vec<CollisionEvent>,
+        collision_entities_scratch: Vec<EntityId>,
         soft_bodies: SoftBodyRuntimeSystem,
         animations: Vec<RuntimeAnimation>,
         cinematic_paths: Vec<SavedCinematicPath>,
@@ -1378,6 +1438,14 @@ mod web {
 
         state.scene.time_sec += dt;
         state.scene.camera.aspect = width as f32 / height as f32;
+        state.physics.step_and_sync_into(dt, &mut state.scene.transforms, &mut state.physics_collisions);
+        state.scene.transforms.propagate();
+        let has_collisions = !state.physics_collisions.is_empty();
+        state.collision_entities_scratch.clear();
+        for collision in &state.physics_collisions { state.collision_entities_scratch.push(collision.entity_a); state.collision_entities_scratch.push(collision.entity_b); }
+        state.collision_entities_scratch.sort_unstable();
+        state.collision_entities_scratch.dedup();
+        if has_collisions { log::info!("[RuntimePhysics] {} collision event(s) this frame", state.physics_collisions.len()); }
         {
             let mut host = RuntimeScriptHost {
                 scene: &mut state.scene,
@@ -1393,7 +1461,7 @@ mod web {
                 &mut state.script_vm,
                 &state.script,
                 &mut state.script_started,
-                false,
+                has_collisions,
                 false,
                 &mut host,
             );
@@ -1421,7 +1489,7 @@ mod web {
                 &mut state.entity_sub_script_vms,
                 &mut state.sub_scripts_dispatched_loaded,
                 &state.active_sub_script_ids,
-                &[],
+                &state.collision_entities_scratch,
                 &[],
                 &mut host,
             );
@@ -1538,7 +1606,7 @@ mod web {
             EmdawnRhiDevice::new("#canvas", 1280, 720).expect("initialize Voodoo Emscripten RHI");
         let (width, height) = rhi.surface_size();
         let mut renderer = VoodooRenderer::new(&mut rhi);
-        let (scene, camera_mode, script, entity_sub_scripts, soft_bodies, orbit, animations, cinematic_paths) = match load_project(&mut rhi, &mut renderer) {
+        let (scene, camera_mode, script, entity_sub_scripts, physics, soft_bodies, orbit, animations, cinematic_paths) = match load_project(&mut rhi, &mut renderer) {
             Ok(project) => project,
             Err(error) => {
                 panic!("Voodoo Runtime project startup failed: {error}");
@@ -1550,6 +1618,9 @@ mod web {
             rhi,
             renderer,
             scene,
+            physics,
+            physics_collisions: Vec::with_capacity(64),
+            collision_entities_scratch: Vec::with_capacity(64),
             soft_bodies,
             animations,
             cinematic_playback: RuntimeCinematicPlayback::default(),
