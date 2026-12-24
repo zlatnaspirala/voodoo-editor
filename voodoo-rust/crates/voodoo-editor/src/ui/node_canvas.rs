@@ -1399,7 +1399,7 @@ fn draw_graph_nodes<K>(
                                                         compact_asset_label(&entry.rel_path)
                                                     );
                                                     if ui
-                                                        .add_sized([218.0, 22.0], egui::SelectableLabel::new(*s == entry.rel_path, label))
+                                                        .add_sized([218.0, 22.0], egui::SelectableLabel::new(s.as_str() == entry.rel_path.as_str(), label))
                                                         .on_hover_text(&entry.rel_path)
                                                         .clicked()
                                                     {
