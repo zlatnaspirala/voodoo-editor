@@ -1188,7 +1188,6 @@ mod web {
         }
 
         fn net_disconnect(&mut self) {
-            log::info!("[RuntimeNet] Disconnect requested");
             self.net.disconnect();
         }
 
