@@ -44,10 +44,12 @@ $emcmake = Get-Command emcmake -ErrorAction SilentlyContinue
 if (-not $emcmake) {
     $candidate = Join-Path $emsdkRoot "upstream/emscripten/emcmake.exe"
     if (Test-Path $candidate -PathType Leaf) {
-        $emcmake = Get-Item $candidate
+        $emcmakePath = $candidate
     } else {
         throw "emcmake was not found after initializing EMSDK at $emsdkRoot"
     }
+} else {
+    $emcmakePath = $emcmake.Source
 }
 if (-not (Get-Command cmake -ErrorAction SilentlyContinue)) {
     throw "CMake was not found. Install CMake and ensure cmake is on PATH."
@@ -81,7 +83,7 @@ $cmakeArgs = @(
     "-DTARGET_VIEWER=OFF",
     "-DDISABLE_CUSTOM_ALLOCATOR=ON"
 )
-& $emcmake.Source @cmakeArgs
+& $emcmakePath @cmakeArgs
 if ($LASTEXITCODE -ne 0) {
     throw "Jolt WebAssembly CMake configuration failed with exit code $LASTEXITCODE"
 }
