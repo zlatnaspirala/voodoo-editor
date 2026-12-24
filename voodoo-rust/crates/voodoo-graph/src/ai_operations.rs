@@ -371,6 +371,22 @@ mod tests {
     }
 
     #[test]
+    fn selected_catalog_exposes_only_supported_abstract_operations() {
+        let registry = OperationRegistry::built_in();
+        let catalog = select_script_ai_nodes("add cube and push it", 12);
+        let available = registry.available_for_catalog(&catalog);
+        let ids = available.iter().map(|item| item.id.as_str()).collect::<Vec<_>>();
+        assert!(ids.contains(&"create_entity"));
+        assert!(ids.contains(&"apply_impulse"));
+
+        let narrow = select_script_ai_nodes("add cube", 8);
+        let narrow_ids = registry.available_for_catalog(&narrow)
+            .iter().map(|item| item.id.as_str()).collect::<Vec<_>>();
+        assert!(narrow_ids.contains(&"create_entity"));
+        assert!(!narrow_ids.contains(&"apply_impulse"));
+    }
+
+    #[test]
     fn create_cube_lowers_to_real_add_mesh_node() {
         let catalog = select_script_ai_nodes("add cube and push it", 12);
         let mut create = action("cube_1", "create_entity");
