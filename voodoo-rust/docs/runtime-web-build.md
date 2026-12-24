@@ -27,7 +27,7 @@ $env:JOLT_PHYSICS_DIR = "F:\\path\\to\\JoltPhysics"
 $env:VOODOO_WEB_JOLT = "1"
 ```
 
-Run `web/build-runtime.ps1` in that same terminal. The build script enables
+Run `web/build-jolt-wasm.ps1` first, then `web/build-runtime.ps1` in that same terminal. The build script enables
 `voodoo-physics/jolt-cpp` only when `VOODOO_WEB_JOLT=1`; this prevents a
 native Windows Jolt library from being accidentally selected for a browser
 build. The physics build script links the Emscripten `libJolt.a` from the
