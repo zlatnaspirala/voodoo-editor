@@ -1553,6 +1553,18 @@ mod web {
                         log::warn!("[RuntimeNet] Ignored packet from non-owner peer={peer_id} entity_slot={slot}");
                         continue;
                     }
+                    // The server relays packets to their sender too.
+                    // Never apply our own authoritative transforms back onto locally simulated bodies.
+                    if state.net.owns_entity(slot)
+                        && matches!(
+                            &packet,
+                            ReplicationPacket::TransformSnapshot { .. }
+                                | ReplicationPacket::PositionSync { .. }
+                                | ReplicationPacket::RotationSync { .. }
+                        )
+                    {
+                        continue;
+                    }
                     incoming_net.push(packet);
                     state.net_received_packets = state.net_received_packets.saturating_add(1);
                     has_net_events = true;
