@@ -248,7 +248,7 @@ fn lower_apply_impulse(
         id: format!("{}:body", action.id),
         node_id: node_id(ScriptNodeKind::AddConvexHullCollider),
         inputs: BTreeMap::from([("slot".into(), slot.clone())]),
-        exec_after: None,
+        exec_after: Some(format!("{target}:spawn")),
     };
     let apply = LoweredNode {
         id: format!("{}:impulse", action.id),
@@ -282,12 +282,12 @@ fn lower_single_target_action(
         node_id: node_id(kind),
         inputs: BTreeMap::from([
             ("slot".into(), InputBinding::Output(OutputReference {
-                action_id: target,
+                action_id: target.clone(),
                 output_pin: "slot".into(),
             })),
             (pin.into(), InputBinding::Literal(value.clone())),
         ]),
-        exec_after: None,
+        exec_after: Some(format!("{target}:spawn")),
     };
     Ok(LoweredOperation {
         action_id: action.id.clone(),
