@@ -39,7 +39,7 @@ the Emscripten SDK in the terminal, then run the repository helper from the
 Voodoo Rust root:
 
 ```powershell
-$env:JOLT_PHYSICS_DIR = "F:\\path\\to\\JoltPhysics"
+$env:JOLT_PHYSICS_DIR = "F:\path\to\JoltPhysics"
 web/build-jolt-wasm.ps1
 $env:VOODOO_WEB_JOLT = "1"
 web/build-runtime.ps1
