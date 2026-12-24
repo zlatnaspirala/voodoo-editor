@@ -245,6 +245,7 @@ impl NetworkSession {
     pub fn owns_entity(&self, slot: u32) -> bool { self.local_peer_id.as_ref().is_some_and(|peer| self.entity_owners.get(&slot) == Some(peer)) }
     pub fn request_ownership(&mut self, slot: u32) {
         if self.entity_owners.contains_key(&slot) || !self.requested_ownership.insert(slot) { return; }
+        log::info!("[RuntimeNet] Requesting ownership: entity_slot={slot}");
         if let Ok(json) = serde_json::to_string(&SignalMessage::ClaimObject { entity_slot: slot }) {
             #[cfg(not(target_os = "emscripten"))]
             if self.native_connected.load(Ordering::Acquire) { if let Some(tx) = &self.native_outbound { let _ = tx.try_send(json); } }
@@ -796,7 +797,7 @@ impl NetworkSession {
     /// Connects to the server and asks it to place this client into a compatible room.
     pub fn connect_matchmaking(&mut self, server_url: &str, queue: &str, region: &str, max_players: u16) {
         self.stop_native();
-        if !signaling_url_is_allowed(server_url) { log::error!("Signaling URL must use wss:// outside localhost"); return; }
+        if !signaling_url_is_allowed(server_url) { log::error!("[RuntimeNet] Signaling URL must use wss:// outside localhost"); return; }
         self.signaling_url = server_url.to_string();
         self.room.clear();
         self.connected = false;
@@ -856,7 +857,7 @@ impl NetworkSession {
 impl NetTransport for NetworkSession {
     fn connect(&mut self, signaling_url: &str, room: &str) {
         self.stop_native();
-        if !signaling_url_is_allowed(signaling_url) { log::error!("Signaling URL must use wss:// outside localhost"); return; }
+        if !signaling_url_is_allowed(signaling_url) { log::error!("[RuntimeNet] Signaling URL must use wss:// outside localhost"); return; }
         log::info!("[RuntimeNet] Connecting to signaling server {} (room {})", signaling_url, room);
         self.signaling_url = signaling_url.to_string();
         self.room = room.to_string();
