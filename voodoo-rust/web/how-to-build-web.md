@@ -1,0 +1,31 @@
+# New workflow
+
+<pre>
+Editor configuration
+    |
+    +-- EMSDK path
+    |
+    +-- JOLT_PHYSICS_DIR
+             |
+             v
+web/build-jolt-wasm.ps1
+    |
+    +-- Initialize Emscripten automatically
+    +-- Configure deterministic Jolt WASM
+    +-- Disable SIMD
+    +-- Build libJolt.a
+             |
+             v
+Editor discovers archive directory
+    |
+    +-- JOLT_WASM_LIBRARY_DIR
+    +-- JOLT_PHYSICS_DIR
+             |
+             v
+Cargo Web Runtime build
+    |
+    +-- voodoo-physics/jolt-cpp
+             |
+             v
+packages/web
+</pre>
