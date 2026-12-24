@@ -3,6 +3,8 @@ use crate::project::SavedCinematicPath;
 use egui::{Color32, FontId, Pos2, Rect, RichText, Shape, Stroke, Vec2};
 use std::collections::HashMap;
 use std::path::Path;
+#[cfg(not(target_os = "emscripten"))]
+use std::process::Command;
 use voodoo_gltf::{
     import_blocking_volumes_json, inspect_ply_summary, load_glb_bytes, load_obj_bytes,
 };
@@ -342,6 +344,13 @@ pub fn paint_asset_icon(
     }
 }
 
+fn compact_asset_folder_label(path: &str) -> String {
+    const MAX_CHARS: usize = 22;
+    let mut chars = path.chars();
+    let shortened: String = chars.by_ref().take(MAX_CHARS).collect();
+    if chars.next().is_some() { format!("{shortened}…") } else { shortened }
+}
+
 #[derive(Default)]
 pub struct AssetsPanelState {
     pub filter: String,
@@ -401,6 +410,8 @@ impl AssetsPanelState {
         active_cinematic_path_id: u64,
     ) -> AssetsPanelAction {
         self.ensure_icon_textures(ui.ctx());
+        // Custom-painted asset tiles must never escape the visible inspector viewport.
+        ui.set_clip_rect(ui.clip_rect().intersect(ui.max_rect()));
         let mut action = AssetsPanelAction::None;
 
         // Top Header
@@ -428,6 +439,28 @@ impl AssetsPanelState {
                         }
                     }
                 }
+                if ui.small_button("Open in folder")
+                    .on_hover_text("Open the selected asset's folder in the operating system file explorer")
+                    .clicked()
+                {
+                    if let Some(root) = assets.root_dir.as_ref() {
+                        let folder = self.selected_rel_path.as_deref()
+                            .and_then(|relative| Path::new(relative).parent())
+                            .filter(|parent| !parent.as_os_str().is_empty())
+                            .map(|parent| root.join(parent))
+                            .unwrap_or_else(|| root.clone());
+                        #[cfg(target_os = "windows")]
+                        let result = Command::new("explorer").arg(&folder).spawn();
+                        #[cfg(target_os = "macos")]
+                        let result = Command::new("open").arg(&folder).spawn();
+                        #[cfg(all(unix, not(target_os = "macos"), not(target_os = "emscripten")))]
+                        let result = Command::new("xdg-open").arg(&folder).spawn();
+                        #[cfg(not(target_os = "emscripten"))]
+                        if let Err(error) = result {
+                            log::warn!("Could not open asset folder {}: {error}", folder.display());
+                        }
+                    }
+                }
                 if ui.small_button("Rescan").clicked() {
                     assets.rescan();
                     self.cached = None;
@@ -451,6 +484,7 @@ impl AssetsPanelState {
             egui::ScrollArea::horizontal()
                 .id_salt("cinematic_path_assets_scroll")
                 .max_height(94.0)
+                .auto_shrink([false, false])
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         for path in cinematic_paths {
@@ -596,15 +630,18 @@ impl AssetsPanelState {
             ui.label("Folder:");
             let display_folder = if self.subfolder_filter.is_empty() { "All Subfolders" } else { self.subfolder_filter.as_str() };
             egui::ComboBox::from_id_salt("assets_subfolder_cb")
-                .selected_text(display_folder)
+                .width(180.0)
+                .selected_text(compact_asset_folder_label(display_folder))
                 .show_ui(ui, |ui| {
+                    ui.set_width(230.0);
+                    ui.set_max_width(230.0);
                     if ui.selectable_label(self.subfolder_filter.is_empty(), "All Subfolders").clicked() {
                         self.subfolder_filter.clear();
                     }
                     for &folder_index in &self.folder_index_scratch {
                         let folder = assets.entries[folder_index].folder();
                         let is_sel = self.subfolder_filter == folder;
-                        if ui.selectable_label(is_sel, folder).clicked() {
+                        if ui.add_sized([218.0, 22.0], egui::SelectableLabel::new(is_sel, compact_asset_folder_label(folder))).on_hover_text(folder).clicked() {
                             self.subfolder_filter.clear();
                             self.subfolder_filter.push_str(folder);
                         }
@@ -682,7 +719,8 @@ impl AssetsPanelState {
         // and in the selected asset preview below.
         egui::ScrollArea::vertical()
             .id_salt("assets_list_scroll")
-            .max_height(220.0)
+            .max_height(ui.available_height().min(220.0).max(72.0))
+            .auto_shrink([false, false])
             .show(ui, |ui| {
                 let icon_size = Vec2::splat(48.0);
                 let item_size = Vec2::new(96.0, 104.0);

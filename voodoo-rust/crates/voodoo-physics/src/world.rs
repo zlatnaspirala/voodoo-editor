@@ -16,7 +16,7 @@ pub enum MotionType {
 /// Physics implementation selected when `voodoo-physics` is compiled.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PhysicsBackend {
-    /// Native Jolt Physics through the C++ bridge (`jolt-cpp` feature).
+    /// Jolt Physics through the C++ bridge (`jolt-cpp` feature), native or WebAssembly.
     JoltCpp,
     /// Lightweight deterministic approximation; not equivalent to rigid-body physics.
     DeterministicFallback,
@@ -331,11 +331,19 @@ impl PhysicsWorld {
     }
 
     pub fn backend_name(&self) -> &'static str {
-        #[cfg(feature = "jolt-cpp")]
+        #[cfg(all(feature = "jolt-cpp", target_os = "emscripten"))]
+        {
+            "Jolt Physics WebAssembly (ConvexHull + Mesh)"
+        }
+        #[cfg(all(feature = "jolt-cpp", not(target_os = "emscripten")))]
         {
             "Jolt Physics C++ (ConvexHull + Mesh)"
         }
-        #[cfg(not(feature = "jolt-cpp"))]
+        #[cfg(all(not(feature = "jolt-cpp"), target_os = "emscripten"))]
+        {
+            "Deterministic Fallback (Build Jolt WebAssembly; set VOODOO_WEB_JOLT=1)"
+        }
+        #[cfg(all(not(feature = "jolt-cpp"), not(target_os = "emscripten")))]
         {
             "Deterministic Fallback (Enable feature jolt-cpp + JOLT_PHYSICS_DIR)"
         }

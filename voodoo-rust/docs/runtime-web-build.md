@@ -16,6 +16,26 @@ Run web/build-runtime.ps1 or web/build-runtime.sh for the game runtime.
 Run web/build-editor.ps1 or web/build-editor.sh for the editor.
 The Emscripten SDK must be activated before running either script.
 
+## Browser physics backend
+
+The Web Runtime defaults to the deterministic fallback. To use full Jolt physics
+in the browser, first build a target-compatible Jolt static library for
+Emscripten as described in `web-runtime-networking.md`, then set:
+
+```powershell
+$env:JOLT_PHYSICS_DIR = "F:\path\to\JoltPhysics"
+$env:VOODOO_WEB_JOLT = "1"
+```
+
+Run `web/build-jolt-wasm.ps1` first, then `web/build-runtime.ps1` in that same terminal. The build script enables
+`voodoo-physics/jolt-cpp` only when `VOODOO_WEB_JOLT=1`; this prevents a
+native Windows Jolt library from being accidentally selected for a browser
+build. The physics build script links the Emscripten `libJolt.a` from the
+Jolt checkout's `Build/WASM_*` output, or from `JOLT_WASM_LIBRARY_DIR`.
+
+Unset `VOODOO_WEB_JOLT` to build the fallback variant again. The browser
+console reports the backend and its actual capabilities at startup.
+
 Both builds preload the repository's assets/ directory into their own generated
 Emscripten data package. The build scripts stage the JavaScript, WebAssembly,
 data package, and matching shell into separate output directories.

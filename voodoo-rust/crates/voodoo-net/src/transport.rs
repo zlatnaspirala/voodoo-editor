@@ -30,6 +30,7 @@ pub trait NetTransport: Send + Sync {
 #[cfg(target_os = "emscripten")]
 unsafe extern "C" {
     fn voodoo_rtc_connect(url: *const std::ffi::c_char, room: *const std::ffi::c_char);
+    fn voodoo_rtc_disconnect();
     fn voodoo_rtc_broadcast(data: *const u8, len: u32);
     fn voodoo_rtc_send_signal(data: *const u8, len: u32);
     fn voodoo_rtc_poll_packet(out_ptr: *mut u8, max_len: u32) -> i32;
@@ -244,6 +245,7 @@ impl NetworkSession {
     pub fn owns_entity(&self, slot: u32) -> bool { self.local_peer_id.as_ref().is_some_and(|peer| self.entity_owners.get(&slot) == Some(peer)) }
     pub fn request_ownership(&mut self, slot: u32) {
         if self.entity_owners.contains_key(&slot) || !self.requested_ownership.insert(slot) { return; }
+        log::info!("[RuntimeNet] Requesting ownership: entity_slot={slot}");
         if let Ok(json) = serde_json::to_string(&SignalMessage::ClaimObject { entity_slot: slot }) {
             #[cfg(not(target_os = "emscripten"))]
             if self.native_connected.load(Ordering::Acquire) { if let Some(tx) = &self.native_outbound { let _ = tx.try_send(json); } }
@@ -795,7 +797,7 @@ impl NetworkSession {
     /// Connects to the server and asks it to place this client into a compatible room.
     pub fn connect_matchmaking(&mut self, server_url: &str, queue: &str, region: &str, max_players: u16) {
         self.stop_native();
-        if !signaling_url_is_allowed(server_url) { log::error!("Signaling URL must use wss:// outside localhost"); return; }
+        if !signaling_url_is_allowed(server_url) { log::error!("[RuntimeNet] Signaling URL must use wss:// outside localhost"); return; }
         self.signaling_url = server_url.to_string();
         self.room.clear();
         self.connected = false;
@@ -846,17 +848,17 @@ impl NetworkSession {
         self.local_peer_id = None;
         self.entity_owners.clear();
         self.requested_ownership.clear();
-        log::info!("Voodoo network disconnect requested");
+        log::info!("[RuntimeNet] Disconnect requested");
         #[cfg(target_os = "emscripten")]
-        log::warn!("Browser WebRTC disconnect is not implemented by the current JS bridge");
+        unsafe { voodoo_rtc_disconnect(); }
     }
 }
 
 impl NetTransport for NetworkSession {
     fn connect(&mut self, signaling_url: &str, room: &str) {
         self.stop_native();
-        if !signaling_url_is_allowed(signaling_url) { log::error!("Signaling URL must use wss:// outside localhost"); return; }
-        log::info!("Connecting to signaling server {} (room {})", signaling_url, room);
+        if !signaling_url_is_allowed(signaling_url) { log::error!("[RuntimeNet] Signaling URL must use wss:// outside localhost"); return; }
+        log::info!("[RuntimeNet] Connecting to signaling server {} (room {})", signaling_url, room);
         self.signaling_url = signaling_url.to_string();
         self.room = room.to_string();
         self.connected = false;
@@ -891,7 +893,11 @@ impl NetTransport for NetworkSession {
         #[cfg(target_os = "emscripten")]
         {
             if let Ok(bytes) = serde_json::to_vec(packet) {
-                unsafe { voodoo_rtc_broadcast(bytes.as_ptr(), bytes.len() as u32) };
+                if bytes.len() <= crate::protocol::MAX_PACKET_BYTES {
+                    unsafe { voodoo_rtc_broadcast(bytes.as_ptr(), bytes.len() as u32) };
+                } else {
+                    log::warn!("[RuntimeNet] Dropped oversized browser replication packet: {} bytes", bytes.len());
+                }
             }
         }
         #[cfg(not(target_os = "emscripten"))]

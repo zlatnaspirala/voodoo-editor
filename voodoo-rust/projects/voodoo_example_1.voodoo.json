@@ -74,8 +74,8 @@
       }
     }
   ],
-  "camera_yaw": 189.93457,
-  "camera_pitch": -0.35500005,
+  "camera_yaw": 184.39983,
+  "camera_pitch": -1.42,
   "camera_dist": 39.599987,
   "camera_target": [
     0.0,
@@ -104,9 +104,9 @@
       "active": true,
       "transform": {
         "translation": [
-          11.161794,
+          -3.6752727,
           2.5460947,
-          10.140455
+          7.286843
         ],
         "rotation": [
           8.63291e-9,
@@ -500,7 +500,7 @@
       "transform": {
         "translation": [
           3.7165554,
-          4.951287,
+          9.674454,
           -0.0057258755
         ],
         "rotation": [
@@ -524,7 +524,7 @@
           "normal": null,
           "roughness": "Voodoo Rust Skull Emblem.png",
           "metallic": null,
-          "ao": null,
+          "ao": "Voodoo Rust Skull Emblem.png",
           "orm": null,
           "displacement": null,
           "normal_map_type": "OpenGL",
@@ -561,7 +561,7 @@
               "normal": null,
               "roughness": "Voodoo Rust Skull Emblem.png",
               "metallic": null,
-              "ao": null,
+              "ao": "Voodoo Rust Skull Emblem.png",
               "orm": null,
               "displacement": null,
               "normal_map_type": "OpenGL",
@@ -605,7 +605,7 @@
               "normal": null,
               "roughness": "Voodoo Rust Skull Emblem.png",
               "metallic": null,
-              "ao": null,
+              "ao": "Voodoo Rust Skull Emblem.png",
               "orm": null,
               "displacement": null,
               "normal_map_type": "OpenGL",
@@ -655,7 +655,22 @@
           "visible": true
         }
       ],
-      "physics": null,
+      "physics": {
+        "shape_kind": 3,
+        "half_extents": [
+          0.75,
+          0.75,
+          0.75
+        ],
+        "radius": 0.75,
+        "mesh_asset": {
+          "asset": "internal/meshes/87ab3e18923a3c5c.vmesh",
+          "mesh_index": null
+        },
+        "motion": 2,
+        "mass": 1.0,
+        "restitution": 0.3
+      },
       "soft_body": null,
       "network": {
         "mask": 3,
@@ -717,7 +732,7 @@
       "active": true,
       "transform": {
         "translation": [
-          -25.303492,
+          -25.751379,
           7.094163,
           -0.7708872
         ],
@@ -874,20 +889,20 @@
         }
       ],
       "physics": {
-        "shape_kind": 0,
+        "shape_kind": 4,
         "half_extents": [
           0.75,
           0.75,
           0.75
         ],
-        "radius": 0.75,
+        "radius": 0.0,
         "mesh_asset": {
           "asset": "internal/meshes/87ab3e18923a3c5c.vmesh",
           "mesh_index": null
         },
-        "motion": 2,
-        "mass": 2.0,
-        "restitution": 0.45
+        "motion": 0,
+        "mass": 1.0,
+        "restitution": 0.3
       },
       "soft_body": null,
       "network": {
@@ -913,7 +928,37 @@
         "billboard_y": false
       },
       "parent_name": null,
-      "sub_script": null
+      "sub_script": {
+        "id": "subscript_wall1_1798107129319",
+        "name": "wall1_SubScript",
+        "is_controller": false,
+        "graph": {
+          "next_id": 2,
+          "nodes": [
+            {
+              "id": 1,
+              "title": "Event: Loaded In Scene",
+              "kind": {
+                "Event": "LoadedInScene"
+              },
+              "pos": [
+                60.0,
+                60.0
+              ],
+              "inputs": [],
+              "outputs": [
+                {
+                  "name": "exec",
+                  "dir": "Output",
+                  "ty": "Exec",
+                  "default_value": "None"
+                }
+              ]
+            }
+          ],
+          "edges": []
+        }
+      }
     },
     {
       "name": "GroundStage",
@@ -931,9 +976,9 @@
           1.0
         ],
         "scale": [
-          1.0,
-          1.0,
-          1.0
+          2.0,
+          2.0,
+          2.0
         ]
       },
       "primitive": "Plane",
@@ -1389,7 +1434,7 @@
       },
       "soft_body": null,
       "network": {
-        "mask": 3,
+        "mask": 0,
         "rate_hz": 20.0
       },
       "vertex_anim": {
@@ -1442,6 +1487,442 @@
           "edges": []
         }
       }
+    },
+    {
+      "name": "wall2",
+      "active": true,
+      "transform": {
+        "translation": [
+          24.684788,
+          7.094163,
+          -0.7708872
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "scale": [
+          2.4,
+          10.5,
+          34.4
+        ]
+      },
+      "primitive": "Box",
+      "water": null,
+      "light": null,
+      "material": {
+        "textures": {
+          "base_color": "textures/concrete_floor_worn_001/concrete_floor_worn_001_diff_1k.jpg",
+          "normal": null,
+          "roughness": null,
+          "metallic": null,
+          "ao": null,
+          "orm": "textures/concrete_floor_worn_001/concrete_floor_worn_001_rough_1k.jpg",
+          "displacement": null,
+          "normal_map_type": "OpenGL",
+          "uv_scale": [
+            0.0,
+            0.0
+          ],
+          "uv_offset": [
+            0.0,
+            0.0
+          ]
+        },
+        "base_color": [
+          0.0,
+          -0.0,
+          0.0,
+          1.0
+        ],
+        "metallic": 0.73,
+        "roughness": 0.75,
+        "emissive": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "material_asset": "materials/voodooBlack.material",
+      "material_slots": [
+        {
+          "slot_index": 0,
+          "material": {
+            "textures": {
+              "base_color": "textures/concrete_floor_worn_001/concrete_floor_worn_001_diff_1k.jpg",
+              "normal": null,
+              "roughness": null,
+              "metallic": null,
+              "ao": null,
+              "orm": "textures/concrete_floor_worn_001/concrete_floor_worn_001_rough_1k.jpg",
+              "displacement": null,
+              "normal_map_type": "OpenGL",
+              "uv_scale": [
+                0.0,
+                0.0
+              ],
+              "uv_offset": [
+                0.0,
+                0.0
+              ]
+            },
+            "base_color": [
+              0.0,
+              -0.0,
+              0.0,
+              1.0
+            ],
+            "metallic": 0.73,
+            "roughness": 0.75,
+            "emissive": [
+              0.0,
+              0.0,
+              0.0
+            ]
+          },
+          "material_asset": "materials/voodooBlack.material"
+        }
+      ],
+      "mesh_slots": [
+        {
+          "slot_index": 0,
+          "geometry_index": 1,
+          "geometry_asset": {
+            "asset": "internal/meshes/87ab3e18923a3c5c.vmesh",
+            "mesh_index": null
+          },
+          "material": {
+            "textures": {
+              "base_color": "textures/concrete_floor_worn_001/concrete_floor_worn_001_diff_1k.jpg",
+              "normal": null,
+              "roughness": null,
+              "metallic": null,
+              "ao": null,
+              "orm": "textures/concrete_floor_worn_001/concrete_floor_worn_001_rough_1k.jpg",
+              "displacement": null,
+              "normal_map_type": "OpenGL",
+              "uv_scale": [
+                0.0,
+                0.0
+              ],
+              "uv_offset": [
+                0.0,
+                0.0
+              ]
+            },
+            "base_color": [
+              0.0,
+              -0.0,
+              0.0,
+              1.0
+            ],
+            "metallic": 0.73,
+            "roughness": 0.75,
+            "emissive": [
+              0.0,
+              0.0,
+              0.0
+            ]
+          },
+          "material_asset": "materials/voodooBlack.material",
+          "vertex_anim": {
+            "mode": "None",
+            "speed": 2.0,
+            "amplitude": 0.25,
+            "frequency": 2.5,
+            "morph_weight": 0.0,
+            "morph_base_vertex": -1
+          },
+          "sprite": {
+            "enabled": false,
+            "cols": 8,
+            "rows": 4,
+            "start_frame": 0,
+            "frame_count": 1,
+            "fps": 10.0,
+            "flip_x": false,
+            "billboard_y": false
+          },
+          "cast_shadows": true,
+          "visible": true
+        }
+      ],
+      "physics": {
+        "shape_kind": 4,
+        "half_extents": [
+          0.75,
+          0.75,
+          0.75
+        ],
+        "radius": 0.0,
+        "mesh_asset": {
+          "asset": "internal/meshes/87ab3e18923a3c5c.vmesh",
+          "mesh_index": null
+        },
+        "motion": 0,
+        "mass": 1.0,
+        "restitution": 0.3
+      },
+      "soft_body": null,
+      "network": {
+        "mask": 3,
+        "rate_hz": 20.0
+      },
+      "vertex_anim": {
+        "mode": "None",
+        "speed": 2.0,
+        "amplitude": 0.25,
+        "frequency": 2.5,
+        "morph_weight": 0.0,
+        "morph_base_vertex": -1
+      },
+      "sprite": {
+        "enabled": false,
+        "cols": 8,
+        "rows": 4,
+        "start_frame": 0,
+        "frame_count": 1,
+        "fps": 10.0,
+        "flip_x": false,
+        "billboard_y": false
+      },
+      "parent_name": null,
+      "sub_script": {
+        "id": "subscript_wall1_copy_1798107113654",
+        "name": "wall1 Copy_SubScript",
+        "is_controller": false,
+        "graph": {
+          "next_id": 2,
+          "nodes": [
+            {
+              "id": 1,
+              "title": "Event: Loaded In Scene",
+              "kind": {
+                "Event": "LoadedInScene"
+              },
+              "pos": [
+                60.0,
+                60.0
+              ],
+              "inputs": [],
+              "outputs": [
+                {
+                  "name": "exec",
+                  "dir": "Output",
+                  "ty": "Exec",
+                  "default_value": "None"
+                }
+              ]
+            }
+          ],
+          "edges": []
+        }
+      }
+    },
+    {
+      "name": "wall3",
+      "active": true,
+      "transform": {
+        "translation": [
+          22.187405,
+          20.83094,
+          -36.824577
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "scale": [
+          1.0,
+          29.6,
+          1.0
+        ]
+      },
+      "primitive": "Box",
+      "water": null,
+      "light": null,
+      "material": {
+        "textures": {
+          "base_color": "textures/concrete_floor_worn_001/concrete_floor_worn_001_diff_1k.jpg",
+          "normal": null,
+          "roughness": null,
+          "metallic": null,
+          "ao": null,
+          "orm": "textures/concrete_floor_worn_001/concrete_floor_worn_001_rough_1k.jpg",
+          "displacement": null,
+          "normal_map_type": "OpenGL",
+          "uv_scale": [
+            0.0,
+            0.0
+          ],
+          "uv_offset": [
+            0.0,
+            0.0
+          ]
+        },
+        "base_color": [
+          0.0,
+          -0.0,
+          0.0,
+          1.0
+        ],
+        "metallic": 0.73,
+        "roughness": 0.75,
+        "emissive": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "material_asset": "materials/voodooBlack.material",
+      "material_slots": [
+        {
+          "slot_index": 0,
+          "material": {
+            "textures": {
+              "base_color": "textures/concrete_floor_worn_001/concrete_floor_worn_001_diff_1k.jpg",
+              "normal": null,
+              "roughness": null,
+              "metallic": null,
+              "ao": null,
+              "orm": "textures/concrete_floor_worn_001/concrete_floor_worn_001_rough_1k.jpg",
+              "displacement": null,
+              "normal_map_type": "OpenGL",
+              "uv_scale": [
+                0.0,
+                0.0
+              ],
+              "uv_offset": [
+                0.0,
+                0.0
+              ]
+            },
+            "base_color": [
+              0.0,
+              -0.0,
+              0.0,
+              1.0
+            ],
+            "metallic": 0.73,
+            "roughness": 0.75,
+            "emissive": [
+              0.0,
+              0.0,
+              0.0
+            ]
+          },
+          "material_asset": "materials/voodooBlack.material"
+        }
+      ],
+      "mesh_slots": [
+        {
+          "slot_index": 0,
+          "geometry_index": 1,
+          "geometry_asset": {
+            "asset": "internal/meshes/87ab3e18923a3c5c.vmesh",
+            "mesh_index": null
+          },
+          "material": {
+            "textures": {
+              "base_color": "textures/concrete_floor_worn_001/concrete_floor_worn_001_diff_1k.jpg",
+              "normal": null,
+              "roughness": null,
+              "metallic": null,
+              "ao": null,
+              "orm": "textures/concrete_floor_worn_001/concrete_floor_worn_001_rough_1k.jpg",
+              "displacement": null,
+              "normal_map_type": "OpenGL",
+              "uv_scale": [
+                0.0,
+                0.0
+              ],
+              "uv_offset": [
+                0.0,
+                0.0
+              ]
+            },
+            "base_color": [
+              0.0,
+              -0.0,
+              0.0,
+              1.0
+            ],
+            "metallic": 0.73,
+            "roughness": 0.75,
+            "emissive": [
+              0.0,
+              0.0,
+              0.0
+            ]
+          },
+          "material_asset": "materials/voodooBlack.material",
+          "vertex_anim": {
+            "mode": "None",
+            "speed": 2.0,
+            "amplitude": 0.25,
+            "frequency": 2.5,
+            "morph_weight": 0.0,
+            "morph_base_vertex": -1
+          },
+          "sprite": {
+            "enabled": false,
+            "cols": 8,
+            "rows": 4,
+            "start_frame": 0,
+            "frame_count": 1,
+            "fps": 10.0,
+            "flip_x": false,
+            "billboard_y": false
+          },
+          "cast_shadows": true,
+          "visible": true
+        }
+      ],
+      "physics": {
+        "shape_kind": 0,
+        "half_extents": [
+          0.75,
+          0.75,
+          0.75
+        ],
+        "radius": 0.75,
+        "mesh_asset": {
+          "asset": "internal/meshes/87ab3e18923a3c5c.vmesh",
+          "mesh_index": null
+        },
+        "motion": 2,
+        "mass": 2.0,
+        "restitution": 0.45
+      },
+      "soft_body": null,
+      "network": {
+        "mask": 3,
+        "rate_hz": 20.0
+      },
+      "vertex_anim": {
+        "mode": "None",
+        "speed": 2.0,
+        "amplitude": 0.25,
+        "frequency": 2.5,
+        "morph_weight": 0.0,
+        "morph_base_vertex": -1
+      },
+      "sprite": {
+        "enabled": false,
+        "cols": 8,
+        "rows": 4,
+        "start_frame": 0,
+        "frame_count": 1,
+        "fps": 10.0,
+        "flip_x": false,
+        "billboard_y": false
+      },
+      "parent_name": null,
+      "sub_script": null
     }
   ],
   "animations": [],
@@ -1701,7 +2182,7 @@
     ]
   },
   "script_graph": {
-    "next_id": 36,
+    "next_id": 37,
     "nodes": [
       {
         "id": 1,
@@ -1811,8 +2292,8 @@
         "title": "Add Mesh / Asset",
         "kind": "AddMesh",
         "pos": [
-          584.0,
-          14.0
+          594.0,
+          10.0
         ],
         "inputs": [
           {
@@ -2135,8 +2616,8 @@
         "title": "Make Vec3",
         "kind": "ComposeVec3",
         "pos": [
-          719.0,
-          425.0
+          715.0,
+          502.0
         ],
         "inputs": [
           {
@@ -2178,8 +2659,8 @@
         "title": "Set Scale",
         "kind": "SetScale",
         "pos": [
-          1013.0,
-          292.0
+          1109.0,
+          317.0
         ],
         "inputs": [
           {
@@ -2644,6 +3125,39 @@
             "default_value": "None"
           }
         ]
+      },
+      {
+        "id": 36,
+        "title": "Get Scene Object",
+        "kind": "GetSceneObject",
+        "pos": [
+          759.0,
+          367.0
+        ],
+        "inputs": [
+          {
+            "name": "name",
+            "dir": "Input",
+            "ty": "String",
+            "default_value": {
+              "String": "HTML5_CUBE"
+            }
+          }
+        ],
+        "outputs": [
+          {
+            "name": "slot",
+            "dir": "Output",
+            "ty": "Float",
+            "default_value": "None"
+          },
+          {
+            "name": "found",
+            "dir": "Output",
+            "ty": "Bool",
+            "default_value": "None"
+          }
+        ]
       }
     ],
     "edges": [
@@ -2663,18 +3177,6 @@
         "from_node": 5,
         "from_pin": 0,
         "to_node": 6,
-        "to_pin": 1
-      },
-      {
-        "from_node": 6,
-        "from_pin": 0,
-        "to_node": 12,
-        "to_pin": 0
-      },
-      {
-        "from_node": 3,
-        "from_pin": 1,
-        "to_node": 12,
         "to_pin": 1
       },
       {
@@ -2957,7 +3459,7 @@
         ],
         "border_width": 1.5,
         "corner_radius": 16.0,
-        "is_on": true,
+        "is_on": false,
         "value": 0.75,
         "min_val": 0.0,
         "max_val": 1.0

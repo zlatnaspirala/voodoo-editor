@@ -183,82 +183,134 @@ cargo run -p voodoo-signaling --release   # Multiplayer server on ws://0.0.0.0:9
 
 ## Enabling Full Jolt Physics C++ (`voodoo-physics/jolt-cpp`)
 
-1. Build JoltPhysics static library with `JPH_CROSS_PLATFORM_DETERMINISTIC`:
-   ```bash
-   git clone https://github.com/jrouwe/JoltPhysics.git
-   cmake -S JoltPhysics/Build -B JoltPhysics/Build/out \
-     -DCMAKE_BUILD_TYPE=Release \
-     -DCROSS_PLATFORM_DETERMINISTIC=ON \
-     -DENABLE_ALL_WARNINGS=OFF
-   cmake --build JoltPhysics/Build/out -j
-   ```
-   *(For Emscripten web builds, configure CMake with `emcmake cmake ...` so `libJolt.a` targets `wasm32`.)*
-2. Point `JOLT_PHYSICS_DIR` to `JoltPhysics` and pass `--features voodoo-physics/jolt-cpp`:
-   ```bash
-   export JOLT_PHYSICS_DIR=/absolute/path/to/JoltPhysics
-   cargo run -p voodoo-editor --release --features voodoo-physics/jolt-cpp
-   ```
+Voodoo supports two Jolt builds:
 
-This is example for windows host.
+- **Native desktop:** builds `Jolt.lib` on Windows or `libJolt.a` on Linux/macOS.
+- **WebAssembly:** builds a separate Emscripten `libJolt.a`. A native library cannot be linked into the Web Runtime.
+
+Set the Jolt source root once in **Package Configuration → Jolt Physics**. For Web builds,
+also configure the Emscripten SDK root in **Package Configuration → Web / Emscripten**.
+The Editor uses these saved paths; you do not need to set shell environment variables
+or activate EMSDK manually.
+
+### Native desktop Jolt
+
+From the JoltPhysics repository root:
+
 ```bash
-set JOLT_PHYSICS_DIR=F:\htdocs\PRIVATE_SERVER\jolt\JoltPhysics
+cmake -S Build -B Build/out \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DCROSS_PLATFORM_DETERMINISTIC=ON \
+  -DENABLE_ALL_WARNINGS=OFF
+cmake --build Build/out --config Release --parallel
 ```
+
+On Windows, the Editor's native build looks for `Build/out/**/Jolt.lib`.
+Set `JOLT_PHYSICS_DIR` to the JoltPhysics source root when building Cargo manually.
+
+### Jolt WebAssembly (Emscripten)
+
+The Web Runtime needs a WebAssembly archive at
+`JoltPhysics/Build/WASM_Distribution/**/libJolt.a`. Build it with the helper below.
+It initializes the SDK from the supplied path, configures Jolt for deterministic
+WebAssembly with CPU SIMD disabled, builds the static library, and verifies the archive.
+
+**Windows — Command Prompt (CMD)**
+
+```bat
+web\build-jolt-wasm.bat "G:\emsdk\emsdk-6" "F:\path\to\JoltPhysics"
+```
+
+The second argument is your actual Jolt source root. The wrapper invokes PowerShell
+and initializes EMSDK automatically; an already activated terminal is not required.
+
+**Windows — PowerShell**
 
 ```powershell
-$env:JOLT_PHYSICS_DIR = "F:\htdocs\PRIVATE_SERVER\jolt\JoltPhysics"
+$EMSDK = "G:\emsdk\emsdk-6"
+$JOLT = "F:\path\to\JoltPhysics"
+.\web\build-jolt-wasm.ps1 -EmsdkPath $EMSDK -JoltPath $JOLT
 ```
 
-> Quick build (one line)
-```bash
-cmake -S JoltPhysics/Build -B JoltPhysics/Build/out -DCMAKE_BUILD_TYPE=Release -DCROSS_PLATFORM_DETERMINISTIC=ON -DENABLE_ALL_WARNINGS=OFF
-
-cmake --build JoltPhysics/Build/out -j
-```
-
-> Check
-```bash
-dir /s /b Build\out\*Jolt.lib
-```
-
-For old computers:
+**Linux / macOS — Bash (manual CMake procedure)**
 
 ```bash
-cargo clean -p voodoo-physics --release
+export EMSDK="/path/to/emsdk"
+export JOLT_PHYSICS_DIR="/path/to/JoltPhysics"
+source "$EMSDK/emsdk_env.sh"
+
+BUILD="$JOLT_PHYSICS_DIR/Build/WASM_Distribution"
+emcmake cmake -S "$JOLT_PHYSICS_DIR/Build" -B "$BUILD" \
+  -DCMAKE_BUILD_TYPE=Distribution \
+  -DCROSS_PLATFORM_DETERMINISTIC=ON \
+  -DENABLE_ALL_WARNINGS=OFF \
+  -DINTERPROCEDURAL_OPTIMIZATION=OFF \
+  -DENABLE_OBJECT_STREAM=OFF \
+  -DDEBUG_RENDERER_IN_DEBUG_AND_RELEASE=OFF \
+  -DPROFILER_IN_DEBUG_AND_RELEASE=OFF \
+  -DUSE_AVX2=OFF -DUSE_AVX=OFF \
+  -DUSE_SSE4_1=OFF -DUSE_SSE4_2=OFF \
+  -DUSE_LZCNT=OFF -DUSE_TZCNT=OFF \
+  -DUSE_F16C=OFF -DUSE_FMADD=OFF \
+  -DUSE_WASM_SIMD=OFF \
+  -DTARGET_UNIT_TESTS=OFF -DTARGET_HELLO_WORLD=OFF \
+  -DTARGET_PERFORMANCE_TEST=OFF -DTARGET_SAMPLES=OFF \
+  -DTARGET_VIEWER=OFF -DDISABLE_CUSTOM_ALLOCATOR=ON
+
+cmake --build "$BUILD" --config Distribution --target Jolt --parallel
+find "$BUILD" -type f -name libJolt.a -print
 ```
 
+### Build the Voodoo Web Runtime with Jolt
+
+**Recommended — use the Editor:** select **Build Web Runtime**, enable
+**Compile Web Runtime with Jolt Physics**, and start the build. The Editor now:
+
+1. Reads the saved EMSDK and Jolt paths.
+2. Runs `web/build-jolt-wasm.ps1` with those exact paths (on Windows).
+3. Verifies `libJolt.a` exists and passes its containing directory as
+   `JOLT_WASM_LIBRARY_DIR`.
+4. Builds the Web Runtime with `voodoo-physics/jolt-cpp`.
+
+No manual EMSDK activation or separate Jolt build is needed from the Editor.
+
+**Manual — PowerShell**
 
 ```powershell
-Remove-Item -Recurse -Force Build\out -ErrorAction SilentlyContinue
+$env:EMSDK = "G:\emsdk\emsdk-6"
+$env:JOLT_PHYSICS_DIR = "F:\path\to\JoltPhysics"
+$env:VOODOO_WEB_JOLT = "1"
+.\web\build-runtime.ps1
 ```
+
+**Manual — CMD**
+
+```bat
+set "EMSDK=G:\emsdk\emsdk-6"
+set "JOLT_PHYSICS_DIR=F:\path\to\JoltPhysics"
+set "VOODOO_WEB_JOLT=1"
+call "%EMSDK%\emsdk_env.bat"
+powershell -NoProfile -ExecutionPolicy Bypass -File web\build-jolt-wasm.ps1 -EmsdkPath "%EMSDK%" -JoltPath "%JOLT_PHYSICS_DIR%"
+if errorlevel 1 exit /b %ERRORLEVEL%
+powershell -NoProfile -ExecutionPolicy Bypass -File web\build-runtime.ps1
+```
+
+**Manual — Bash**
 
 ```bash
-cmake -S Build -B Build/out -G "Visual Studio 17 2022" -A x64 `
-  -DCROSS_PLATFORM_DETERMINISTIC=ON `
-  -DUSE_STATIC_MSVC_RUNTIME_LIBRARY=OFF `
-  -DINTERPROCEDURAL_OPTIMIZATION=OFF `
-  -DENABLE_OBJECT_STREAM=OFF `
-  -DDEBUG_RENDERER_IN_DEBUG_AND_RELEASE=OFF `
-  -DPROFILER_IN_DEBUG_AND_RELEASE=OFF `
-  -DUSE_AVX2=OFF -DUSE_AVX=OFF -DUSE_SSE4_1=OFF -DUSE_SSE4_2=OFF `
-  -DUSE_LZCNT=OFF -DUSE_TZCNT=OFF -DUSE_F16C=OFF -DUSE_FMADD=OFF `
-  -DENABLE_ALL_WARNINGS=OFF `
-  -DTARGET_UNIT_TESTS=OFF -DTARGET_HELLO_WORLD=OFF `
-  -DTARGET_PERFORMANCE_TEST=OFF -DTARGET_SAMPLES=OFF -DTARGET_VIEWER=OFF
-
-cmake --build Build/out --config Release -j
+export EMSDK="/path/to/emsdk"
+export JOLT_PHYSICS_DIR="/path/to/JoltPhysics"
+export VOODOO_WEB_JOLT=1
+source "$EMSDK/emsdk_env.sh"
+# Build Jolt first with the CMake procedure above, then:
+./web/build-runtime.sh
 ```
 
-
-The bridge checks that the Jolt headers and linked library have matching versions
-and build settings before registering types. If world creation reports a mismatch,
-rebuild Jolt from the same `JOLT_PHYSICS_DIR` source tree with
-`CROSS_PLATFORM_DETERMINISTIC=ON`, then rebuild the application. On Windows, the
-build script prefers `Jolt.lib` under `Build/out` and reports the selected library
-path during compilation.
-
----
-
----
+For a successful Web Runtime build, the browser startup log should identify
+`Jolt Physics WebAssembly`, not `Deterministic Fallback`. If Cargo reports that
+`libJolt.a` is missing, check the archive location under
+`Build/WASM_Distribution` and set `JOLT_WASM_LIBRARY_DIR` to its parent directory
+when building Cargo manually.
 
 ## Porting to Android (Vulkan) — Built-in
 

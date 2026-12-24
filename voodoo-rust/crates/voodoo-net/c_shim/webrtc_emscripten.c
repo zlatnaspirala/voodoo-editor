@@ -8,7 +8,9 @@ EM_JS(void, voodoo_js_rtc_connect, (const char* url_ptr, const char* room_ptr), 
     const url = UTF8ToString(url_ptr);
     const room = UTF8ToString(room_ptr);
     if (window.__voodooRtc) {
-        try { window.__voodooRtc.ws.close(); } catch (_) {}
+        const old = window.__voodooRtc;
+        for (const pc of old.peers.values()) { try { pc.close(); } catch (_) {} }
+        try { old.ws.close(); } catch (_) {}
     }
     const ws = new WebSocket(url);
     const peers = new Map();
@@ -46,7 +48,18 @@ EM_JS(void, voodoo_js_rtc_connect, (const char* url_ptr, const char* room_ptr), 
         return pc;
     };
 
+    ws.onerror = (event) => {
+        console.error("[RuntimeNet] Signaling WebSocket error", event);
+    };
+    ws.onclose = (event) => {
+        if (window.__voodooRtc && window.__voodooRtc.ws === ws) {
+            window.__voodooRtc.myId = "";
+            window.__voodooRtc.peerIds.clear();
+        }
+        console.info("[RuntimeNet] Signaling WebSocket closed", event.code, event.reason || "");
+    };
     ws.onopen = () => {
+        console.info("[RuntimeNet] Signaling WebSocket opened", url);
         if (room.startsWith("__MATCHMAKE__|")) {
             const parts = room.split("|");
             ws.send(JSON.stringify({ FindMatch: {
@@ -134,11 +147,28 @@ EM_JS(int32_t, voodoo_js_rtc_peer_count, (), {
 
 EM_JS(int32_t, voodoo_js_rtc_is_connected, (), {
     if (!window.__voodooRtc || window.__voodooRtc.ws.readyState !== WebSocket.OPEN) return 0;
-    return window.__voodooRtc.myId !== "" || window.__voodooRtc.queuePosition > 0 ? 1 : 0;
+    // A matchmaking queue position is not a connected session. Wait for
+    // Welcome/MatchFound to provide the local peer ID.
+    return window.__voodooRtc.myId !== "" ? 1 : 0;
 });
 
 void voodoo_rtc_connect(const char* url, const char* room) {
     voodoo_js_rtc_connect(url, room);
+}
+
+EM_JS(void, voodoo_js_rtc_disconnect, (), {
+    const rtc = window.__voodooRtc;
+    if (!rtc) return;
+    for (const pc of rtc.peers.values()) {
+        try { pc.close(); } catch (_) {}
+    }
+    rtc.peers.clear();
+    rtc.peerIds.clear();
+    try { rtc.ws.close(1000, "client disconnect"); } catch (_) {}
+    delete window.__voodooRtc;
+});
+void voodoo_rtc_disconnect(void) {
+    voodoo_js_rtc_disconnect();
 }
 
 void voodoo_rtc_broadcast(const uint8_t* data, uint32_t len) {
@@ -168,7 +198,20 @@ void voodoo_rtc_matchmake(const char* url, const char* queue, const char* region
     voodoo_js_rtc_connect(url, room);
 }
 
-extern void voodoo_http_complete(uintptr_t request_id, int status, const char *body, int success);
+/*
+ * Optional completion hook for users of emscripten_http_fetch().
+ * Applications that need HTTP results can provide a strong definition.
+ * The weak no-op keeps the Web runtime linkable when the hook is unused.
+ */
+#if defined(__GNUC__)
+__attribute__((weak))
+#endif
+void voodoo_http_complete(uintptr_t request_id, int status, const char *body, int success) {
+    (void)request_id;
+    (void)status;
+    (void)body;
+    (void)success;
+}
 
 EM_JS(void, voodoo_emscripten_http_fetch,
       (const char *method_ptr,

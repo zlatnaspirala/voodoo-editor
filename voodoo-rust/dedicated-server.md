@@ -30,6 +30,11 @@ Check it locally:
 curl http://127.0.0.1:9090/healthz
 ```
 
+or powershell check port:
+```powershell
+Get-NetTCPConnection -LocalPort 9090 -State Listen -ErrorAction SilentlyContinue
+```
+
 ## What it does
 
 - Creates and tracks multiplayer rooms and peer membership.

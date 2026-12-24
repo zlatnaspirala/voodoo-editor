@@ -164,8 +164,10 @@ impl PackageConfig {
 
         // Accept either the SDK root (…/emsdk) or its Emscripten binary
         // directory (…/emsdk/upstream/emscripten).
+        // Emscripten 6.x on Windows ships emcc.exe; older SDKs may
+        // still expose emcc.bat or the Python launcher.
         let has_emcc = |dir: &Path| {
-            ["emcc", "emcc.bat", "emcc.py"]
+            ["emcc.exe", "emcc", "emcc.bat", "emcc.py"]
                 .iter()
                 .any(|name| dir.join(name).is_file())
         };
@@ -833,6 +835,60 @@ fn run_platform_package_build(
                 "--config",
                 config_path,
             ]);
+            // The Web Runtime binary is gated by the web-runtime Cargo feature.
+            // Keep this feature enabled for every standalone Web build, and add
+            // the Jolt bridge only when the Editor's Web Runtime Jolt option is set.
+            if target == PackageTarget::Web {
+                let features = if options.use_jolt {
+                    "web-runtime,voodoo-physics/jolt-cpp"
+                } else {
+                    "web-runtime"
+                };
+                command.args(["--features", features]);
+            }
+
+            // The editor's package workflow builds Web Runtime directly rather
+            // than invoking web/build-runtime.ps1, so propagate the same opt-in
+            // Jolt feature and its configured source path here.
+            if target == PackageTarget::Web && options.use_jolt {
+                let jolt_root = match config.validate_jolt() {
+                    Ok(path) => path,
+                    Err(error) => return format!("Web Jolt configuration invalid: {error}"),
+                };
+                command.env("JOLT_PHYSICS_DIR", &jolt_root);
+
+                // Build the Jolt WebAssembly archive from the paths already
+                // configured in the Editor. The helper initializes EMSDK itself;
+                // users do not need to activate an Emscripten shell manually.
+                let helper = workspace.join("web").join("build-jolt-wasm.ps1");
+                if !helper.is_file() {
+                    return format!("Jolt WebAssembly build helper is missing: {}", helper.display());
+                }
+                let mut jolt_build = Command::new(if cfg!(windows) { "powershell.exe" } else { "pwsh" });
+                jolt_build
+                    .current_dir(&workspace)
+                    .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
+                    .arg(&helper)
+                    .arg("-EmsdkPath")
+                    .arg(&emsdk)
+                    .arg("-JoltPath")
+                    .arg(&jolt_root);
+                if let Err(error) = run_package_command(&mut jolt_build, "Jolt WebAssembly build") {
+                    return error;
+                }
+
+                let jolt_build_dir = jolt_root.join("Build").join("WASM_Distribution");
+                let Some(jolt_archive) = find_package_artifact(&jolt_build_dir, "libJolt.a") else {
+                    return format!(
+                        "Jolt build completed but libJolt.a was not found under {}",
+                        jolt_build_dir.display()
+                    );
+                };
+                let Some(jolt_library_dir) = jolt_archive.parent() else {
+                    return format!("Jolt archive has no parent directory: {}", jolt_archive.display());
+                };
+                command.env("JOLT_WASM_LIBRARY_DIR", jolt_library_dir);
+            }
             if let Err(e) = run_package_command(&mut command, build_label) {
                 return e;
             }
@@ -3240,6 +3296,8 @@ fn apply_editor_appearance(
     ctx.set_visuals(visuals);
 
     let mut style = (*ctx.style()).clone();
+    // Keep every ComboBox compact; long asset paths must not resize inspector panels.
+    style.spacing.combo_width = 180.0;
     let default_style = egui::Style::default();
     let family = if font == "Monospace" { egui::FontFamily::Monospace } else { egui::FontFamily::Proportional };
     let size_scale = font_size.clamp(9.0, 32.0) / 14.0;
@@ -3295,6 +3353,7 @@ pub struct VoodooEditorApp {
     pub show_hierarchy: bool,
     pub show_render_panel: bool,
     pub show_node_canvas: bool,
+    node_canvas_fullscreen: bool,
     node_canvas_panel_height: f32,
     pub show_assets_panel: bool,
     output_panel_open: bool,
@@ -3337,6 +3396,7 @@ pub struct VoodooEditorApp {
     package_android_signing: bool,
     package_android_password: String,
     package_build_running: bool,
+    package_build_target: Option<PackageTarget>,
     package_build_rx: Option<Receiver<String>>,
     pending_package_build: Option<PackageTarget>,
     entity_clipboard: Option<SavedEntity>,
@@ -3899,6 +3959,7 @@ impl VoodooEditorApp {
         }
         let config = self.package_config.clone();
         let (tx, rx) = mpsc::channel();
+        self.package_build_target = Some(target);
         self.package_build_running = true;
         self.package_status = format!("Building {:?} package…", target);
         self.package_build_rx = Some(rx);
@@ -3913,6 +3974,7 @@ impl VoodooEditorApp {
         if let Some(message) = result {
             self.package_status = message;
             self.package_build_running = false;
+            self.package_build_target = None;
             self.package_build_rx = None;
         }
     }
@@ -4214,6 +4276,7 @@ impl VoodooEditorApp {
             show_hierarchy: true,
             show_render_panel: true,
             show_node_canvas: true,
+            node_canvas_fullscreen: false,
             node_canvas_panel_height: 285.0,
             show_assets_panel: true,
             output_panel_open: true,
@@ -4258,6 +4321,7 @@ impl VoodooEditorApp {
             package_android_signing: false,
             package_android_password: String::new(),
             package_build_running: false,
+            package_build_target: None,
             package_build_rx: None,
             pending_package_build: None,
             entity_clipboard: None,
@@ -4960,7 +5024,7 @@ impl VoodooEditorApp {
                 }
             }
 
-            if self.output_panel_open {
+            if self.output_panel_open && !self.node_canvas_fullscreen {
                 egui::TopBottomPanel::bottom("output_panel")
                     .resizable(true)
                     .default_height(190.0)
@@ -5033,6 +5097,11 @@ impl VoodooEditorApp {
             }
 
             egui::TopBottomPanel::top("top_bar").show(ctx, |ui| {
+                if self.package_build_running
+                    && self.package_build_target == Some(PackageTarget::WebEditor)
+                {
+                    ui.disable();
+                }
                 ui.horizontal_wrapped(|ui| {
                     ui.strong("VOODOO RUST");
                     ui.separator();
@@ -5609,6 +5678,11 @@ impl VoodooEditorApp {
                     });
 
                     ui.menu_button("View", |ui| {
+                        if ui.button("VM / Shader Editor").clicked() {
+                            self.node_canvas_fullscreen = true;
+                            self.show_node_canvas = true;
+                            ui.close_menu();
+                        }
                         if ui.button("Output").clicked() {
                             self.output_panel_open = !self.output_panel_open;
                             ui.close_menu();
@@ -5899,15 +5973,18 @@ impl VoodooEditorApp {
             }
 
             let mut node_viewport_rect = None;
-            if self.show_panels {
+            if self.show_panels && !self.node_canvas_fullscreen {
                 if self.show_hierarchy {
                     egui::SidePanel::left("hierarchy_panel")
                         .default_width(360.0)
                         .width_range(300.0..=520.0)
                         .resizable(true)
                         .show(ctx, |ui| {
+                            let panel_clip = ui.max_rect().intersect(ui.clip_rect());
+                            ui.set_clip_rect(panel_clip);
                             egui::ScrollArea::vertical()
                                 .id_salt("hierarchy_panel_outer_scroll")
+                                .max_height(ui.available_height())
                                 .auto_shrink([false, false])
                                 .show(ui, |ui| {
                                     // Keep nested panel scrollbars clear of the outer panel scrollbar.
@@ -6127,8 +6204,12 @@ impl VoodooEditorApp {
                     egui::SidePanel::right("right_inspector_panel")
                         .default_width(290.0)
                         .show(ctx, |ui| {
+                            let panel_clip = ui.max_rect().intersect(ui.clip_rect());
+                            ui.set_clip_rect(panel_clip);
                             egui::ScrollArea::vertical()
                                 .id_salt("right_panel_scroll")
+                                .max_height(ui.available_height())
+                                .auto_shrink([false, false])
                                 .show(ui, |ui| {
                                     if self.show_render_panel {
                                         let before_render = (
@@ -6189,7 +6270,9 @@ impl VoodooEditorApp {
 
             }
 
-            if self.show_panels && self.show_node_canvas && !self.subscript_window.is_open {
+            if (self.node_canvas_fullscreen || (self.show_panels && self.show_node_canvas))
+                && !self.subscript_window.is_open
+            {
                 // The graph dock belongs to the central editor column. Keep it
                 // out of egui's full-width bottom-panel layout so it cannot
                 // cover hierarchy or inspector content.
@@ -6202,13 +6285,17 @@ impl VoodooEditorApp {
                     .node_canvas_panel_height
                     .clamp(min_height, max_height);
 
-                let panel_rect = egui::Rect::from_min_max(
-                    egui::pos2(
-                        available.left(),
-                        available.bottom() - self.node_canvas_panel_height,
-                    ),
-                    available.right_bottom(),
-                );
+                let panel_rect = if self.node_canvas_fullscreen {
+                    available
+                } else {
+                    egui::Rect::from_min_max(
+                        egui::pos2(
+                            available.left(),
+                            available.bottom() - self.node_canvas_panel_height,
+                        ),
+                        available.right_bottom(),
+                    )
+                };
                 node_viewport_rect = Some(egui::Rect::from_min_max(
                     available.left_top(),
                     egui::pos2(available.right(), panel_rect.top()),
@@ -6230,6 +6317,16 @@ impl VoodooEditorApp {
                             egui::Color32::from_rgb(21, 24, 31),
                         );
 
+                        if self.node_canvas_fullscreen {
+                            ui.horizontal(|ui| {
+                                if ui.button("← Back to Editor").clicked() {
+                                    self.node_canvas_fullscreen = false;
+                                }
+                                ui.strong("VM / Shader Editor");
+                            });
+                            ui.separator();
+                        }
+                        if !self.node_canvas_fullscreen {
                         let (grip_rect, grip_response) = ui.allocate_exact_size(
                             egui::vec2(panel_rect.width(), 10.0),
                             egui::Sense::drag(),
@@ -6255,6 +6352,7 @@ impl VoodooEditorApp {
                                     .clamp(min_height, max_height);
                                 ui.ctx().request_repaint();
                             }
+                        }
                         }
 
                         let selected_entity = self.hierarchy.selected_entity;
@@ -6680,6 +6778,20 @@ impl VoodooEditorApp {
                                 match self.package_config.validate_emsdk() {
                                     Ok(_) => { ui.colored_label(egui::Color32::LIGHT_GREEN, "Emscripten SDK ready"); }
                                     Err(e) => { ui.colored_label(egui::Color32::YELLOW, e); }
+                                }
+                                if target == PackageTarget::Web {
+                                    ui.checkbox(&mut self.package_use_jolt, "Compile Web Runtime with Jolt Physics (Emscripten)");
+                                    if self.package_use_jolt {
+                                        match self.package_config.validate_jolt() {
+                                            Ok(_) => {
+                                                ui.colored_label(egui::Color32::LIGHT_GREEN, "Jolt source path valid");
+                                                ui.small("Build web/build-jolt-wasm.ps1 first; it must produce Build/WASM_Distribution/libJolt.a.");
+                                            }
+                                            Err(error) => {
+                                                ui.colored_label(egui::Color32::YELLOW, error);
+                                            }
+                                        }
+                                    }
                                 }
                             }
                             PackageTarget::SteamDeck => {
