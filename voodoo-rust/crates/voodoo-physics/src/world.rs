@@ -331,7 +331,11 @@ impl PhysicsWorld {
     }
 
     pub fn backend_name(&self) -> &'static str {
-        #[cfg(feature = "jolt-cpp")]
+        #[cfg(all(feature = "jolt-cpp", target_os = "emscripten"))]
+        {
+            "Jolt Physics WebAssembly (ConvexHull + Mesh)"
+        }
+        #[cfg(all(feature = "jolt-cpp", not(target_os = "emscripten")))]
         {
             "Jolt Physics C++ (ConvexHull + Mesh)"
         }
