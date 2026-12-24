@@ -241,7 +241,7 @@ fn lower_apply_impulse(
     expect_vec3(action, "impulse", impulse)?;
 
     let slot = InputBinding::Output(OutputReference {
-        action_id: target,
+        action_id: target.clone(),
         output_pin: "slot".into(),
     });
     let collider = LoweredNode {
