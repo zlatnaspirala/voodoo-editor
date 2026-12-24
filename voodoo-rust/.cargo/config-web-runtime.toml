@@ -17,4 +17,4 @@ rustflags = [
     "-C", "link-arg=-sSTACK_SIZE=1048576",
 ]
 [env]
-EMCC_CFLAGS = "-O3 -msimd128 --use-port=emdawnwebgpu -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 -sFULL_ES3=1"
+EMCC_CFLAGS = "-O3 --use-port=emdawnwebgpu -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 -sFULL_ES3=1"
