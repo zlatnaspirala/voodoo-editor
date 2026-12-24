@@ -235,9 +235,14 @@ fn score_node(node: &CatalogNode, query_tokens: &[String]) -> i32 {
         .flat_map(|pin| tokenize(&pin.name)).collect::<Vec<_>>();
 
     query_tokens.iter().fold(0, |score, token| {
+        // Generic verbs occur in many node names; don't let "add" or "set" drown
+        // out the task's meaningful noun/action ("cube", "push", "impulse", etc.).
+        let generic_verb = matches!(token.as_str(), "add" | "set" | "get" | "apply");
+        let title_weight = if generic_verb { 1 } else { 6 };
+        let keyword_weight = if generic_verb { 1 } else { 4 };
         score
-            + if title.iter().any(|candidate| candidate == token) { 6 } else { 0 }
-            + if node.keywords.iter().any(|candidate| candidate == token) { 4 } else { 0 }
+            + if title.iter().any(|candidate| candidate == token) { title_weight } else { 0 }
+            + if node.keywords.iter().any(|candidate| candidate == token) { keyword_weight } else { 0 }
             + if category.iter().any(|candidate| candidate == token) { 2 } else { 0 }
             + if description.iter().any(|candidate| candidate == token) { 1 } else { 0 }
             + if pins.iter().any(|candidate| candidate == token) { 1 } else { 0 }
