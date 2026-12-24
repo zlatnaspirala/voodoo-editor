@@ -6,7 +6,7 @@
 
 use crate::ai_catalog::{resolve_script_node_id, CatalogSelection};
 use crate::ai_operations::{AbstractAction, AbstractValue, InputBinding, LoweredOperation};
-use crate::node::{PinDir, PinType};
+use crate::node::{PinDefault, PinDir, PinType};
 use crate::script_compiler::script_node_spec;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -152,6 +152,13 @@ pub fn validate_lowered_operations(
                 continue;
             };
             let (_, inputs, outputs) = script_node_spec(kind);
+            for pin in inputs.iter().filter(|pin| {
+                pin.dir == PinDir::Input && pin.ty != PinType::Exec && pin.default_value == PinDefault::None
+            }) {
+                if !node.inputs.contains_key(&pin.name) {
+                    report.push(issue("missing_required_input", format!("Required input '{}' is not bound.", pin.name), Some(&operation.action_id), Some(&node.id), Some(&pin.name)));
+                }
+            }
             for (name, binding) in &node.inputs {
                 let Some(pin) = inputs.iter().find(|pin| pin.name == *name && pin.dir == PinDir::Input) else {
                     report.push(issue("unknown_input_pin", format!("Input pin '{name}' does not exist on this VM node."), Some(&operation.action_id), Some(&node.id), Some(name)));
