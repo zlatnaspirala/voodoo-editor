@@ -1,11 +1,13 @@
 $ErrorActionPreference = "Stop"
 Set-Location (Join-Path $PSScriptRoot "..")
-$cargoFeatures = @()
+$cargoFeatures = @("--features", "web-runtime")
+
 if ($env:VOODOO_WEB_JOLT -eq "1") {
     if ([string]::IsNullOrWhiteSpace($env:JOLT_PHYSICS_DIR)) {
         throw "VOODOO_WEB_JOLT=1 requires JOLT_PHYSICS_DIR to point to the JoltPhysics source root."
     }
-    $cargoFeatures = @("--features", "voodoo-physics/jolt-cpp")
+
+    $cargoFeatures = @("--features", "web-runtime,voodoo-physics/jolt-cpp")
     Write-Host "[WebPhysics] Building with Jolt WebAssembly backend."
 } else {
     Write-Host "[WebPhysics] Building with deterministic fallback. Set VOODOO_WEB_JOLT=1 to enable Jolt."
