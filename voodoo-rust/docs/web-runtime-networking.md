@@ -37,7 +37,7 @@ The browser build must link a Jolt library compiled for WebAssembly; a native Wi
 Use the same JoltPhysics checkout referenced by `JOLT_PHYSICS_DIR`. Activate the Emscripten SDK in the terminal first, then build Jolt's static library from the Jolt repository root:
 
 ```powershell
-emcmake cmake -S . -B Build/WASM_Distribution -DCMAKE_BUILD_TYPE=Release -DTARGET_HELLO_WORLD=OFF -DTARGET_PERFORMANCE_TEST=OFF -DCROSS_PLATFORM_DETERMINISTIC=ON -DDISABLE_CUSTOM_ALLOCATOR=ON -DUSE_WASM_SIMD=OFF
+emcmake cmake -S . -B Build/WASM_Distribution -DCMAKE_BUILD_TYPE=Distribution -DTARGET_HELLO_WORLD=OFF -DTARGET_PERFORMANCE_TEST=OFF -DCROSS_PLATFORM_DETERMINISTIC=ON -DDISABLE_CUSTOM_ALLOCATOR=ON -DUSE_WASM_SIMD=OFF
 cmake --build Build/WASM_Distribution --config Release --target Jolt
 ```
 
