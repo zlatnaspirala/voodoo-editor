@@ -1470,6 +1470,8 @@ mod web {
         remote_motion_types: HashMap<EntityId, MotionType>,
         last_logged_peer_count: usize,
         last_logged_connected: bool,
+        net_diag_elapsed: f32,
+        net_received_packets: u32,
         physics: PhysicsWorld,
         physics_collisions: Vec<CollisionEvent>,
         collision_entities_scratch: Vec<EntityId>,
@@ -1552,6 +1554,7 @@ mod web {
                         continue;
                     }
                     incoming_net.push(packet);
+                    state.net_received_packets = state.net_received_packets.saturating_add(1);
                     has_net_events = true;
                 }
                 NetworkEvent::ObjectOwner { entity_slot, peer_id } => {
@@ -1605,6 +1608,27 @@ mod web {
             log::info!("[RuntimeNet] Status: connected={connected}, peers={peer_count}, room='{}'", state.net.room());
             state.last_logged_connected = connected;
             state.last_logged_peer_count = peer_count;
+        }
+
+        state.net_diag_elapsed += dt;
+        if state.net_diag_elapsed >= 1.0 {
+            if state.net.is_connected() {
+                let tracked_entities = state.net.tracked_slots();
+                let owned_entities = tracked_entities.iter()
+                    .filter(|(slot, _)| state.net.owns_entity(*slot))
+                    .count();
+                if state.net_received_packets > 0 || owned_entities > 0 {
+                    log::info!(
+                        "[RuntimeNet] Replication: received_packets={}, tracked_entities={}, locally_owned_entities={}, peers={}",
+                        state.net_received_packets,
+                        tracked_entities.len(),
+                        owned_entities,
+                        state.net.connected_peers()
+                    );
+                }
+            }
+            state.net_received_packets = 0;
+            state.net_diag_elapsed = 0.0;
         }
 
         state.physics.step_and_sync_into(dt, &mut state.scene.transforms, &mut state.physics_collisions);
@@ -1840,6 +1864,8 @@ mod web {
             remote_motion_types: HashMap::with_capacity(64),
             last_logged_peer_count: 0,
             last_logged_connected: false,
+            net_diag_elapsed: 0.0,
+            net_received_packets: 0,
             physics,
             physics_collisions: Vec::with_capacity(64),
             collision_entities_scratch: Vec::with_capacity(64),
