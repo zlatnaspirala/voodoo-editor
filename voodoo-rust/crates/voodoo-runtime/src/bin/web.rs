@@ -26,7 +26,7 @@ mod web {
     use voodoo_runtime::cinematic::RuntimeCinematicPlayback;
     use voodoo_runtime::orbit_camera::OrbitCameraController;
     use voodoo_runtime::softbody::SoftBodyRuntimeSystem;
-    use voodoo_net::{NetEmitMask, NetworkEvent, NetworkSession, ReplicationPacket};
+    use voodoo_net::{NetEmitMask, NetTransport, NetworkEvent, NetworkSession, ReplicationPacket};
     use voodoo_runtime::project::{SavedCinematicPath, SavedGeometryRef, SavedMaterial, SavedMeshGeometry, SavedPrimitiveKind, SavedProjectFile};
 
     unsafe extern "C" {
@@ -1643,6 +1643,25 @@ mod web {
             );
         }
 
+        state.net_entities_scratch.clear();
+        for packet in &incoming_net {
+            let slot = match packet {
+                ReplicationPacket::TransformSnapshot { entity_slot, .. }
+                | ReplicationPacket::PositionSync { entity_slot, .. }
+                | ReplicationPacket::RotationSync { entity_slot, .. }
+                | ReplicationPacket::ScaleSync { entity_slot, .. }
+                | ReplicationPacket::VertexAnimSync { entity_slot, .. }
+                | ReplicationPacket::SpriteAnimSync { entity_slot, .. }
+                | ReplicationPacket::MaterialSync { entity_slot, .. }
+                | ReplicationPacket::ApplyImpulseRpc { entity_slot, .. } => *entity_slot as usize,
+            };
+            if slot < state.scene.transforms.len() {
+                state.net_entities_scratch.push(state.scene.transforms.entity_at_slot(slot));
+            }
+        }
+        state.net_entities_scratch.sort_unstable();
+        state.net_entities_scratch.dedup();
+
         state.active_sub_script_ids.clear();
         for &entity in state.entity_sub_scripts.keys() {
             if state.scene.entities.contains_key(entity) {
@@ -1672,24 +1691,7 @@ mod web {
             );
         }
 
-        state.net_entities_scratch.clear();
-        for packet in &incoming_net {
-            let slot = match packet {
-                ReplicationPacket::TransformSnapshot { entity_slot, .. }
-                | ReplicationPacket::PositionSync { entity_slot, .. }
-                | ReplicationPacket::RotationSync { entity_slot, .. }
-                | ReplicationPacket::ScaleSync { entity_slot, .. }
-                | ReplicationPacket::VertexAnimSync { entity_slot, .. }
-                | ReplicationPacket::SpriteAnimSync { entity_slot, .. }
-                | ReplicationPacket::MaterialSync { entity_slot, .. }
-                | ReplicationPacket::ApplyImpulseRpc { entity_slot, .. } => *entity_slot as usize,
-            };
-            if slot < state.scene.transforms.len() {
-                state.net_entities_scratch.push(state.scene.transforms.entity_at_slot(slot));
-            }
-        }
-        state.net_entities_scratch.sort_unstable();
-        state.net_entities_scratch.dedup();
+
 
         for (slot_u32, _) in state.net.tracked_slots() {
             if !state.net.owns_entity(slot_u32) { continue; }
