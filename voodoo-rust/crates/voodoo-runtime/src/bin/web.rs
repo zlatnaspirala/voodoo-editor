@@ -1752,17 +1752,28 @@ mod web {
             state.fps_velocity.x += (target_velocity.x - state.fps_velocity.x) * blend;
             state.fps_velocity.z += (target_velocity.z - state.fps_velocity.z) * blend;
 
-            if state.fps_grounded && state.keys[7] {
-                state.fps_velocity.y = 8.0;
-                state.fps_grounded = false;
-            }
             if state.fps_character_controller {
+                if state.fps_grounded {
+                    if state.fps_velocity.y < 0.0 {
+                        state.fps_velocity.y = 0.0;
+                    }
+                    if state.keys[7] {
+                        state.fps_velocity.y = 8.0;
+                        state.fps_grounded = false;
+                    }
+                } else {
+                    state.fps_velocity.y -= 21.0 * dt;
+                }
                 if let Some(character) = state.physics.move_character(state.fps_velocity, dt) {
                     state.fps_feet = character.position;
                     state.fps_velocity = character.velocity;
                     state.fps_grounded = character.grounded;
                 }
             } else {
+                if state.fps_grounded && state.keys[7] {
+                    state.fps_velocity.y = 8.0;
+                    state.fps_grounded = false;
+                }
                 state.fps_velocity.y -= 21.0 * dt;
                 state.fps_feet += state.fps_velocity * dt;
                 if state.fps_feet.y <= 0.0 {
