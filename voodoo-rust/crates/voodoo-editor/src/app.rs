@@ -3240,6 +3240,8 @@ fn apply_editor_appearance(
     ctx.set_visuals(visuals);
 
     let mut style = (*ctx.style()).clone();
+    // Keep every ComboBox compact; long asset paths must not resize inspector panels.
+    style.spacing.combo_width = 180.0;
     let default_style = egui::Style::default();
     let family = if font == "Monospace" { egui::FontFamily::Monospace } else { egui::FontFamily::Proportional };
     let size_scale = font_size.clamp(9.0, 32.0) / 14.0;
@@ -3295,6 +3297,7 @@ pub struct VoodooEditorApp {
     pub show_hierarchy: bool,
     pub show_render_panel: bool,
     pub show_node_canvas: bool,
+    node_canvas_fullscreen: bool,
     node_canvas_panel_height: f32,
     pub show_assets_panel: bool,
     output_panel_open: bool,
@@ -4214,6 +4217,7 @@ impl VoodooEditorApp {
             show_hierarchy: true,
             show_render_panel: true,
             show_node_canvas: true,
+            node_canvas_fullscreen: false,
             node_canvas_panel_height: 285.0,
             show_assets_panel: true,
             output_panel_open: true,
@@ -4960,7 +4964,7 @@ impl VoodooEditorApp {
                 }
             }
 
-            if self.output_panel_open {
+            if self.output_panel_open && !self.node_canvas_fullscreen {
                 egui::TopBottomPanel::bottom("output_panel")
                     .resizable(true)
                     .default_height(190.0)
@@ -5033,6 +5037,8 @@ impl VoodooEditorApp {
             }
 
             egui::TopBottomPanel::top("top_bar").show(ctx, |ui| {
+                ui.set_enabled(!(self.package_build_running
+                    && self.package_target_popup == Some(PackageTarget::WebEditor)));
                 ui.horizontal_wrapped(|ui| {
                     ui.strong("VOODOO RUST");
                     ui.separator();
@@ -5609,6 +5615,11 @@ impl VoodooEditorApp {
                     });
 
                     ui.menu_button("View", |ui| {
+                        if ui.button("VM / Shader Editor").clicked() {
+                            self.node_canvas_fullscreen = true;
+                            self.show_node_canvas = true;
+                            ui.close_menu();
+                        }
                         if ui.button("Output").clicked() {
                             self.output_panel_open = !self.output_panel_open;
                             ui.close_menu();
@@ -5899,7 +5910,7 @@ impl VoodooEditorApp {
             }
 
             let mut node_viewport_rect = None;
-            if self.show_panels {
+            if self.show_panels && !self.node_canvas_fullscreen {
                 if self.show_hierarchy {
                     egui::SidePanel::left("hierarchy_panel")
                         .default_width(360.0)
@@ -6189,7 +6200,9 @@ impl VoodooEditorApp {
 
             }
 
-            if self.show_panels && self.show_node_canvas && !self.subscript_window.is_open {
+            if (self.node_canvas_fullscreen || (self.show_panels && self.show_node_canvas))
+                && !self.subscript_window.is_open
+            {
                 // The graph dock belongs to the central editor column. Keep it
                 // out of egui's full-width bottom-panel layout so it cannot
                 // cover hierarchy or inspector content.
@@ -6202,13 +6215,17 @@ impl VoodooEditorApp {
                     .node_canvas_panel_height
                     .clamp(min_height, max_height);
 
-                let panel_rect = egui::Rect::from_min_max(
-                    egui::pos2(
-                        available.left(),
-                        available.bottom() - self.node_canvas_panel_height,
-                    ),
-                    available.right_bottom(),
-                );
+                let panel_rect = if self.node_canvas_fullscreen {
+                    available
+                } else {
+                    egui::Rect::from_min_max(
+                        egui::pos2(
+                            available.left(),
+                            available.bottom() - self.node_canvas_panel_height,
+                        ),
+                        available.right_bottom(),
+                    )
+                };
                 node_viewport_rect = Some(egui::Rect::from_min_max(
                     available.left_top(),
                     egui::pos2(available.right(), panel_rect.top()),
@@ -6230,6 +6247,16 @@ impl VoodooEditorApp {
                             egui::Color32::from_rgb(21, 24, 31),
                         );
 
+                        if self.node_canvas_fullscreen {
+                            ui.horizontal(|ui| {
+                                if ui.button("← Back to Editor").clicked() {
+                                    self.node_canvas_fullscreen = false;
+                                }
+                                ui.strong("VM / Shader Editor");
+                            });
+                            ui.separator();
+                        }
+                        if !self.node_canvas_fullscreen {
                         let (grip_rect, grip_response) = ui.allocate_exact_size(
                             egui::vec2(panel_rect.width(), 10.0),
                             egui::Sense::drag(),
@@ -6255,6 +6282,7 @@ impl VoodooEditorApp {
                                     .clamp(min_height, max_height);
                                 ui.ctx().request_repaint();
                             }
+                        }
                         }
 
                         let selected_entity = self.hierarchy.selected_entity;

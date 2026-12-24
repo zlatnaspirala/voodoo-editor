@@ -3,6 +3,8 @@ use crate::project::SavedCinematicPath;
 use egui::{Color32, FontId, Pos2, Rect, RichText, Shape, Stroke, Vec2};
 use std::collections::HashMap;
 use std::path::Path;
+#[cfg(not(target_os = "emscripten"))]
+use std::process::Command;
 use voodoo_gltf::{
     import_blocking_volumes_json, inspect_ply_summary, load_glb_bytes, load_obj_bytes,
 };
@@ -425,6 +427,28 @@ impl AssetsPanelState {
                             log::warn!("PBR texture folder import failed: {error}");
                         } else {
                             assets.rescan();
+                        }
+                    }
+                }
+                if ui.small_button("Open in folder")
+                    .on_hover_text("Open the selected asset's folder in the operating system file explorer")
+                    .clicked()
+                {
+                    if let Some(root) = assets.root_dir.as_ref() {
+                        let folder = self.selected_rel_path.as_deref()
+                            .and_then(|relative| Path::new(relative).parent())
+                            .filter(|parent| !parent.as_os_str().is_empty())
+                            .map(|parent| root.join(parent))
+                            .unwrap_or_else(|| root.clone());
+                        #[cfg(target_os = "windows")]
+                        let result = Command::new("explorer").arg(&folder).spawn();
+                        #[cfg(target_os = "macos")]
+                        let result = Command::new("open").arg(&folder).spawn();
+                        #[cfg(all(unix, not(target_os = "macos"), not(target_os = "emscripten")))]
+                        let result = Command::new("xdg-open").arg(&folder).spawn();
+                        #[cfg(not(target_os = "emscripten"))]
+                        if let Err(error) = result {
+                            log::warn!("Could not open asset folder {}: {error}", folder.display());
                         }
                     }
                 }
