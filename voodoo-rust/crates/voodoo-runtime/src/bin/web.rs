@@ -147,6 +147,38 @@ mod web {
         which: u32,
     }
 
+    struct WebConsoleLogger;
+
+    static WEB_CONSOLE_LOGGER: WebConsoleLogger = WebConsoleLogger;
+
+    impl log::Log for WebConsoleLogger {
+        fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
+            metadata.level() <= log::Level::Info
+        }
+
+        fn log(&self, record: &log::Record<'_>) {
+            if !self.enabled(record.metadata()) {
+                return;
+            }
+
+            let message = format!("[{}] {}", record.level(), record.args());
+            let sanitized: String = message.chars().filter(|character| *character != '\0').collect();
+            if let Ok(message) = CString::new(sanitized) {
+                unsafe {
+                    emscripten_console_log(message.as_ptr());
+                }
+            }
+        }
+
+        fn flush(&self) {}
+    }
+
+    fn initialize_browser_logging() {
+        if log::set_logger(&WEB_CONSOLE_LOGGER).is_ok() {
+            log::set_max_level(log::LevelFilter::Info);
+        }
+        log::info!("[Runtime] Browser console logging initialized (INFO/WARN/ERROR)");
+    }
     const PROJECT_PATH: &str = "/projects/voodoo-runtime-project.json";
 
     #[derive(Debug, serde::Deserialize)]
@@ -1500,6 +1532,8 @@ mod web {
     }
 
     pub fn run() {
+        initialize_browser_logging();
+        log::info!("[Runtime] Starting Web Runtime");
         let mut rhi =
             EmdawnRhiDevice::new("#canvas", 1280, 720).expect("initialize Voodoo Emscripten RHI");
         let (width, height) = rhi.surface_size();
