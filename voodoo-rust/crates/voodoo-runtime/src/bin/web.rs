@@ -26,6 +26,7 @@ mod web {
     use voodoo_runtime::cinematic::RuntimeCinematicPlayback;
     use voodoo_runtime::orbit_camera::OrbitCameraController;
     use voodoo_runtime::softbody::SoftBodyRuntimeSystem;
+    use voodoo_net::{NetEmitMask, NetworkEvent, NetworkSession, ReplicationPacket};
     use voodoo_runtime::project::{SavedCinematicPath, SavedGeometryRef, SavedMaterial, SavedMeshGeometry, SavedPrimitiveKind, SavedProjectFile};
 
     unsafe extern "C" {
@@ -419,7 +420,7 @@ mod web {
     fn load_project(
         rhi: &mut dyn RhiDevice,
         renderer: &mut VoodooRenderer,
-    ) -> Result<(Scene, u8, CompiledProgram, HashMap<EntityId, CompiledProgram>, PhysicsWorld, SoftBodyRuntimeSystem, OrbitCameraController, Vec<RuntimeAnimation>, Vec<SavedCinematicPath>), String> {
+    ) -> Result<(Scene, u8, CompiledProgram, HashMap<EntityId, CompiledProgram>, PhysicsWorld, SoftBodyRuntimeSystem, OrbitCameraController, Vec<RuntimeAnimation>, Vec<SavedCinematicPath>, Vec<(u32, u32, f32)>), String> {
         let json = std::fs::read_to_string(PROJECT_PATH)
             .map_err(|error| format!("Could not read packaged project {PROJECT_PATH}: {error}"))?;
         let doc = SavedProjectFile::from_json(&json)?;
@@ -685,13 +686,23 @@ mod web {
         renderer.settings.bloom_strength = doc.render.bloom_strength;
         renderer.settings.motion_blur_strength = doc.render.motion_blur_strength;
         renderer.settings.exposure = doc.render.exposure;
-        Ok((scene, doc.camera_mode, script, entity_sub_scripts, physics, soft_bodies, orbit, runtime_animations, cinematic_paths))
+        let network_settings: Vec<(u32, u32, f32)> = doc.entities.iter()
+            .zip(saved_entity_ids.iter().copied())
+            .filter_map(|(saved, entity)| {
+                if saved.network.mask == 0 { return None; }
+                scene.transforms.slot_of(entity)
+                    .map(|slot| (slot as u32, saved.network.mask, saved.network.rate_hz))
+            })
+            .collect();
+        log::info!("[RuntimeNet] Restored {} entity replication configuration(s)", network_settings.len());
+        Ok((scene, doc.camera_mode, script, entity_sub_scripts, physics, soft_bodies, orbit, runtime_animations, cinematic_paths, network_settings))
     }
 
     struct RuntimeScriptHost<'a> {
         scene: &'a mut Scene,
         renderer: &'a mut VoodooRenderer,
         rhi: &'a mut dyn RhiDevice,
+        net: &'a mut NetworkSession,
         animations: &'a mut Vec<RuntimeAnimation>,
         cinematic_paths: &'a [SavedCinematicPath],
         cinematic_playback: &'a mut RuntimeCinematicPlayback,
@@ -1159,6 +1170,79 @@ mod web {
             self.spawn_asset(asset_path, name, position, rotation_deg, scale)
         }
 
+        fn send_impulse_rpc(&mut self, slot: usize, impulse: Vec3) {
+            self.net.send_packet(&ReplicationPacket::ApplyImpulseRpc {
+                entity_slot: slot as u32,
+                impulse: impulse.to_array(),
+            });
+        }
+
+        fn net_connect(&mut self, url: &str, room: &str) {
+            log::info!("[RuntimeNet] Connect requested: url={url}, room={room}, mode=direct");
+            self.net.connect(url, room);
+        }
+
+        fn net_connect_matchmaking(&mut self, url: &str, queue: &str, region: &str, max_players: u16) {
+            log::info!("[RuntimeNet] Connect requested: url={url}, mode=matchmaking, queue={queue}, region={region}, max_players={max_players}");
+            self.net.connect_matchmaking(url, queue, region, max_players);
+        }
+
+        fn net_disconnect(&mut self) {
+            log::info!("[RuntimeNet] Disconnect requested");
+            self.net.disconnect();
+        }
+
+        fn net_get_peers(&self) -> (usize, bool) {
+            (self.net.connected_peers(), self.net.is_connected())
+        }
+
+        fn net_activate_full_pos_rot(&mut self, slot: usize, enabled: bool, rate_hz: f32) {
+            let mask = if enabled { NetEmitMask::POS_AND_ROT } else { NetEmitMask::NONE };
+            self.net.set_entity_sync(slot as u32, mask, rate_hz);
+        }
+
+        fn net_set_entity_sync(
+            &mut self, slot: usize, pos: bool, rot: bool, scale: bool,
+            anim: bool, sprite: bool, material: bool, rate_hz: f32,
+        ) {
+            self.net.set_entity_sync_flags(slot as u32, pos, rot, scale, anim, sprite, material, rate_hz);
+        }
+
+        fn net_emit_position(&mut self, slot: usize, pos: Vec3) {
+            self.net.emit_position(slot as u32, pos.to_array());
+        }
+
+        fn net_emit_rotation(&mut self, slot: usize, euler_deg: Vec3) {
+            let q = Quat::from_euler(EulerRot::XYZ, euler_deg.x.to_radians(), euler_deg.y.to_radians(), euler_deg.z.to_radians());
+            self.net.emit_rotation(slot as u32, q.to_array());
+        }
+
+        fn net_emit_scale(&mut self, slot: usize, scale: Vec3) {
+            self.net.emit_scale(slot as u32, scale.to_array());
+        }
+
+        fn net_emit_transform(&mut self, slot: usize, pos: Vec3, euler_deg: Vec3) {
+            let q = Quat::from_euler(EulerRot::XYZ, euler_deg.x.to_radians(), euler_deg.y.to_radians(), euler_deg.z.to_radians());
+            self.net.emit_transform(slot as u32, pos.to_array(), q.to_array());
+        }
+
+        fn net_emit_vertex_anim(&mut self, slot: usize, mode: u32, speed: f32, amp: f32, freq: f32, morph_weight: f32) {
+            self.net.emit_vertex_anim(slot as u32, mode, speed, amp, freq, morph_weight);
+        }
+
+        fn net_emit_sprite_anim(&mut self, slot: usize, enabled: bool, start_frame: u32, frame_count: u32, fps: f32, flip_x: bool) {
+            self.net.emit_sprite_anim(slot as u32, enabled, start_frame, frame_count, fps, flip_x);
+        }
+
+        fn net_emit_material(&mut self, slot: usize, color: Vec3, alpha: f32, metallic: f32, roughness: f32, emissive: Vec3) {
+            self.net.emit_material(
+                slot as u32,
+                [color.x.clamp(0.0, 1.0), color.y.clamp(0.0, 1.0), color.z.clamp(0.0, 1.0), alpha.clamp(0.0, 1.0)],
+                metallic, roughness,
+                [emissive.x.max(0.0), emissive.y.max(0.0), emissive.z.max(0.0)],
+            );
+        }
+
         fn set_sun_intensity(&mut self, intensity: f32) {
             if let Some((_, light)) = self.scene.lights.iter_mut().next() {
                 light.intensity = intensity.max(0.0);
@@ -1381,6 +1465,11 @@ mod web {
         rhi: EmdawnRhiDevice,
         renderer: VoodooRenderer,
         scene: Scene,
+        net: NetworkSession,
+        net_entities_scratch: Vec<EntityId>,
+        remote_motion_types: HashMap<EntityId, MotionType>,
+        last_logged_peer_count: usize,
+        last_logged_connected: bool,
         physics: PhysicsWorld,
         physics_collisions: Vec<CollisionEvent>,
         collision_entities_scratch: Vec<EntityId>,
@@ -1438,9 +1527,95 @@ mod web {
 
         state.scene.time_sec += dt;
         state.scene.camera.aspect = width as f32 / height as f32;
+
+        let mut incoming_net = Vec::new();
+        let mut has_net_events = false;
+        for event in state.net.poll_events() {
+            match event {
+                NetworkEvent::Connected { peer_id } => {
+                    has_net_events = true;
+                    log::info!("[RuntimeNet] Connected and joined room '{}'; local_peer_id={peer_id}", state.net.room());
+                }
+                NetworkEvent::Packet { peer_id, packet } => {
+                    let slot = match &packet {
+                        ReplicationPacket::TransformSnapshot { entity_slot, .. }
+                        | ReplicationPacket::PositionSync { entity_slot, .. }
+                        | ReplicationPacket::RotationSync { entity_slot, .. }
+                        | ReplicationPacket::ScaleSync { entity_slot, .. }
+                        | ReplicationPacket::VertexAnimSync { entity_slot, .. }
+                        | ReplicationPacket::SpriteAnimSync { entity_slot, .. }
+                        | ReplicationPacket::MaterialSync { entity_slot, .. }
+                        | ReplicationPacket::ApplyImpulseRpc { entity_slot, .. } => *entity_slot,
+                    };
+                    if !peer_id.is_empty() && state.net.entity_owner(slot) != Some(peer_id.as_str()) {
+                        log::warn!("[RuntimeNet] Ignored packet from non-owner peer={peer_id} entity_slot={slot}");
+                        continue;
+                    }
+                    incoming_net.push(packet);
+                    has_net_events = true;
+                }
+                NetworkEvent::ObjectOwner { entity_slot, peer_id } => {
+                    has_net_events = true;
+                    let slot = entity_slot as usize;
+                    if slot < state.scene.transforms.len() {
+                        let entity = state.scene.transforms.entity_at_slot(slot);
+                        if state.net.local_peer_id() == Some(peer_id.as_str()) {
+                            if let Some(motion) = state.remote_motion_types.remove(&entity) {
+                                state.physics.set_motion_type(entity, motion);
+                            }
+                        } else if !state.remote_motion_types.contains_key(&entity) {
+                            if let Some(motion) = state.physics.motion_type(entity) {
+                                state.remote_motion_types.insert(entity, motion);
+                                if motion == MotionType::Dynamic {
+                                    state.physics.switch_to_kinematic(entity);
+                                }
+                            }
+                        }
+                    }
+                    log::info!("[RuntimeNet] Ownership assigned: entity_slot={entity_slot}, owner={peer_id}");
+                }
+                NetworkEvent::ObjectOwnerReleased { entity_slot, peer_id } => {
+                    has_net_events = true;
+                    let slot = entity_slot as usize;
+                    if slot < state.scene.transforms.len() {
+                        let entity = state.scene.transforms.entity_at_slot(slot);
+                        if let Some(motion) = state.remote_motion_types.remove(&entity) {
+                            state.physics.set_motion_type(entity, motion);
+                        }
+                    }
+                    log::info!("[RuntimeNet] Ownership released: entity_slot={entity_slot}, previous_owner={peer_id}");
+                }
+                NetworkEvent::EntitySpawned { request_id, network_entity_id, owner_peer_id, prefab_key, .. } => {
+                    has_net_events = true;
+                    log::warn!("[RuntimeNet] Spawn event received but prefab instantiation is not implemented yet: network_entity_id={network_entity_id}, owner={owner_peer_id}, prefab={prefab_key}, request_id={request_id}");
+                }
+                NetworkEvent::EntityDespawned { network_entity_id, owner_peer_id } => {
+                    has_net_events = true;
+                    log::warn!("[RuntimeNet] Despawn event received but network-ID scene cleanup is not implemented yet: network_entity_id={network_entity_id}, owner={owner_peer_id}");
+                }
+                NetworkEvent::SpawnRejected { request_id, reason } => {
+                    has_net_events = true;
+                    log::warn!("[RuntimeNet] Spawn rejected: request_id={request_id}, reason={reason}");
+                }
+            }
+        }
+        let connected = state.net.is_connected();
+        let peer_count = state.net.connected_peers();
+        if connected != state.last_logged_connected || peer_count != state.last_logged_peer_count {
+            log::info!("[RuntimeNet] Status: connected={connected}, peers={peer_count}, room='{}'", state.net.room());
+            state.last_logged_connected = connected;
+            state.last_logged_peer_count = peer_count;
+        }
+
         state.physics.step_and_sync_into(dt, &mut state.scene.transforms, &mut state.physics_collisions);
         state.scene.transforms.propagate();
         let has_collisions = !state.physics_collisions.is_empty();
+        {
+            let (scene, physics, renderer, rhi) = (&mut state.scene, &mut state.physics, &mut state.renderer, &mut state.rhi);
+            voodoo_runtime::apply_replication_packets(scene, physics, &incoming_net, |material_id, base_color, metallic, roughness, emissive| {
+                renderer.update_material(rhi, material_id, base_color, metallic, roughness, emissive);
+            });
+        }
         state.collision_entities_scratch.clear();
         for collision in &state.physics_collisions { state.collision_entities_scratch.push(collision.entity_a); state.collision_entities_scratch.push(collision.entity_b); }
         state.collision_entities_scratch.sort_unstable();
@@ -1451,6 +1626,7 @@ mod web {
                 scene: &mut state.scene,
                 renderer: &mut state.renderer,
                 rhi: &mut state.rhi,
+                net: &mut state.net,
                 animations: &mut state.animations,
                 cinematic_paths: &state.cinematic_paths,
                 cinematic_playback: &mut state.cinematic_playback,
@@ -1462,7 +1638,7 @@ mod web {
                 &state.script,
                 &mut state.script_started,
                 has_collisions,
-                false,
+                has_net_events,
                 &mut host,
             );
         }
@@ -1478,6 +1654,7 @@ mod web {
                 scene: &mut state.scene,
                 renderer: &mut state.renderer,
                 rhi: &mut state.rhi,
+                net: &mut state.net,
                 animations: &mut state.animations,
                 cinematic_paths: &state.cinematic_paths,
                 cinematic_playback: &mut state.cinematic_playback,
@@ -1490,9 +1667,41 @@ mod web {
                 &mut state.sub_scripts_dispatched_loaded,
                 &state.active_sub_script_ids,
                 &state.collision_entities_scratch,
-                &[],
+                &state.net_entities_scratch,
                 &mut host,
             );
+        }
+
+        state.net_entities_scratch.clear();
+        for packet in &incoming_net {
+            let slot = match packet {
+                ReplicationPacket::TransformSnapshot { entity_slot, .. }
+                | ReplicationPacket::PositionSync { entity_slot, .. }
+                | ReplicationPacket::RotationSync { entity_slot, .. }
+                | ReplicationPacket::ScaleSync { entity_slot, .. }
+                | ReplicationPacket::VertexAnimSync { entity_slot, .. }
+                | ReplicationPacket::SpriteAnimSync { entity_slot, .. }
+                | ReplicationPacket::MaterialSync { entity_slot, .. }
+                | ReplicationPacket::ApplyImpulseRpc { entity_slot, .. } => *entity_slot as usize,
+            };
+            if slot < state.scene.transforms.len() {
+                state.net_entities_scratch.push(state.scene.transforms.entity_at_slot(slot));
+            }
+        }
+        state.net_entities_scratch.sort_unstable();
+        state.net_entities_scratch.dedup();
+
+        for (slot_u32, _) in state.net.tracked_slots() {
+            if !state.net.owns_entity(slot_u32) { continue; }
+            let slot = slot_u32 as usize;
+            if slot >= state.scene.transforms.len() { continue; }
+            let entity = state.scene.transforms.entity_at_slot(slot);
+            let Some(transform) = state.scene.transforms.local(entity) else { continue; };
+            let instance = state.scene.instances.iter().find(|instance| instance.entity == entity);
+            let anim = instance.map(|i| (i.vertex_anim.mode as u32, i.vertex_anim.speed, i.vertex_anim.amplitude, i.vertex_anim.frequency, i.vertex_anim.morph_weight));
+            let sprite = instance.map(|i| (i.sprite.enabled, i.sprite.start_frame, i.sprite.frame_count, i.sprite.fps, i.sprite.flip_x));
+            let material = instance.and_then(|i| state.renderer.material_snapshot(i.material));
+            state.net.emit_tracked_deltas(slot_u32, dt, transform.translation.to_array(), transform.rotation.to_array(), transform.scale.to_array(), anim, sprite, material);
         }
 
         let animation_time = state.scene.time_sec;
@@ -1606,7 +1815,7 @@ mod web {
             EmdawnRhiDevice::new("#canvas", 1280, 720).expect("initialize Voodoo Emscripten RHI");
         let (width, height) = rhi.surface_size();
         let mut renderer = VoodooRenderer::new(&mut rhi);
-        let (scene, camera_mode, script, entity_sub_scripts, physics, soft_bodies, orbit, animations, cinematic_paths) = match load_project(&mut rhi, &mut renderer) {
+        let (scene, camera_mode, script, entity_sub_scripts, physics, soft_bodies, orbit, animations, cinematic_paths, network_settings) = match load_project(&mut rhi, &mut renderer) {
             Ok(project) => project,
             Err(error) => {
                 panic!("Voodoo Runtime project startup failed: {error}");
@@ -1618,6 +1827,17 @@ mod web {
             rhi,
             renderer,
             scene,
+            net: {
+                let mut net = NetworkSession::new();
+                for (slot, mask, rate_hz) in network_settings {
+                    net.set_entity_sync(slot, NetEmitMask(mask), rate_hz);
+                }
+                net
+            },
+            net_entities_scratch: Vec::with_capacity(128),
+            remote_motion_types: HashMap::with_capacity(64),
+            last_logged_peer_count: 0,
+            last_logged_connected: false,
             physics,
             physics_collisions: Vec::with_capacity(64),
             collision_entities_scratch: Vec::with_capacity(64),
