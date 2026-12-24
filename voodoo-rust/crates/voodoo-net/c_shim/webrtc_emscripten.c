@@ -198,7 +198,20 @@ void voodoo_rtc_matchmake(const char* url, const char* queue, const char* region
     voodoo_js_rtc_connect(url, room);
 }
 
-extern void voodoo_http_complete(uintptr_t request_id, int status, const char *body, int success);
+/*
+ * Optional completion hook for users of emscripten_http_fetch().
+ * Applications that need HTTP results can provide a strong definition.
+ * The weak no-op keeps the Web runtime linkable when the hook is unused.
+ */
+#if defined(__GNUC__)
+__attribute__((weak))
+#endif
+void voodoo_http_complete(uintptr_t request_id, int status, const char *body, int success) {
+    (void)request_id;
+    (void)status;
+    (void)body;
+    (void)success;
+}
 
 EM_JS(void, voodoo_emscripten_http_fetch,
       (const char *method_ptr,
