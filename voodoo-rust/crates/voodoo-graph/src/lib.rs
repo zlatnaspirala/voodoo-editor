@@ -1,4 +1,5 @@
 pub mod ai_catalog;
+pub mod ai_operations;
 pub mod node;
 pub mod script_bytecode;
 pub mod script_compiler;
@@ -9,6 +10,10 @@ pub mod shader_graph;
 #[cfg(feature = "shader-authoring")]
 pub mod wgsl_validate;
 
+pub use ai_operations::{
+    AbstractAction, AbstractValue, InputBinding, LoweredNode, LoweredOperation,
+    OperationDescriptor, OperationError, OperationRegistry, OutputReference,
+};
 pub use ai_catalog::{
     CatalogNode, CatalogPin, CatalogSelection, resolve_script_node_id, script_ai_catalog,
     select_script_ai_nodes,
