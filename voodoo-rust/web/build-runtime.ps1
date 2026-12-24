@@ -1,6 +1,16 @@
 $ErrorActionPreference = "Stop"
 Set-Location (Join-Path $PSScriptRoot "..")
-cargo build -p voodoo-runtime --bin voodoo-runtime-web --profile wasm-release --target wasm32-unknown-emscripten --target-dir target/web-runtime --config .cargo/config-web-runtime.toml
+$cargoFeatures = @()
+if ($env:VOODOO_WEB_JOLT -eq "1") {
+    if ([string]::IsNullOrWhiteSpace($env:JOLT_PHYSICS_DIR)) {
+        throw "VOODOO_WEB_JOLT=1 requires JOLT_PHYSICS_DIR to point to the JoltPhysics source root."
+    }
+    $cargoFeatures = @("--features", "voodoo-physics/jolt-cpp")
+    Write-Host "[WebPhysics] Building with Jolt WebAssembly backend."
+} else {
+    Write-Host "[WebPhysics] Building with deterministic fallback. Set VOODOO_WEB_JOLT=1 to enable Jolt."
+}
+cargo build -p voodoo-runtime --bin voodoo-runtime-web --profile wasm-release --target wasm32-unknown-emscripten --target-dir target/web-runtime --config .cargo/config-web-runtime.toml @cargoFeatures
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 $stage = "packages/web"
 New-Item -ItemType Directory -Force -Path $stage | Out-Null
