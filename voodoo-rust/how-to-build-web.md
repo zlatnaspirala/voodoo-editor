@@ -31,6 +31,15 @@ packages/web
 </pre>
 
 
+```
+$env:VOODOO_WEB_JOLT = "1"
+$env:JOLT_PHYSICS_DIR = "F:\ path to JoltPhysics"
+$env:JOLT_WASM_LIBRARY_DIR = " path to \JoltPhysics\Build\WASM_Distribution"
+
+.\web\build-runtime.ps1
+```
+
+
 Terminal cmd test :
 ```
 cargo build -p voodoo-runtime --no-default-features --features web-runtime,voodoo-physics/jolt-cpp --target wasm32-unknown-emscripten
