@@ -182,7 +182,7 @@ fn node_semantics(
         ),
         ScriptNodeKind::SendImpulseRpc => (
             "Send an impulse operation to a networked entity.",
-            &["network", "multiplayer", "push", "force", "impulse", "rpc"][..],
+            &["network", "multiplayer", "rpc", "replicate", "remote"][..],
         ),
         ScriptNodeKind::SetPosition | ScriptNodeKind::TranslateEntity => (
             "Set an entity position or move it by a position delta.",
