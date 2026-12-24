@@ -475,6 +475,8 @@ impl AssetsPanelState {
             egui::ScrollArea::horizontal()
                 .id_salt("cinematic_path_assets_scroll")
                 .max_height(94.0)
+                .auto_shrink([false, false])
+                .clip(true)
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         for path in cinematic_paths {
@@ -706,7 +708,9 @@ impl AssetsPanelState {
         // and in the selected asset preview below.
         egui::ScrollArea::vertical()
             .id_salt("assets_list_scroll")
-            .max_height(220.0)
+            .max_height(ui.available_height().min(220.0).max(72.0))
+            .auto_shrink([false, false])
+            .clip(true)
             .show(ui, |ui| {
                 let icon_size = Vec2::splat(48.0);
                 let item_size = Vec2::new(96.0, 104.0);

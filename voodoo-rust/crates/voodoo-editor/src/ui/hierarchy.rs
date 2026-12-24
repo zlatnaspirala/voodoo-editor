@@ -13,6 +13,13 @@ use crate::assets::{AssetKind, AssetRegistry};
 use voodoo_gltf::{NormalMapType, PbrMaterialTextureSet};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+fn compact_asset_label(path: &str) -> String {
+    const MAX_CHARS: usize = 26;
+    let mut chars = path.chars();
+    let shortened: String = chars.by_ref().take(MAX_CHARS).collect();
+    if chars.next().is_some() { format!("{shortened}…") } else { shortened }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PendingSpawnKind {
     SceneEntity,
@@ -34,14 +41,16 @@ fn draw_texture_slot(
         ui.label(label).on_hover_text(tooltip);
         egui::ComboBox::from_id_salt((label, material_id))
             .width(155.0)
-            .selected_text(selected.as_deref().unwrap_or("None"))
+            .selected_text(selected.as_deref().map(compact_asset_label).unwrap_or_else(|| "None".to_owned()))
             .show_ui(ui, |ui| {
+                ui.set_width(230.0);
+                ui.set_max_width(230.0);
                 if ui.selectable_label(selected.is_none(), "None").clicked() {
                     *selected = None;
                     changed = true;
                 }
                 for entry in assets.entries.iter().filter(|entry| entry.kind == AssetKind::Texture) {
-                    if ui.selectable_label(selected.as_deref() == Some(entry.rel_path.as_str()), &entry.rel_path).clicked() {
+                    if ui.add_sized([218.0, 22.0], egui::SelectableLabel::new(selected.as_deref() == Some(entry.rel_path.as_str()), compact_asset_label(&entry.rel_path))).on_hover_text(&entry.rel_path).clicked() {
                         *selected = Some(entry.rel_path.clone());
                         changed = true;
                     }
@@ -746,14 +755,16 @@ impl HierarchyUiState {
                                 ui.horizontal(|ui| {
                                     ui.add_space((ui.available_width() - 190.0).max(0.0));
                                     egui::ComboBox::from_id_salt(("material_asset_picker", eid, index))
-                                        .selected_text(selected_label)
+                                        .selected_text(compact_asset_label(selected_label))
                                         .width(190.0)
                                         .show_ui(ui, |ui| {
+                                            ui.set_width(230.0);
+                                            ui.set_max_width(230.0);
                                             if ui.selectable_label(selected_asset.is_none(), "Inline material").clicked() {
                                                 self.pending_material_assignments.push((eid, material_id, String::new()));
                                             }
                                             for entry in assets.entries.iter().filter(|entry| entry.kind == AssetKind::Material) {
-                                                if ui.selectable_label(selected_asset.map(String::as_str) == Some(entry.rel_path.as_str()), &entry.rel_path).clicked() {
+                                                if ui.add_sized([218.0, 22.0], egui::SelectableLabel::new(selected_asset.map(String::as_str) == Some(entry.rel_path.as_str()), compact_asset_label(&entry.rel_path))).on_hover_text(&entry.rel_path).clicked() {
                                                     self.pending_material_assignments.push((eid, material_id, entry.rel_path.clone()));
                                                 }
                                             }

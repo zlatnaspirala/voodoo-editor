@@ -53,6 +53,13 @@ fn node_width(title: &str, inputs: &[voodoo_graph::PinDef], outputs: &[voodoo_gr
 const HEADER_H: f32 = 24.0;
 const ROW_H: f32 = 23.0;
 
+fn compact_asset_label(path: &str) -> String {
+    const MAX_CHARS: usize = 24;
+    let mut chars = path.chars();
+    let shortened: String = chars.by_ref().take(MAX_CHARS).collect();
+    if chars.next().is_some() { format!("{shortened}…") } else { shortened }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GraphEditorTab {
     ShaderNodes,
@@ -1353,11 +1360,13 @@ fn draw_graph_nodes<K>(
                                     egui::ComboBox::from_id_salt(("asset_path", node.id, i))
                                         .width(combo_width)
                                         .selected_text(if is_asset_path {
-                                            if s.is_empty() { "Select asset…" } else { s.as_str() }
+                                            if s.is_empty() { "Select asset…".to_owned() } else { compact_asset_label(s) }
                                         } else {
-                                            "▾"
+                                            "▾".to_owned()
                                         })
                                         .show_ui(ui, |ui| {
+                                            ui.set_width(230.0);
+                                            ui.set_max_width(230.0);
                                             let matching: Vec<&AssetEntry> = registry
                                                 .entries
                                                 .iter()
@@ -1387,15 +1396,12 @@ fn draw_graph_nodes<K>(
                                                     let label = format!(
                                                         "[{}] {}",
                                                         entry.kind.label(),
-                                                        entry.rel_path
+                                                        compact_asset_label(&entry.rel_path)
                                                     );
                                                     if ui
-                                                        .selectable_value(
-                                                            s,
-                                                            entry.rel_path.clone(),
-                                                            label,
-                                                        )
-                                                        .changed()
+                                                        .add_sized([218.0, 22.0], egui::SelectableLabel::new(*s == entry.rel_path, label))
+                                                        .on_hover_text(&entry.rel_path)
+                                                        .clicked()
                                                     {
                                                         graph_dirty = true;
                                                     }
