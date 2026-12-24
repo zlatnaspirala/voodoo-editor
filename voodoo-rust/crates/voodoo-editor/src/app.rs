@@ -3340,6 +3340,7 @@ pub struct VoodooEditorApp {
     package_android_signing: bool,
     package_android_password: String,
     package_build_running: bool,
+    package_build_target: Option<PackageTarget>,
     package_build_rx: Option<Receiver<String>>,
     pending_package_build: Option<PackageTarget>,
     entity_clipboard: Option<SavedEntity>,
@@ -3902,6 +3903,7 @@ impl VoodooEditorApp {
         }
         let config = self.package_config.clone();
         let (tx, rx) = mpsc::channel();
+        self.package_build_target = Some(target);
         self.package_build_running = true;
         self.package_status = format!("Building {:?} package…", target);
         self.package_build_rx = Some(rx);
@@ -3916,6 +3918,7 @@ impl VoodooEditorApp {
         if let Some(message) = result {
             self.package_status = message;
             self.package_build_running = false;
+            self.package_build_target = None;
             self.package_build_rx = None;
         }
     }
@@ -4262,6 +4265,7 @@ impl VoodooEditorApp {
             package_android_signing: false,
             package_android_password: String::new(),
             package_build_running: false,
+            package_build_target: None,
             package_build_rx: None,
             pending_package_build: None,
             entity_clipboard: None,
@@ -5038,7 +5042,7 @@ impl VoodooEditorApp {
 
             egui::TopBottomPanel::top("top_bar").show(ctx, |ui| {
                 ui.set_enabled(!(self.package_build_running
-                    && self.package_target_popup == Some(PackageTarget::WebEditor)));
+                    && self.package_build_target == Some(PackageTarget::WebEditor)));
                 ui.horizontal_wrapped(|ui| {
                     ui.strong("VOODOO RUST");
                     ui.separator();
