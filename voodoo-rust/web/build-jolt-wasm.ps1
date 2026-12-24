@@ -15,8 +15,13 @@ if ([string]::IsNullOrWhiteSpace($JoltPath)) {
 $emsdkRoot = (Resolve-Path $EmsdkPath).Path
 $joltRoot = (Resolve-Path $JoltPath).Path
 $emsdkEnv = Join-Path $emsdkRoot "emsdk_env.bat"
-if (-not (Test-Path $emsdkEnv -PathType Leaf)) {
-    throw "emsdk_env.bat was not found under the configured SDK root: $emsdkRoot"
+$emsdkShell = Join-Path $emsdkRoot "emsdk_env.sh"
+if ($env:OS -eq "Windows_NT") {
+    if (-not (Test-Path $emsdkEnv -PathType Leaf)) {
+        throw "emsdk_env.bat was not found under the configured SDK root: $emsdkRoot"
+    }
+} elseif (-not (Test-Path $emsdkShell -PathType Leaf)) {
+    throw "emsdk_env.sh was not found under the configured SDK root: $emsdkRoot"
 }
 if (-not (Test-Path (Join-Path $joltRoot "Build/CMakeLists.txt") -PathType Leaf)) {
     throw "Jolt Build/CMakeLists.txt was not found under: $joltRoot"
@@ -31,10 +36,6 @@ $env:EMSDK = $emsdkRoot
 if ($env:OS -eq "Windows_NT") {
     $environmentLines = & $env:ComSpec /d /s /c ('call "' + $emsdkEnv + '" >nul && set')
 } else {
-    $emsdkShell = Join-Path $emsdkRoot "emsdk_env.sh"
-    if (-not (Test-Path $emsdkShell -PathType Leaf)) {
-        throw "emsdk_env.sh was not found under the configured SDK root: $emsdkRoot"
-    }
     $environmentLines = & bash -c 'source "$1" >/dev/null && env' _ $emsdkShell
 }
 if ($LASTEXITCODE -ne 0) {
