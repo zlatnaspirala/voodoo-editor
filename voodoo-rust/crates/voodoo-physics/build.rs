@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-fn find_jolt_library(root: &Path) -> Option<PathBuf> {
+fn find_library(root: &Path, file_name: &str) -> Option<PathBuf> {
     let mut pending = vec![root.to_path_buf()];
     let mut libraries = Vec::new();
 
@@ -12,7 +12,7 @@ fn find_jolt_library(root: &Path) -> Option<PathBuf> {
             let path = entry.path();
             if path.is_dir() {
                 pending.push(path);
-            } else if path.file_name().and_then(|name| name.to_str()) == Some("Jolt.lib") {
+            } else if path.file_name().and_then(|name| name.to_str()) == Some(file_name) {
                 libraries.push(path);
             }
         }
@@ -27,6 +27,7 @@ fn find_jolt_library(root: &Path) -> Option<PathBuf> {
         let has_component = |name: &str| components.iter().any(|component| component == name);
         (
             has_component("debug"),
+            !has_component("distribution"),
             !has_component("release"),
             path.components().count(),
             path.clone(),
@@ -40,6 +41,7 @@ fn main() {
     println!("cargo:rerun-if-changed=cpp/joltc_bridge.h");
     println!("cargo:rerun-if-changed=cpp/joltc_bridge.cpp");
     println!("cargo:rerun-if-env-changed=JOLT_PHYSICS_DIR");
+    println!("cargo:rerun-if-env-changed=JOLT_WASM_LIBRARY_DIR");
 
     let jolt_enabled = std::env::var("CARGO_FEATURE_JOLT_CPP").is_ok();
     if !jolt_enabled {
@@ -52,11 +54,12 @@ fn main() {
 
     let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     let target_env = std::env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
+
     if target_os == "windows" && target_env == "msvc" {
         let build_dir = Path::new(&jolt_dir).join("Build");
         let preferred_build_dir = build_dir.join("out");
-        let library = find_jolt_library(&preferred_build_dir)
-            .or_else(|| find_jolt_library(&build_dir))
+        let library = find_library(&preferred_build_dir, "Jolt.lib")
+            .or_else(|| find_library(&build_dir, "Jolt.lib"))
             .unwrap_or_else(|| {
                 panic!(
                     "Jolt.lib was not found under {}. Build Jolt for Windows (Release) first.",
@@ -67,6 +70,26 @@ fn main() {
             .parent()
             .expect("Jolt library has no parent directory");
         println!("cargo:warning=Using Jolt library: {}", library.display());
+        println!("cargo:rerun-if-changed={}", library.display());
+        println!("cargo:rustc-link-search=native={}", library_dir.display());
+    } else if target_os == "emscripten" {
+        let build_dir = Path::new(&jolt_dir).join("Build");
+        let configured_dir = std::env::var_os("JOLT_WASM_LIBRARY_DIR").map(PathBuf::from);
+        let library = configured_dir
+            .as_deref()
+            .and_then(|dir| find_library(dir, "libJolt.a"))
+            .or_else(|| find_library(&build_dir.join("WASM_Distribution"), "libJolt.a"))
+            .or_else(|| find_library(&build_dir.join("WASM_Release"), "libJolt.a"))
+            .or_else(|| find_library(&build_dir.join("WASM_Debug"), "libJolt.a"))
+            .unwrap_or_else(|| {
+                panic!(
+                    "The Jolt WebAssembly static library (libJolt.a) was not found. Build Jolt with Emscripten first, or set JOLT_WASM_LIBRARY_DIR to the directory containing libJolt.a. See docs/web-runtime-networking.md."
+                )
+            });
+        let library_dir = library
+            .parent()
+            .expect("Jolt WebAssembly library has no parent directory");
+        println!("cargo:warning=Using Jolt WebAssembly library: {}", library.display());
         println!("cargo:rerun-if-changed={}", library.display());
         println!("cargo:rustc-link-search=native={}", library_dir.display());
     }
@@ -81,11 +104,13 @@ fn main() {
         .define("JPH_CROSS_PLATFORM_DETERMINISTIC", None);
 
     if target_os == "emscripten" {
-        build.flag("-msimd128").define("JPH_DISABLE_CUSTOM_ALLOCATOR", None);
+        // Keep the bridge ABI/configuration aligned with the documented
+        // Emscripten Jolt build (DISABLE_CUSTOM_ALLOCATOR=ON).
+        build.define("JPH_DISABLE_CUSTOM_ALLOCATOR", None);
     } else if target_os == "ios" {
         build.define("JPH_DISABLE_CUSTOM_ALLOCATOR", None);
     }
 
     build.compile("voodoo_joltc_bridge");
-    println!("cargo:rustc-link-lib=Jolt");
+    println!("cargo:rustc-link-lib=static=Jolt");
 }
