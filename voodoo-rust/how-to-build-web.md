@@ -33,5 +33,5 @@ packages/web
 
 Terminal cmd test :
 ```
-cargo build -vv --target wasm32-unknown-emscripten --features voodoo-physics/jolt-cpp
+cargo build -p voodoo-runtime --no-default-features --features web-runtime,voodoo-physics/jolt-cpp --target wasm32-unknown-emscripten
 ```

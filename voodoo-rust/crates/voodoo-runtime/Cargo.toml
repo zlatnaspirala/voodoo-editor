@@ -1,16 +1,24 @@
+
 [package]
 name = "voodoo-runtime"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+default = ["native-runtime"]
+native-runtime = []
+web-runtime = []
+
 [[bin]]
 name = "voodoo-runtime-web"
 path = "src/bin/web.rs"
+required-features = ["web-runtime"]
 
 [[bin]]
 name = "voodoo-runtime"
 path = "src/bin/native.rs"
+required-features = ["native-runtime"]
 
 [dependencies]
 voodoo-core = { path = "../voodoo-core" }
