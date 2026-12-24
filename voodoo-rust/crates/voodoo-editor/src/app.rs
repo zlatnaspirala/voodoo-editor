@@ -5041,8 +5041,11 @@ impl VoodooEditorApp {
             }
 
             egui::TopBottomPanel::top("top_bar").show(ctx, |ui| {
-                ui.set_enabled(!(self.package_build_running
-                    && self.package_build_target == Some(PackageTarget::WebEditor)));
+                if self.package_build_running
+                    && self.package_build_target == Some(PackageTarget::WebEditor)
+                {
+                    ui.disable();
+                }
                 ui.horizontal_wrapped(|ui| {
                     ui.strong("VOODOO RUST");
                     ui.separator();
