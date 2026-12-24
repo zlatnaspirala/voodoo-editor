@@ -835,6 +835,18 @@ fn run_platform_package_build(
                 "--config",
                 config_path,
             ]);
+            // The Web Runtime binary is gated by the web-runtime Cargo feature.
+            // Keep this feature enabled for every standalone Web build, and add
+            // the Jolt bridge only when the Editor's Web Runtime Jolt option is set.
+            if target == PackageTarget::Web {
+                let features = if options.use_jolt {
+                    "web-runtime,voodoo-physics/jolt-cpp"
+                } else {
+                    "web-runtime"
+                };
+                command.args(["--features", features]);
+            }
+
             // The editor's package workflow builds Web Runtime directly rather
             // than invoking web/build-runtime.ps1, so propagate the same opt-in
             // Jolt feature and its configured source path here.
@@ -876,7 +888,6 @@ fn run_platform_package_build(
                     return format!("Jolt archive has no parent directory: {}", jolt_archive.display());
                 };
                 command.env("JOLT_WASM_LIBRARY_DIR", jolt_library_dir);
-                command.args(["--features", "voodoo-physics/jolt-cpp"]);
             }
             if let Err(e) = run_package_command(&mut command, build_label) {
                 return e;
