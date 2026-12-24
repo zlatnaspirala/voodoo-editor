@@ -139,6 +139,22 @@ impl OperationRegistry {
         self.descriptors.iter().find(|item| item.id == id)
     }
 
+    /// Return only operations that can be implemented with the currently selected
+    /// engine capabilities. This is the compact operation contract to send to a model.
+    pub fn available_for_catalog<'a>(
+        &'a self,
+        catalog: &CatalogSelection,
+    ) -> Vec<&'a OperationDescriptor> {
+        self.descriptors
+            .iter()
+            .filter(|operation| {
+                operation.required_nodes.iter().all(|required| {
+                    catalog.nodes.iter().any(|node| node.id == *required)
+                })
+            })
+            .collect()
+    }
+
     /// Lower an abstract action only when every required node is present in the
     /// capability context selected by the engine for this request.
     pub fn lower(
