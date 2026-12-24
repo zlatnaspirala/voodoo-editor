@@ -841,7 +841,39 @@ fn run_platform_package_build(
                     Ok(path) => path,
                     Err(error) => return format!("Web Jolt configuration invalid: {error}"),
                 };
-                command.env("JOLT_PHYSICS_DIR", jolt_root);
+                command.env("JOLT_PHYSICS_DIR", &jolt_root);
+
+                // Build the Jolt WebAssembly archive from the paths already
+                // configured in the Editor. The helper initializes EMSDK itself;
+                // users do not need to activate an Emscripten shell manually.
+                let helper = workspace.join("web").join("build-jolt-wasm.ps1");
+                if !helper.is_file() {
+                    return format!("Jolt WebAssembly build helper is missing: {}", helper.display());
+                }
+                let mut jolt_build = Command::new(if cfg!(windows) { "powershell.exe" } else { "pwsh" });
+                jolt_build
+                    .current_dir(&workspace)
+                    .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
+                    .arg(&helper)
+                    .arg("-EmsdkPath")
+                    .arg(&emsdk)
+                    .arg("-JoltPath")
+                    .arg(&jolt_root);
+                if let Err(error) = run_package_command(&mut jolt_build, "Jolt WebAssembly build") {
+                    return error;
+                }
+
+                let jolt_build_dir = jolt_root.join("Build").join("WASM_Distribution");
+                let Some(jolt_archive) = find_package_artifact(&jolt_build_dir, "libJolt.a") else {
+                    return format!(
+                        "Jolt build completed but libJolt.a was not found under {}",
+                        jolt_build_dir.display()
+                    );
+                };
+                let Some(jolt_library_dir) = jolt_archive.parent() else {
+                    return format!("Jolt archive has no parent directory: {}", jolt_archive.display());
+                };
+                command.env("JOLT_WASM_LIBRARY_DIR", jolt_library_dir);
                 command.args(["--features", "voodoo-physics/jolt-cpp"]);
             }
             if let Err(e) = run_package_command(&mut command, build_label) {
