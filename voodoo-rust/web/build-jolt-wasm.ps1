@@ -28,9 +28,17 @@ if (-not (Test-Path (Join-Path $joltRoot "Jolt/Jolt.h") -PathType Leaf)) {
 # Import the SDK environment into this PowerShell process. This supports
 # Emscripten 6.x .exe launchers and older SDK layouts.
 $env:EMSDK = $emsdkRoot
-$environmentLines = & $env:ComSpec /d /s /c ('call "' + $emsdkEnv + '" >nul && set')
+if ($env:OS -eq "Windows_NT") {
+    $environmentLines = & $env:ComSpec /d /s /c ('call "' + $emsdkEnv + '" >nul && set')
+} else {
+    $emsdkShell = Join-Path $emsdkRoot "emsdk_env.sh"
+    if (-not (Test-Path $emsdkShell -PathType Leaf)) {
+        throw "emsdk_env.sh was not found under the configured SDK root: $emsdkRoot"
+    }
+    $environmentLines = & bash -c 'source "$1" >/dev/null && env' _ $emsdkShell
+}
 if ($LASTEXITCODE -ne 0) {
-    throw "Could not initialize the Emscripten SDK using $emsdkEnv"
+    throw "Could not initialize the Emscripten SDK under $emsdkRoot"
 }
 foreach ($line in $environmentLines) {
     if ($line -match "^([^=]+)=(.*)$") {
