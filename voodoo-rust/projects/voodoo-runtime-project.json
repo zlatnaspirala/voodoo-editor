@@ -74,8 +74,8 @@
       }
     }
   ],
-  "camera_yaw": 181.16492,
-  "camera_pitch": -1.3499999,
+  "camera_yaw": 184.39983,
+  "camera_pitch": -1.42,
   "camera_dist": 39.599987,
   "camera_target": [
     0.0,
@@ -89,9 +89,9 @@
     "enable_contact_shadows": true,
     "enable_planar_water": true,
     "enable_postfx": true,
-    "enable_bloom": false,
+    "enable_bloom": true,
     "enable_fxaa": true,
-    "enable_motion_blur": false,
+    "enable_motion_blur": true,
     "pcss_softness": 1.5,
     "bloom_strength": 0.45,
     "motion_blur_strength": 0.5,

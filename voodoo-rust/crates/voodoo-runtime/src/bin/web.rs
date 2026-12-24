@@ -1618,13 +1618,13 @@ mod web {
                     .filter(|(slot, _)| state.net.owns_entity(*slot))
                     .count();
                 if state.net_received_packets > 0 || owned_entities > 0 {
-                    log::info!(
-                        "[RuntimeNet] Replication: received_packets={}, tracked_entities={}, locally_owned_entities={}, peers={}",
-                        state.net_received_packets,
-                        tracked_entities.len(),
-                        owned_entities,
-                        state.net.connected_peers()
-                    );
+                    // log::info!(
+                    //     "[RuntimeNet] Replication: received_packets={}, tracked_entities={}, locally_owned_entities={}, peers={}",
+                    //     state.net_received_packets,
+                    //     tracked_entities.len(),
+                    //     owned_entities,
+                    //     state.net.connected_peers()
+                    // );
                 }
             }
             state.net_received_packets = 0;

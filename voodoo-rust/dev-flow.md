@@ -113,3 +113,12 @@ settings and force evaluation rules.
 - [ ] Add the four VM nodes and runtime host/bytecode support.
 - [ ] Add save/load, field-math, ignore-list, solver-integration, and native/Web tests.
 - [ ] Remove the disabled placeholder only when the feature is genuinely wired.
+
+
+LAST:
+
+1. First fix: in crates/voodoo-runtime/src/networking.rs, inspect apply_replication_packets(). Before physics.teleport_body(...), check whether this client owns the entity. If it does, don't apply incoming transforms to its Dynamic body.
+2. Then add remote interpolation: remote-owned Dynamic bodies should follow their owner's snapshots smoothly, not compete with local simulation.
+3. Kinematic bodies: accept updates from their authority.
+4. Static bodies: replicate only when their transform actually changes.
+5. Test two clients: push a cube on Client A; Client B should see it move smoothly. Client B must not overwrite Client A's simulation.
