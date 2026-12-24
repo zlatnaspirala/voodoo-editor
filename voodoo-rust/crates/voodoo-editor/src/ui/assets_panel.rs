@@ -345,6 +345,13 @@ pub fn paint_asset_icon(
 }
 
 #[derive(Default)]
+fn compact_asset_folder_label(path: &str) -> String {
+    const MAX_CHARS: usize = 22;
+    let mut chars = path.chars();
+    let shortened: String = chars.by_ref().take(MAX_CHARS).collect();
+    if chars.next().is_some() { format!("{shortened}…") } else { shortened }
+}
+
 pub struct AssetsPanelState {
     pub filter: String,
     pub selected_rel_path: Option<String>,
@@ -403,6 +410,8 @@ impl AssetsPanelState {
         active_cinematic_path_id: u64,
     ) -> AssetsPanelAction {
         self.ensure_icon_textures(ui.ctx());
+        // Custom-painted asset tiles must never escape the visible inspector viewport.
+        ui.set_clip_rect(ui.clip_rect().intersect(ui.max_rect()));
         let mut action = AssetsPanelAction::None;
 
         // Top Header
@@ -622,15 +631,18 @@ impl AssetsPanelState {
             ui.label("Folder:");
             let display_folder = if self.subfolder_filter.is_empty() { "All Subfolders" } else { self.subfolder_filter.as_str() };
             egui::ComboBox::from_id_salt("assets_subfolder_cb")
-                .selected_text(display_folder)
+                .width(180.0)
+                .selected_text(compact_asset_folder_label(display_folder))
                 .show_ui(ui, |ui| {
+                    ui.set_width(230.0);
+                    ui.set_max_width(230.0);
                     if ui.selectable_label(self.subfolder_filter.is_empty(), "All Subfolders").clicked() {
                         self.subfolder_filter.clear();
                     }
                     for &folder_index in &self.folder_index_scratch {
                         let folder = assets.entries[folder_index].folder();
                         let is_sel = self.subfolder_filter == folder;
-                        if ui.selectable_label(is_sel, folder).clicked() {
+                        if ui.add_sized([218.0, 22.0], egui::SelectableLabel::new(is_sel, compact_asset_folder_label(folder))).on_hover_text(folder).clicked() {
                             self.subfolder_filter.clear();
                             self.subfolder_filter.push_str(folder);
                         }
