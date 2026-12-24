@@ -5927,7 +5927,6 @@ impl VoodooEditorApp {
                                 .id_salt("hierarchy_panel_outer_scroll")
                                 .max_height(ui.available_height())
                                 .auto_shrink([false, false])
-                                .clip(true)
                                 .show(ui, |ui| {
                                     // Keep nested panel scrollbars clear of the outer panel scrollbar.
                                     ui.set_width((ui.available_width() - 30.0).max(0.0));
@@ -6152,7 +6151,6 @@ impl VoodooEditorApp {
                                 .id_salt("right_panel_scroll")
                                 .max_height(ui.available_height())
                                 .auto_shrink([false, false])
-                                .clip(true)
                                 .show(ui, |ui| {
                                     if self.show_render_panel {
                                         let before_render = (
