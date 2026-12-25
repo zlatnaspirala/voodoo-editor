@@ -109,6 +109,9 @@ async function pump() {
   } catch (error) {
     fail(error);
     if (host) await host.shutdown().catch(() => {});
+    // Host shutdown reports "stopped"; retain the failure state so Rust can
+    // switch to the deterministic fallback instead of waiting forever.
+    state = "failed";
   } finally {
     pumping = false;
     if (state === "ready" && (pendingSetup.length || pendingFrame)) pump();
