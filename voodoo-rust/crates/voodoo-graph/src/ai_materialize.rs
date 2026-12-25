@@ -9,10 +9,7 @@ use crate::ai_operations::{AbstractValue, InputBinding, LoweredOperation};
 use crate::ai_validation::{AiValidationReport, validate_lowered_operations};
 use crate::node::{NodeGraph, NodeId, PinDefault, PinDir, PinType};
 use crate::script_bytecode::{CompiledProgram, EventKind};
-use crate::script_compiler::{
-    ScriptNodeKind, add_script_node, compile_visual_script, script_node_spec,
-};
-use serde::{Deserialize, Serialize};
+use crate::script_compiler::{ScriptNodeKind, add_script_node, compile_visual_script};
 use std::collections::BTreeMap;
 
 /// Result of materializing a complete AI plan. Node IDs are stable keys from the
@@ -67,7 +64,6 @@ pub fn materialize_ai_graph(
         [24.0, 24.0],
     );
     let mut node_ids = BTreeMap::new();
-    let mut node_positions = BTreeMap::new();
     let mut row = 0usize;
 
     // First pass: create every real VM node and apply literal values by pin name.
@@ -82,7 +78,6 @@ pub fn materialize_ai_graph(
             row += 1;
             let graph_id = add_script_node(&mut graph, kind, position);
             node_ids.insert(lowered.id.clone(), graph_id);
-            node_positions.insert(lowered.id.clone(), graph_id);
 
             let node = graph.node_mut(graph_id).expect("newly-added node exists");
             for (pin_name, binding) in &lowered.inputs {
