@@ -1369,7 +1369,7 @@ mod web {
     #[cfg(feature = "web-physics-worker")]
     fn physics_worker_poll() -> Option<serde_json::Value> {
         let script = CString::new(
-            "globalThis.VoodooPhysicsWorkerBridge?.takeState?.() || JSON.stringify({state:globalThis.VoodooPhysicsWorkerBridgeLoadError?'failed':'loading',error:globalThis.VoodooPhysicsWorkerBridgeLoadError||''})"
+            "(()=>{const bridge=globalThis.VoodooPhysicsWorkerBridge;if(!bridge)return JSON.stringify({state:globalThis.VoodooPhysicsWorkerBridgeLoadError?'failed':'loading',error:globalThis.VoodooPhysicsWorkerBridgeLoadError||''});const value=bridge.takeState();if(value.snapshot){globalThis.__voodooWorkerRuntimeSnapshotCount=(globalThis.__voodooWorkerRuntimeSnapshotCount||0)+1;if(value.snapshot.collisions?.length)globalThis.__voodooWorkerRuntimeCollisionSnapshotCount=(globalThis.__voodooWorkerRuntimeCollisionSnapshotCount||0)+value.snapshot.collisions.length;}if(value.character)globalThis.__voodooWorkerRuntimeCharacterSnapshotCount=(globalThis.__voodooWorkerRuntimeCharacterSnapshotCount||0)+1;return JSON.stringify(value);})()"
         ).ok()?;
         let pointer = unsafe { emscripten_run_script_string(script.as_ptr()) };
         if pointer.is_null() { return None; }
@@ -1901,6 +1901,13 @@ mod web {
                 has_net_events,
                 &mut host,
             );
+        }
+        #[cfg(feature = "web-physics-worker")]
+        if state.worker_mode && has_collisions {
+            let count = state.physics_collisions.len();
+            physics_worker_eval(&format!(
+                "globalThis.__voodooWorkerRuntimeCollisionDispatchCount=(globalThis.__voodooWorkerRuntimeCollisionDispatchCount||0)+{count};"
+            ));
         }
 
         state.net_entities_scratch.clear();
