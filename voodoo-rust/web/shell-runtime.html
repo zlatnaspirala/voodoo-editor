@@ -14,7 +14,9 @@
 <body>
   <canvas id="canvas" oncontextmenu="event.preventDefault()" tabindex="0"></canvas>
   <div id="runtime-status">VOODOO RUST RUNTIME</div>
-  <script type="module">
+  <script>
+    // Create the promise synchronously before Emscripten starts; dynamic import resolves asynchronously.
+    // Rust queues worker startup and commands through this promise.
     // Loaded before the Emscripten runtime when possible. Rust queues worker
     // startup/commands through this promise, so module evaluation order is safe.
     globalThis.VoodooPhysicsWorkerBridgePromise = import('./physics-worker/bridge.mjs')
