@@ -6,6 +6,7 @@ pub mod renderer;
 pub mod splat_pool;
 pub mod sprite_atlas;
 pub mod texture_atlas;
+pub mod video_texture;
 
 pub use gpu_types::*;
 pub use mega_buffer::MegaGeometryPool;
@@ -14,6 +15,7 @@ pub use renderer::{RenderSettings, VoodooRenderer};
 #[cfg(feature = "debug-stats")]
 pub use renderer::RenderStats;
 pub use splat_pool::SplatPool;
+pub use video_texture::VideoTexture;
 pub use sprite_atlas::generate_default_sprite_atlas;
 
 
