@@ -6075,9 +6075,10 @@ impl VoodooEditorApp {
                         .show(ctx, |ui| {
                             let panel_clip = ui.max_rect().intersect(ui.clip_rect());
                             ui.set_clip_rect(panel_clip);
+                            let hierarchy_viewport_height = panel_clip.height().max(1.0);
                             egui::ScrollArea::vertical()
                                 .id_salt("hierarchy_panel_outer_scroll")
-                                .max_height(ui.available_height())
+                                .max_height(hierarchy_viewport_height)
                                 .auto_shrink([false, false])
                                 .show(ui, |ui| {
                                     self.hierarchy.draw(
