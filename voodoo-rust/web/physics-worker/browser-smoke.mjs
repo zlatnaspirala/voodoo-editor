@@ -19,7 +19,7 @@ try {
   await page.waitForFunction(() => {
     const log = document.querySelector("#log")?.textContent ?? "";
     return log.includes("PASS: runtime bridge shutdown completed") || log.includes("FAIL:");
-  }, { timeout: 180000 });
+  }, null, { timeout: 180000 });
 
   const log = await page.locator("#log").textContent();
   process.stdout.write(log + "\n");
@@ -50,7 +50,7 @@ try {
     (globalThis.__voodooWorkerRuntimeCharacterSnapshotCount ?? 0) >= 1 &&
     (globalThis.__voodooWorkerRuntimeCollisionSnapshotCount ?? 0) > 0 &&
     (globalThis.__voodooWorkerRuntimeCollisionDispatchCount ?? 0) > 0,
-  { timeout: 180000 });
+  null, { timeout: 180000 });
   const runtimeStats = await runtimePage.evaluate(() => ({
     snapshots: globalThis.__voodooWorkerRuntimeSnapshotCount ?? 0,
     characterSnapshots: globalThis.__voodooWorkerRuntimeCharacterSnapshotCount ?? 0,
