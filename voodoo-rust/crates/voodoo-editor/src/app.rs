@@ -405,7 +405,7 @@ fn capture_emscripten_environment(emsdk_root: &Path) -> Result<Vec<(String, Stri
         }
         let command = format!("call \"{}\" >nul && set", activation_script.display());
         Command::new("cmd.exe")
-            .args(["/d", "/s", "/c"])
+            .args(["/d", "/c"])
             .arg(command)
             .output()
             .map_err(|error| format!("Could not activate Emscripten SDK: {error}"))?
