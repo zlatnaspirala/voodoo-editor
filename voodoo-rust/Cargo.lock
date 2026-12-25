@@ -2836,6 +2836,7 @@ dependencies = [
  "serde",
  "serde_json",
  "voodoo-core",
+ "voodoo-fluid",
  "voodoo-gltf",
  "voodoo-graph",
  "voodoo-net",
@@ -2847,6 +2848,13 @@ dependencies = [
  "voodoo-runtime",
  "voodoo-ui",
  "winit",
+]
+
+[[package]]
+name = "voodoo-fluid"
+version = "0.4.0"
+dependencies = [
+ "serde",
 ]
 
 [[package]]

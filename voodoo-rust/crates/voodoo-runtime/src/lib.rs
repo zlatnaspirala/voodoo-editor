@@ -12,6 +12,9 @@ pub mod project;
 pub mod scripts;
 pub mod softbody;
 
+#[cfg(feature = "fluid-simulation")]
+pub use voodoo_fluid as fluid;
+
 pub use voodoo_core as core;
 pub use voodoo_gltf as gltf;
 pub use voodoo_graph as graph;
