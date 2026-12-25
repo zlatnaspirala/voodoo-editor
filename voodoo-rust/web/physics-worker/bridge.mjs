@@ -14,7 +14,8 @@ let pumping = false;
 function updateRuntimeStatus() {
   const element = globalThis.document?.getElementById("runtime-status");
   if (!element) return;
-  if (state === "ready") element.textContent = "VOODOO RUST RUNTIME · PHYSICS WORKER";
+  if (state === "starting") element.textContent = "VOODOO RUST RUNTIME · STARTING PHYSICS WORKER";
+  else if (state === "ready") element.textContent = "VOODOO RUST RUNTIME · PHYSICS WORKER";
   else if (state === "failed") element.textContent = "VOODOO RUST RUNTIME · PHYSICS WORKER FAILED — USING FALLBACK";
 }
 
