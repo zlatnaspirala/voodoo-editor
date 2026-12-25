@@ -437,10 +437,10 @@ uint32_t voodoo_jolt_poll_character_contacts(VoodooJoltWorld* world, uint32_t* o
     std::lock_guard<std::mutex> lock(world->character_contacts.mtx);
     uint32_t count = static_cast<uint32_t>(world->character_contacts.body_ids.size());
     if (count > max_count) count = max_count;
-    for (uint32_t i = 0; i < count; ++i) out_buf[i] = world->character_contact_listener.body_ids[i];
-    world->character_contact_listener.body_ids.erase(
-        world->character_contact_listener.body_ids.begin(),
-        world->character_contact_listener.body_ids.begin() + count
+    for (uint32_t i = 0; i < count; ++i) out_buf[i] = world->character_contacts.body_ids[i];
+    world->character_contacts.body_ids.erase(
+        world->character_contacts.body_ids.begin(),
+        world->character_contacts.body_ids.begin() + count
     );
     return count;
 }
