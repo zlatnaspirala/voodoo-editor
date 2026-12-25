@@ -220,7 +220,7 @@ fn has_exec_output(graph: &NodeGraph<ScriptNodeKind>, node_id: NodeId) -> bool {
 fn to_pin_default(value: &AbstractValue) -> Option<PinDefault> {
     match value {
         AbstractValue::String(value) => Some(PinDefault::String(value.clone())),
-        AbstractValue::Number(value) if value.is_finite() => Some(PinDefault::Float(*value as f32)),
+        AbstractValue::Number(value) if value.is_finite() && (*value as f32).is_finite() => Some(PinDefault::Float(*value as f32)),
         AbstractValue::Number(_) => None,
         AbstractValue::Boolean(value) => Some(PinDefault::Bool(*value)),
         AbstractValue::Vec3(value) if value.iter().all(|component| component.is_finite()) => {
