@@ -745,6 +745,7 @@ mod web {
 
     struct RuntimeScriptHost<'a> {
         scene: &'a mut Scene,
+        physics: &'a mut PhysicsWorld,
         renderer: &'a mut VoodooRenderer,
         rhi: &'a mut dyn RhiDevice,
         net: &'a mut NetworkSession,
@@ -1151,26 +1152,28 @@ mod web {
                         }));
                     }
                 }
+                self.physics.remove_entity(entity);
                 self.animations.retain(|animation| !animation.references_entity(entity));
                 self.scene.despawn_entity(entity);
             }
         }
 
         fn apply_impulse(&mut self, slot: usize, impulse: Vec3) {
-            if self.worker_mode {
-                if let Some(entity) = self.slot_entity(slot) {
-                    if let Some(entity_key) = self.worker_body_keys.get(&entity) {
-                        #[cfg(feature = "web-physics-worker")]
-                        physics_worker_enqueue("apply_impulse", &serde_json::json!({
-                            "entityKey": entity_key,
-                            "impulse": impulse.to_array()
-                        }));
-                        return;
-                    }
-                }
+            let Some(entity) = self.slot_entity(slot) else { return };
+            if !self.physics.has_body(entity) {
                 log::warn!("[VisualScript] Apply Impulse target has no registered physics body (slot={slot})");
-            } else {
-                log::warn!("[VisualScript] Physics impulses require Jolt Physics or Run in WebWorker");
+                return;
+            }
+            // Keep the deterministic fallback warm for worker-failure recovery.
+            self.physics.apply_impulse(entity, impulse);
+            if self.worker_mode {
+                if let Some(entity_key) = self.worker_body_keys.get(&entity) {
+                    #[cfg(feature = "web-physics-worker")]
+                    physics_worker_enqueue("apply_impulse", &serde_json::json!({
+                        "entityKey": entity_key,
+                        "impulse": impulse.to_array()
+                    }));
+                }
             }
         }
 
@@ -1868,6 +1871,7 @@ mod web {
         {
             let mut host = RuntimeScriptHost {
                 scene: &mut state.scene,
+                physics: &mut state.physics,
                 renderer: &mut state.renderer,
                 rhi: &mut state.rhi,
                 net: &mut state.net,
