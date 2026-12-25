@@ -59,7 +59,7 @@ $exports = @(
     "_voodoo_jolt_remove_body", "_voodoo_jolt_add_box", "_voodoo_jolt_add_sphere",
     "_voodoo_jolt_add_convex_hull", "_voodoo_jolt_add_mesh",
     "_voodoo_jolt_apply_impulse", "_voodoo_jolt_move_kinematic", "_voodoo_jolt_set_motion_type", "_voodoo_jolt_get_body_velocities", "_voodoo_jolt_set_body_velocities",
-    ""_voodoo_jolt_step", "_voodoo_jolt_read_transforms", "_voodoo_jolt_poll_collisions", "_voodoo_jolt_poll_character_contacts""
+    "_voodoo_jolt_step", "_voodoo_jolt_read_transforms", "_voodoo_jolt_poll_collisions", "_voodoo_jolt_poll_character_contacts"
 ) -join ","
 $exportedFunctions = "['" + ($exports -replace ",", "','") + "']"
 
