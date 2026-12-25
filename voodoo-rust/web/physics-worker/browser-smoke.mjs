@@ -40,7 +40,7 @@ try {
   await runtimePage.waitForFunction(() => {
     const status = document.getElementById("runtime-status")?.textContent ?? "";
     return status.includes("PHYSICS WORKER") || status.includes("USING FALLBACK");
-  }, { timeout: 180000 });
+  }, null, { timeout: 180000 });
   const status = await runtimePage.locator("#runtime-status").textContent();
   if (!status.includes("PHYSICS WORKER") || status.includes("FAILED")) {
     throw new Error("Rust Web Runtime did not start its physics worker: " + status);
