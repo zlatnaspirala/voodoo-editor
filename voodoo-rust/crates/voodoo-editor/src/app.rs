@@ -4057,7 +4057,7 @@ impl VoodooEditorApp {
                 PackageTarget::RaspberryPi => self.package_raspberry_pi_output.clone(),
             },
             use_jolt: self.package_use_jolt,
-            run_web_worker: target == PackageTarget::Web && self.package_run_web_worker,
+            run_web_worker: target == PackageTarget::Web && self.package_use_jolt && self.package_run_web_worker,
             android_arm64: self.package_android_arm64,
             android_armv7: self.package_android_armv7,
             android_x86_64: self.package_android_x86_64,
