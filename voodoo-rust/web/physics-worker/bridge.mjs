@@ -11,11 +11,19 @@ let pendingSetup = [];
 let pendingFrame = null;
 let pumping = false;
 
+function updateRuntimeStatus() {
+  const element = globalThis.document?.getElementById("runtime-status");
+  if (!element) return;
+  if (state === "ready") element.textContent = "VOODOO RUST RUNTIME · PHYSICS WORKER";
+  else if (state === "failed") element.textContent = "VOODOO RUST RUNTIME · PHYSICS WORKER FAILED — USING FALLBACK";
+}
+
 function fail(error) {
   errorMessage = error instanceof Error ? error.message : String(error);
   state = "failed";
   pendingSetup = [];
   pendingFrame = null;
+  updateRuntimeStatus();
   console.error("[RuntimePhysicsWorker]", errorMessage);
 }
 
@@ -131,6 +139,7 @@ function start(options = {}) {
     onSnapshot(snapshot) { latestSnapshot = snapshot; },
     onStateChange(next) {
       state = next;
+      updateRuntimeStatus();
       if (next === "ready") pump();
     },
   });
@@ -151,7 +160,7 @@ function enqueue(command, payload = {}) {
 function takeState() {
   const value = {
     state,
-    error: errorMessage,
+    error: errorMessage || (state === "failed" ? "Physics worker failed; see browser console for diagnostics." : ""),
     snapshot: latestSnapshot,
     character: latestCharacterState,
   };
