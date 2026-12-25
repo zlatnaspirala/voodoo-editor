@@ -2223,9 +2223,14 @@ mod web {
         let worker_mode = true;
         #[cfg(not(feature = "web-physics-worker"))]
         let worker_mode = false;
+        #[cfg(feature = "web-physics-worker")]
         let mut worker_body_keys = HashMap::with_capacity(worker_bodies.len());
+        #[cfg(not(feature = "web-physics-worker"))]
+        let worker_body_keys = HashMap::new();
         #[cfg(feature = "web-physics-worker")]
         let worker_body_order: Vec<EntityId> = worker_bodies.iter().map(|(entity, _, _)| *entity).collect();
+        #[cfg(not(feature = "web-physics-worker"))]
+        let _ = worker_bodies;
         #[cfg(feature = "web-physics-worker")]
         let mut worker_entity_keys = HashMap::with_capacity(worker_bodies.len());
         #[cfg(feature = "web-physics-worker")]
