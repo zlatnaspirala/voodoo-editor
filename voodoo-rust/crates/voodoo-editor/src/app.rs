@@ -7237,22 +7237,23 @@ impl VoodooEditorApp {
                 egui::Window::new("About Voodoo Rust")
                     .open(&mut open)
                     .resizable(false)
-                    .default_width(400.0)
+                    .default_width(440.0)
                     .show(ctx, |ui| {
                         if let Some(texture) = about_emblem {
                             ui.vertical_centered(|ui| {
-                                ui.add(egui::Image::new((texture, egui::vec2(360.0, 360.0))));
+                                ui.add(egui::Image::new((texture, egui::vec2(360.0, 300.0))));
                             });
                         }
-                        ui.heading("Voodoo Rust");
+                        ui.heading("Voodoo Editor");
+                        ui.label("Version 0.5.0 — Rust + WebGPU / Emdawn 3D Engine & Editor");
                         ui.label(format!("Author: {}", env!("CARGO_PKG_AUTHORS")));
-                        ui.label("Version 0.1.0 — Rust + WebGPU / Emdawn 3D Engine & Editor");
                         ui.separator();
                         ui.label("Architecture:");
                         ui.small("• Flat SoA ECS Scene, Lights & Planar Water entities");
                         ui.small("• RHI GPU-Driven Forward/Deferred Pipeline (Hi-Z, PCSS, SSR, Bloom)");
                         ui.small("• Visual Scripting Bytecode VM & WGSL Node Graph (naga)");
                         ui.small("• Custom Kinematic AABB Solver & Rigid-Body Physics");
+                        ui.small("• Web client run physics in a dedicated worker thread (Jolt WASM)");
                         ui.separator();
                         ui.label("Controls:");
                         ui.small("• Right-Drag: Orbit Camera | Scroll: Zoom");
@@ -7261,6 +7262,9 @@ impl VoodooEditorApp {
                         ui.separator();
                         ui.label("Licenses & Asset Attribution:");
                         ui.small("• Engine Source: Apache-2.0 License");
+                        ui.small("• API Docs: https://voodoo-editor.onrender.com/");
+                        ui.small("• Editor source: https://github.com/zlatnaspirala/voodoo-editor");
+                        ui.small(" ------------------------------");
                         ui.small("• Mixamo (mixamo.com): Character models & animation clips in assets/ are royalty-free assets provided by Adobe Mixamo under the Adobe General Terms of Use / Mixamo License (attribution: mixamo.com). Do not redistribute raw Mixamo source files as standalone stock assets.");
                         ui.separator();
                         if ui.button("Close").clicked() {
