@@ -14,6 +14,17 @@
 <body>
   <canvas id="canvas" oncontextmenu="event.preventDefault()" tabindex="0"></canvas>
   <div id="runtime-status">VOODOO RUST RUNTIME</div>
+  <script type="module">
+    // Loaded before the Emscripten runtime when possible. Rust queues worker
+    // startup/commands through this promise, so module evaluation order is safe.
+    globalThis.VoodooPhysicsWorkerBridgePromise = import('./physics-worker/bridge.mjs')
+      .then(() => globalThis.VoodooPhysicsWorkerBridge)
+      .catch((error) => {
+        globalThis.VoodooPhysicsWorkerBridgeLoadError = String(error);
+        console.error('[RuntimePhysicsWorker] Could not load bridge:', error);
+        throw error;
+      });
+  </script>
   <script>
     var canvasEl = document.getElementById('canvas');
     canvasEl.addEventListener('pointerdown', function (ev) {
