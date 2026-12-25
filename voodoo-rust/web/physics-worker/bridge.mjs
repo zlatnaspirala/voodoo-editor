@@ -10,7 +10,6 @@ let latestCharacterState = null;
 let pendingSetup = [];
 let pendingFrame = null;
 let pumping = false;
-let diagnosticFrameCount = 0;
 
 function updateRuntimeStatus() {
   const element = globalThis.document?.getElementById("runtime-status");
@@ -26,7 +25,7 @@ function fail(error) {
   pendingSetup = [];
   pendingFrame = null;
   updateRuntimeStatus();
-  console.error("[RuntimePhysicsWorker]", errorMessage);
+  console.error("Physics worker failed:", errorMessage);
 }
 
 function enqueueSetup(command, payload = {}) {
@@ -100,22 +99,6 @@ async function sendBatches(queue, includeStep = false) {
           typeof item.grounded === "boolean") {
         latestCharacterState = item;
         characterResultFound = true;
-      }
-    }
-    if (includesCharacterMove) {
-      diagnosticFrameCount++;
-      if (diagnosticFrameCount === 1 || diagnosticFrameCount % 60 === 0) {
-        console.info("[RuntimePhysicsWorker] bridge_character_batch",
-          JSON.stringify({
-            frame: diagnosticFrameCount,
-            commandCount: commands.length,
-            elapsedSeconds: frame.elapsedSeconds,
-            resultIsObject: !!result && typeof result === "object",
-            resultKeys: result && typeof result === "object" ? Object.keys(result) : [],
-            resultCount: Array.isArray(result?.results) ? result.results.length : null,
-            characterResultFound,
-            character: latestCharacterState,
-          }));
       }
     }
   }
