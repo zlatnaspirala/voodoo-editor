@@ -203,6 +203,7 @@ export class PhysicsWorkerHost {
   #post(type, payload, requestId = null) {
     if (!this.worker) throw new Error("Physics worker has not been created.");
     const message = createPhysicsWorkerMessage(type, this.sequence++, payload, requestId);
+    validatePhysicsWorkerMessage(message);
     this.worker.postMessage(message);
   }
 
