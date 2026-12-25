@@ -792,7 +792,9 @@ fn run_platform_package_build(
             };
             // Import every variable exported by emsdk_env so build scripts such
             // as meshopt see the same SDK environment as an activated terminal.
-            command.envs(emscripten_environment.iter().map(|(key, value)| (key, value)));
+            for (key, value) in &emscripten_environment {
+                command.env(key, value);
+            }
             command.env("EMSDK", &emsdk);
             let emscripten_bin = emsdk.join("upstream/emscripten");
             // Emscripten 6.0+ ships native .exe launchers on Windows instead
