@@ -588,7 +588,6 @@ impl NodeCanvasState {
 
     fn draw_script_variables_panel(&mut self, ui: &mut egui::Ui) {
         ui.set_clip_rect(ui.max_rect().intersect(ui.clip_rect()));
-        ui.set_min_width(238.0);
         ui.heading("Variables");
         ui.label("Project-level Visual Script data");
         if ui.button("+ Add Variable").clicked() {
@@ -679,7 +678,7 @@ impl NodeCanvasState {
                             }
                             ScriptValue::String(value) => {
                                 ui.label("Default");
-                                if ui.add(egui::TextEdit::singleline(value).desired_width(210.0)).changed() {
+                                if ui.add(egui::TextEdit::singleline(value).desired_width(ui.available_width().min(210.0))).changed() {
                                     changed = true;
                                 }
                             }
@@ -936,8 +935,9 @@ impl NodeCanvasState {
                 egui::Layout::left_to_right(egui::Align::Min),
                 |ui| {
                     let panel_height = ui.available_height();
+                    let variables_width = (ui.available_width() * 0.32).min(246.0).max(0.0);
                     ui.allocate_ui_with_layout(
-                        Vec2::new(246.0, panel_height),
+                        Vec2::new(variables_width, panel_height),
                         egui::Layout::top_down(egui::Align::Min),
                         |ui| self.draw_script_variables_panel(ui),
                     );
