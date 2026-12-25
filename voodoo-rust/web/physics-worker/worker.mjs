@@ -9,7 +9,7 @@ import {
 const FIXED_DT = 1 / 60;
 const MAX_SUBSTEPS = 4;
 const MAX_BODIES = 4096;
-const MAX_COLLISIONS = 256;
+const MAX_COLLISIONS = 4096;
 const MAX_GEOMETRY_VERTICES = 1_000_000;
 const MAX_GEOMETRY_INDICES = 3_000_000;
 
@@ -19,6 +19,7 @@ let sequence = 0;
 let accumulator = 0;
 let bodyByEntity = new Map();
 let entityByBody = new Map();
+let messageQueue = Promise.resolve();
 
 function send(type, payload = {}, requestId = null) {
   self.postMessage(createPhysicsWorkerMessage(type, sequence++, payload, requestId));
@@ -230,6 +231,7 @@ function executeCommand(command, payload) {
       const position = vector(payload.position, 3, "position");
       const rotation = vector(payload.rotation, 4, "rotation", [0, 0, 0, 1]);
       const dt = finiteNumber(payload.elapsedSeconds ?? FIXED_DT, "elapsedSeconds");
+      if (dt < 0 || dt > 0.1) throw new RangeError("elapsedSeconds must be between 0 and 0.1.");
       moduleInstance._voodoo_jolt_move_kinematic(world, bodyId, ...position, ...rotation, dt);
       return { entityKey: payload.entityKey, updated: true };
     }
@@ -259,6 +261,7 @@ function executeCommand(command, payload) {
     case PhysicsWorkerCommand.CHARACTER_MOVE: {
       const velocity = vector(payload.velocity, 3, "velocity");
       const dt = finiteNumber(payload.elapsedSeconds, "elapsedSeconds");
+      if (dt < 0 || dt > 0.1) throw new RangeError("elapsedSeconds must be between 0 and 0.1.");
       const positionPointer = moduleInstance._malloc(12);
       const velocityPointer = moduleInstance._malloc(12);
       const groundedPointer = moduleInstance._malloc(1);
@@ -362,4 +365,8 @@ async function handleMessage(event) {
   }
 }
 
-self.addEventListener("message", handleMessage);
+self.addEventListener("message", (event) => {
+  // Serialize async initialization and shutdown so a Stop request cannot race
+  // the WASM module load and accidentally leave a late-created Jolt world alive.
+  messageQueue = messageQueue.then(() => handleMessage(event));
+});
