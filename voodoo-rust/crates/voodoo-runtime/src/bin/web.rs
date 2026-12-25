@@ -1724,6 +1724,12 @@ mod web {
                         let entity = state.scene.transforms.entity_at_slot(slot);
                         if let Some(motion) = state.remote_motion_types.remove(&entity) {
                             state.physics.set_motion_type(entity, motion);
+                            #[cfg(feature = "web-physics-worker")]
+                            if state.worker_mode {
+                                if let Some(key) = state.worker_body_keys.get(&entity) {
+                                    physics_worker_enqueue("set_motion_type", &serde_json::json!({"entityKey": key, "motionType": motion as u8}));
+                                }
+                            }
                         }
                     }
                     log::info!("[RuntimeNet] Ownership released: entity_slot={entity_slot}, previous_owner={peer_id}");
