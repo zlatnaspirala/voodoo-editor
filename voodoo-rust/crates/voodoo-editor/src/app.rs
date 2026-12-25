@@ -852,8 +852,9 @@ fn run_platform_package_build(
             let activated_path = emscripten_environment
                 .iter()
                 .find(|(key, _)| key.eq_ignore_ascii_case("PATH"))
-                .map(|(_, value)| value.as_str())
-                .unwrap_or_else(|| std::env::var("PATH").unwrap_or_default().leak());
+                .map(|(_, value)| value.clone())
+                .or_else(|| std::env::var("PATH").ok())
+                .unwrap_or_default();
             let mut paths = vec![emscripten_bin, emsdk.join("upstream").join("bin")];
             if let Some(node_bin) = std::fs::read_dir(emsdk.join("node"))
                 .ok()
@@ -862,7 +863,7 @@ fn run_platform_package_build(
             {
                 paths.push(node_bin);
             }
-            paths.extend(std::env::split_paths(std::ffi::OsStr::new(activated_path)));
+            paths.extend(std::env::split_paths(std::ffi::OsStr::new(&activated_path)));
             if let Ok(joined) = std::env::join_paths(paths) {
                 command.env("PATH", joined);
             }
