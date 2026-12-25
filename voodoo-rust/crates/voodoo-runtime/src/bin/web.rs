@@ -683,6 +683,7 @@ mod web {
             }
             registered_bodies += 1;
         }
+        #[cfg(not(feature = "web-physics-worker"))]
         let capabilities = physics.capabilities();
         #[cfg(feature = "web-physics-worker")]
         log::info!("[RuntimePhysics] Standby backend: {}; registered {} saved bodies. Active simulation is delegated to the Jolt worker.", physics.backend_name(), registered_bodies);
