@@ -623,10 +623,10 @@ impl NodeCanvasState {
                 }
                 for variable in variables.iter_mut() {
                     ui.group(|ui| {
-                        ui.horizontal(|ui| {
+                        ui.horizontal_wrapped(|ui| {
                             if ui.add(
                                 egui::TextEdit::singleline(&mut variable.name)
-                                    .desired_width(78.0)
+                                    .desired_width(ui.available_width().min(78.0))
                                     .hint_text("Variable name"),
                             ).changed() {
                                 changed = true;
@@ -639,7 +639,7 @@ impl NodeCanvasState {
                             };
                             egui::ComboBox::from_id_salt(("script_variable_type", variable.id))
                                 .selected_text(type_label)
-                                .width(68.0)
+                                .width(ui.available_width().min(68.0))
                                 .show_ui(ui, |ui| {
                                     for (ty, label) in [
                                         (ScriptVariableType::Number, "Number"),
@@ -689,7 +689,7 @@ impl NodeCanvasState {
                                 });
                                 let response = ui.add(
                                     egui::TextEdit::multiline(draft)
-                                        .desired_width(218.0)
+                                        .desired_width(ui.available_width().min(218.0))
                                         .desired_rows(4)
                                         .font(egui::TextStyle::Monospace),
                                 );
