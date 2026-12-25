@@ -245,6 +245,19 @@ jobs:
       - name: Verify Emscripten
         run: emcc --version
 
+      - name: Setup Node.js for worker protocol tests
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Test physics worker protocol and host
+        working-directory: voodoo-rust
+        run: node --test web/physics-worker/protocol.test.mjs
+
+      - name: Compile-check worker-enabled Web Runtime
+        working-directory: voodoo-rust
+        run: cargo build -p voodoo-runtime --bin voodoo-runtime-web --profile wasm-release --target wasm32-unknown-emscripten --target-dir target/web-worker-ci --config .cargo/config-web-runtime.toml --features web-runtime,web-physics-worker
+
       - name: Verify runtime dependency boundary
         working-directory: voodoo-rust
         shell: bash
