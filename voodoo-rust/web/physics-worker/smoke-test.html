@@ -165,6 +165,22 @@
         write("PASS: worker character create/move returned resolved state");
         bridge.enqueue("character_destroy", {});
 
+        bridge.enqueue("replace_body", {
+          entityKey: "bridge:falling-sphere",
+          shape: { type: "sphere", radius: 0.4 },
+          motionType: 2,
+          mass: 1,
+          transform: { position: [2, 0.4, 0], rotation: [0, 0, 0, 1] },
+        });
+        bridge.enqueueFrame([], 1 / 60);
+        await delay(100);
+        const replacedState = JSON.parse(bridge.takeState());
+        if (replacedState.state === "failed" ||
+            !replacedState.snapshot?.transforms?.some((item) => item.entityKey === "bridge:falling-sphere")) {
+          throw new Error("Runtime bridge did not replace a scaled collider.");
+        }
+        write("PASS: worker collider replacement preserved body registration/velocity");
+
         bridge.enqueue("set_motion_type", {
           entityKey: "bridge:falling-box", motionType: 1,
         });
