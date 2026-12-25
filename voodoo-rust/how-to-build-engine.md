@@ -276,23 +276,27 @@ No manual EMSDK activation or separate Jolt build is needed from the Editor.
 
 **Manual — PowerShell**
 
+The script initializes EMSDK, prefers `emcc.exe` / `em++.exe` over legacy
+batch launchers, reads saved paths from `voodoo.package.config.json`, and
+builds the WebAssembly Jolt archive automatically if it is missing.
+
 ```powershell
-$env:EMSDK = "G:\emsdk\emsdk-6"
-$env:JOLT_PHYSICS_DIR = "F:\path\to\JoltPhysics"
 $env:VOODOO_WEB_JOLT = "1"
 .\web\build-runtime.ps1
+```
+
+Or pass paths directly:
+
+```powershell
+$env:VOODOO_WEB_JOLT = "1"
+.\web\build-runtime.ps1 -EmsdkPath "G:\emsdk\emsdk-6" -JoltPath "F:\path\to\JoltPhysics"
 ```
 
 **Manual — CMD**
 
 ```bat
-set "EMSDK=G:\emsdk\emsdk-6"
-set "JOLT_PHYSICS_DIR=F:\path\to\JoltPhysics"
 set "VOODOO_WEB_JOLT=1"
-call "%EMSDK%\emsdk_env.bat"
-powershell -NoProfile -ExecutionPolicy Bypass -File web\build-jolt-wasm.ps1 -EmsdkPath "%EMSDK%" -JoltPath "%JOLT_PHYSICS_DIR%"
-if errorlevel 1 exit /b %ERRORLEVEL%
-powershell -NoProfile -ExecutionPolicy Bypass -File web\build-runtime.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File web\build-runtime.ps1 -EmsdkPath "G:\emsdk\emsdk-6" -JoltPath "F:\path\to\JoltPhysics"
 ```
 
 **Manual — Bash**
