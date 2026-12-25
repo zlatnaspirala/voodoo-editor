@@ -1,0 +1,168 @@
+import { PhysicsWorkerHost } from "./host.mjs";
+import { PhysicsWorkerCommand } from "./protocol.mjs";
+
+const MAX_BATCH_COMMANDS = 256;
+let host = null;
+let state = "idle";
+let errorMessage = "";
+let latestSnapshot = null;
+let latestCharacterState = null;
+let pendingSetup = [];
+let pendingFrame = null;
+let pumping = false;
+
+function fail(error) {
+  errorMessage = error instanceof Error ? error.message : String(error);
+  state = "failed";
+  pendingSetup = [];
+  pendingFrame = null;
+  console.error("[RuntimePhysicsWorker]", errorMessage);
+}
+
+function enqueueSetup(command, payload = {}) {
+  if (state === "failed" || state === "stopped") return false;
+  pendingSetup.push({ command, payload });
+  pump();
+  return true;
+}
+
+function mergeFrameCommands(target, incoming) {
+  for (const entry of incoming) {
+    const key = entry.payload?.entityKey;
+    if (entry.command === PhysicsWorkerCommand.SET_KINEMATIC_TARGET && key) {
+      const existing = target.commands.findIndex((item) =>
+        item.command === entry.command && item.payload?.entityKey === key);
+      if (existing >= 0) target.commands[existing] = entry;
+      else target.commands.push(entry);
+    } else {
+      target.commands.push(entry);
+    }
+  }
+}
+
+function enqueueFrame(commands, elapsedSeconds) {
+  if (state === "failed" || state === "stopped") return false;
+  if (!Number.isFinite(elapsedSeconds) || elapsedSeconds < 0) return false;
+  if (!pendingFrame) pendingFrame = { commands: [], elapsedSeconds: 0 };
+  mergeFrameCommands(pendingFrame, commands);
+  pendingFrame.elapsedSeconds = Math.min(0.1, pendingFrame.elapsedSeconds + elapsedSeconds);
+  pump();
+  return true;
+}
+
+async function sendBatches(queue, includeStep = false) {
+  while (queue.length && state === "ready") {
+    const commands = queue.splice(0, MAX_BATCH_COMMANDS);
+    await host.command(PhysicsWorkerCommand.BATCH, { commands });
+  }
+  if (includeStep && state === "ready") {
+    // The frame is sent as one ordered transaction: kinematic targets and
+    // character movement are applied before the fixed-step simulation.
+    const frame = pendingFrame;
+    if (!frame) return;
+    pendingFrame = null;
+    const commands = frame.commands.slice(0, MAX_BATCH_COMMANDS - 1);
+    commands.push({
+      command: PhysicsWorkerCommand.STEP,
+      payload: { elapsedSeconds: frame.elapsedSeconds },
+    });
+    const result = await host.command(PhysicsWorkerCommand.BATCH, { commands });
+    for (const item of result?.results ?? []) {
+      if (item && Array.isArray(item.position) && Array.isArray(item.velocity) &&
+          typeof item.grounded === "boolean") {
+        latestCharacterState = item;
+      }
+    }
+  }
+}
+
+async function pump() {
+  if (pumping || state !== "ready") return;
+  pumping = true;
+  try {
+    while (state === "ready") {
+      if (pendingSetup.length) {
+        await sendBatches(pendingSetup, false);
+        continue;
+      }
+      if (pendingFrame) {
+        await sendBatches([], true);
+        continue;
+      }
+      break;
+    }
+  } catch (error) {
+    fail(error);
+    if (host) await host.shutdown().catch(() => {});
+  } finally {
+    pumping = false;
+    if (state === "ready" && (pendingSetup.length || pendingFrame)) pump();
+  }
+}
+
+function start(options = {}) {
+  if (host) return state === "starting" || state === "ready";
+  state = "starting";
+  errorMessage = "";
+  latestSnapshot = null;
+  latestCharacterState = null;
+  host = new PhysicsWorkerHost({
+    workerUrl: options.workerUrl || "./physics-worker/worker.mjs",
+    startupTimeoutMs: options.startupTimeoutMs || 15000,
+    requestTimeoutMs: options.requestTimeoutMs || 10000,
+    onSnapshot(snapshot) { latestSnapshot = snapshot; },
+    onStateChange(next) {
+      state = next;
+      if (next === "ready") pump();
+    },
+  });
+  host.start({ gravity: options.gravity || [0, -9.81, 0] })
+    .then(() => pump())
+    .catch(fail);
+  return true;
+}
+
+function enqueue(command, payload = {}) {
+  if (!Object.values(PhysicsWorkerCommand).includes(command) ||
+      command === PhysicsWorkerCommand.BATCH || command === PhysicsWorkerCommand.STEP) {
+    throw new TypeError("Unsupported queued physics worker command.");
+  }
+  return enqueueSetup(command, payload);
+}
+
+function takeState() {
+  const value = {
+    state,
+    error: errorMessage,
+    snapshot: latestSnapshot,
+    character: latestCharacterState,
+  };
+  latestSnapshot = null;
+  latestCharacterState = null;
+  return JSON.stringify(value);
+}
+
+async function shutdown() {
+  if (!host) {
+    state = "stopped";
+    return;
+  }
+  const current = host;
+  host = null;
+  pendingSetup = [];
+  pendingFrame = null;
+  await current.shutdown().catch(() => {});
+  state = "stopped";
+}
+
+globalThis.VoodooPhysicsWorkerBridge = Object.freeze({
+  start,
+  enqueue,
+  enqueueFrame,
+  takeState,
+  shutdown,
+});
+
+globalThis.addEventListener?.("pagehide", () => {
+  void shutdown();
+}, { once: true });
