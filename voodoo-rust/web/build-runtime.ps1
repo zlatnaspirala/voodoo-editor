@@ -1,11 +1,10 @@
-$ErrorActionPreference = "Stop"
-Set-Location (Join-Path $PSScriptRoot "..")
-
 param(
     [string]$EmsdkPath = $env:EMSDK,
     [string]$JoltPath = $env:JOLT_PHYSICS_DIR
 )
 
+$ErrorActionPreference = "Stop"
+Set-Location (Join-Path $PSScriptRoot "..")
 . (Join-Path $PSScriptRoot "emscripten-env.ps1")
 
 # The Editor persists Package Configuration beside the workspace. Standalone
