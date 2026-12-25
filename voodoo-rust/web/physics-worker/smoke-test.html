@@ -84,15 +84,35 @@
         bridge.start({ workerUrl: new URL("./worker.mjs", import.meta.url).toString() });
         bridge.enqueue("create_body", {
           entityKey: "bridge:ground",
-          shape: { type: "box", halfExtents: [5, 0.5, 5] },
+          shape: {
+            type: "triangle_mesh",
+            vertices: [[-5, 0, -5], [5, 0, -5], [5, 0, 5], [-5, 0, 5]],
+            indices: [0, 2, 1, 0, 3, 2],
+          },
           motionType: 0, mass: 0,
-          transform: { position: [0, -0.5, 0], rotation: [0, 0, 0, 1] },
+          transform: { position: [0, 0, 0], rotation: [0, 0, 0, 1] },
         });
         bridge.enqueue("create_body", {
           entityKey: "bridge:falling-box",
           shape: { type: "box", halfExtents: [0.5, 0.5, 0.5] },
           motionType: 2, mass: 1,
           transform: { position: [0, 3, 0], rotation: [0, 0, 0, 1] },
+        });
+        bridge.enqueue("create_body", {
+          entityKey: "bridge:falling-sphere",
+          shape: { type: "sphere", radius: 0.35 },
+          motionType: 2, mass: 1,
+          transform: { position: [2, 3, 0], rotation: [0, 0, 0, 1] },
+        });
+        bridge.enqueue("create_body", {
+          entityKey: "bridge:convex-hull",
+          shape: {
+            type: "convex_hull",
+            points: [[0, 0.7, 0], [-0.5, -0.3, -0.5], [0.5, -0.3, -0.5], [0, -0.3, 0.5]],
+            maxConvexRadius: 0.05,
+          },
+          motionType: 0, mass: 0,
+          transform: { position: [4, 0.5, 0], rotation: [0, 0, 0, 1] },
         });
         let bridgeSnapshot = null;
         let bridgeCollisions = 0;
@@ -116,12 +136,19 @@
           }
         }
         const bridgeBox = bridgeSnapshot?.transforms?.find((item) => item.entityKey === "bridge:falling-box");
+        const bridgeSphere = bridgeSnapshot?.transforms?.find((item) => item.entityKey === "bridge:falling-sphere");
         if (!bridgeBox || !(bridgeBox.position[1] < 1.25 && bridgeBox.position[1] > -0.1)) {
-          throw new Error("Batched runtime bridge did not settle its dynamic body.");
+          throw new Error("Batched runtime bridge did not settle its dynamic box on the triangle mesh.");
+        }
+        if (!bridgeSphere || !(bridgeSphere.position[1] < 1.0 && bridgeSphere.position[1] > -0.1)) {
+          throw new Error("Batched runtime bridge did not settle its dynamic sphere.");
+        }
+        if (!bridgeSnapshot?.transforms?.some((item) => item.entityKey === "bridge:convex-hull")) {
+          throw new Error("Batched runtime bridge did not register the convex hull.");
         }
         if (bridgeCollisions === 0) throw new Error("Runtime bridge returned no collision events.");
-        write("PASS: batched runtime bridge settled body at Y=" + bridgeBox.position[1].toFixed(3));
-        write("PASS: runtime bridge returned " + bridgeCollisions + " collision event(s)");
+        write("PASS: box and sphere settled on triangle-mesh ground");
+        write("PASS: convex hull registered; runtime bridge returned " + bridgeCollisions + " collision event(s)");
 
         bridge.enqueue("character_create", {
           position: [0, 0, 0], radius: 0.35, halfHeight: 0.55,
