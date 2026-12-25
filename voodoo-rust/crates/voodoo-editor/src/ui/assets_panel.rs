@@ -555,15 +555,8 @@ impl AssetsPanelState {
         }
         ui.separator();
 
-        // Imported file assets have their own vertical viewport. The
-        // Cinematic Paths strip remains outside it and scrolls horizontally.
-        egui::ScrollArea::vertical()
-            .id_salt("assets_imported_items_scroll")
-            .max_height(ui.available_height().max(1.0))
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                // Category Filter Chips
-                let total_all = assets.entries.len();
+        // Category Filter Chips
+        let total_all = assets.entries.len();
                 let count_models = assets
                     .entries
                     .iter()
@@ -722,10 +715,15 @@ impl AssetsPanelState {
                     }
                 });
 
+                // Only the asset content scrolls. The Assets title, category
+                // filters, folder selector and search controls stay fixed above.
+                egui::ScrollArea::vertical()
+                    .id_salt("assets_imported_items_scroll")
+                    .max_height(ui.available_height().max(1.0))
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
                 // Compact icon-only asset grid. Full file details remain available on hover
                 // and in the selected asset preview below.
-                // The inspector owns the vertical viewport. Keep the asset grid in that
-                // same scroll flow instead of nesting a second vertical scrollbar.
                 ui.vertical(|ui| {
                         let available_width = ui.available_width().max(1.0);
                         let columns = ((available_width / 96.0).floor() as usize).max(1);
