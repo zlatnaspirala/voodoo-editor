@@ -89,6 +89,7 @@ void voodoo_jolt_set_body_velocities(VoodooJoltWorld* world, uint32_t body_id, c
 void voodoo_jolt_step(VoodooJoltWorld* world, float dt);
 uint32_t voodoo_jolt_read_transforms(VoodooJoltWorld* world, VoodooJoltBodyTransform* out_buf, uint32_t max_count);
 uint32_t voodoo_jolt_poll_collisions(VoodooJoltWorld* world, VoodooJoltCollisionEvent* out_buf, uint32_t max_count);
+uint32_t voodoo_jolt_poll_character_contacts(VoodooJoltWorld* world, uint32_t* out_buf, uint32_t max_count);
 
 #ifdef __cplusplus
 }
