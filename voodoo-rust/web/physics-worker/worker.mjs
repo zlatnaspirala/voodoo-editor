@@ -241,6 +241,26 @@ function executeCommand(command, payload) {
       moduleInstance._voodoo_jolt_apply_impulse(world, bodyId, ...impulse);
       return { entityKey: payload.entityKey, applied: true };
     }
+    case PhysicsWorkerCommand.SET_MOTION_TYPE: {
+      const bodyId = requiredBody(payload.entityKey);
+      const motionType = payload.motionType;
+      if (![0, 1, 2].includes(motionType)) throw new RangeError("motionType must be 0, 1, or 2.");
+      moduleInstance._voodoo_jolt_set_motion_type(world, bodyId, motionType);
+      return { entityKey: payload.entityKey, motionType, updated: true };
+    }
+    case PhysicsWorkerCommand.BATCH: {
+      if (!Array.isArray(payload.commands) || payload.commands.length > 256) {
+        throw new RangeError("Physics worker batch must contain at most 256 commands.");
+      }
+      const results = [];
+      for (const entry of payload.commands) {
+        if (!entry || !entry.command || entry.command === PhysicsWorkerCommand.BATCH) {
+          throw new TypeError("Invalid nested physics worker batch command.");
+        }
+        results.push(executeCommand(entry.command, entry.payload ?? {}));
+      }
+      return { results };
+    }
     case PhysicsWorkerCommand.CHARACTER_CREATE: {
       const position = vector(payload.position, 3, "position", [0, 0, 0]);
       const radius = finiteNumber(payload.radius ?? 0.35, "radius");
