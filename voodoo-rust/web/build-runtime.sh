@@ -19,3 +19,5 @@ find target/web-runtime/wasm32-unknown-emscripten/wasm-release -maxdepth 1 -type
   -exec cp {} "$stage/" \;
 cp web/shell-runtime.html "$stage/shell.html"
 cp web/.htaccess "$stage/.htaccess"
+mkdir -p "$stage/physics-worker"
+cp -R web/physics-worker/. "$stage/physics-worker/"
