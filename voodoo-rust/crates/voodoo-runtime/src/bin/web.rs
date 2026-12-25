@@ -1143,6 +1143,14 @@ mod web {
 
         fn despawn_entity(&mut self, slot: usize) {
             if let Some(entity) = self.slot_entity(slot) {
+                if self.worker_mode {
+                    if let Some(entity_key) = self.worker_body_keys.get(&entity) {
+                        #[cfg(feature = "web-physics-worker")]
+                        physics_worker_enqueue("remove_body", &serde_json::json!({
+                            "entityKey": entity_key
+                        }));
+                    }
+                }
                 self.animations.retain(|animation| !animation.references_entity(entity));
                 self.scene.despawn_entity(entity);
             }
