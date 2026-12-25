@@ -1811,6 +1811,9 @@ mod web {
                                     transform.translation = Vec3::from_array(position);
                                     transform.rotation = Quat::from_array(rotation).normalize();
                                     state.scene.transforms.set_local(entity, transform);
+                                    // Keep the deterministic fallback at the latest worker pose so
+                                    // a worker crash does not reset bodies to their spawn positions.
+                                    state.physics.teleport_body(entity, transform.translation, transform.rotation);
                                 }
                             }
                         }
@@ -1832,6 +1835,8 @@ mod web {
                             state.fps_feet = Vec3::from_array(position);
                             state.fps_velocity = Vec3::from_array(velocity);
                             state.fps_grounded = grounded;
+                            // Keep the standby character near the active worker controller.
+                            state.physics.teleport_character(state.fps_feet);
                         }
                     }
                 }
