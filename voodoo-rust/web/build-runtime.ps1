@@ -30,6 +30,7 @@ if ($env:VOODOO_WEB_PHYSICS_WORKER -eq "1") {
     & web/build-physics-worker.ps1
     if ($LASTEXITCODE -ne 0) { throw "Dedicated Jolt physics worker build failed." }
     Copy-Item "web/physics-worker/worker.mjs" $workerStage -Force
+    Copy-Item "web/physics-worker/smoke-test.html" $workerStage -Force
     Copy-Item "web/physics-worker/jolt-physics-worker.mjs" $workerStage -Force
     Copy-Item "web/physics-worker/jolt-physics-worker.wasm" $workerStage -Force
 }
