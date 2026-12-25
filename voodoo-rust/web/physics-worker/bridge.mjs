@@ -10,6 +10,7 @@ let latestCharacterState = null;
 let pendingSetup = [];
 let pendingFrame = null;
 let pumping = false;
+let diagnosticFrameCount = 0;
 
 function updateRuntimeStatus() {
   const element = globalThis.document?.getElementById("runtime-status");
@@ -90,11 +91,31 @@ async function sendBatches(queue, includeStep = false) {
       command: PhysicsWorkerCommand.STEP,
       payload: { elapsedSeconds: frame.elapsedSeconds },
     });
+    const includesCharacterMove = commands.some((entry) =>
+      entry.command === PhysicsWorkerCommand.CHARACTER_MOVE);
     const result = await host.command(PhysicsWorkerCommand.BATCH, { commands });
+    let characterResultFound = false;
     for (const item of result?.results ?? []) {
       if (item && Array.isArray(item.position) && Array.isArray(item.velocity) &&
           typeof item.grounded === "boolean") {
         latestCharacterState = item;
+        characterResultFound = true;
+      }
+    }
+    if (includesCharacterMove) {
+      diagnosticFrameCount++;
+      if (diagnosticFrameCount === 1 || diagnosticFrameCount % 60 === 0) {
+        console.info("[RuntimePhysicsWorker] bridge_character_batch",
+          JSON.stringify({
+            frame: diagnosticFrameCount,
+            commandCount: commands.length,
+            elapsedSeconds: frame.elapsedSeconds,
+            resultIsObject: !!result && typeof result === "object",
+            resultKeys: result && typeof result === "object" ? Object.keys(result) : [],
+            resultCount: Array.isArray(result?.results) ? result.results.length : null,
+            characterResultFound,
+            character: latestCharacterState,
+          }));
       }
     }
   }
