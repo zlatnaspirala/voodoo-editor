@@ -2187,6 +2187,12 @@ mod web {
                 }));
             }
             if state.fps_character_controller {
+                if log_frame_diagnostics {
+                    log::info!(
+                        "[RuntimePhysicsWorker] character_move_queued velocity={:?} dt={:.4} batch_commands={}",
+                        state.fps_velocity, dt, commands.len() + 1
+                    );
+                }
                 commands.push(serde_json::json!({
                     "command": "character_move",
                     "payload": {
