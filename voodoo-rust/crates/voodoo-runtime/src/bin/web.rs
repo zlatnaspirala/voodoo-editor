@@ -1693,12 +1693,24 @@ mod web {
                         if state.net.local_peer_id() == Some(peer_id.as_str()) {
                             if let Some(motion) = state.remote_motion_types.remove(&entity) {
                                 state.physics.set_motion_type(entity, motion);
+                                #[cfg(feature = "web-physics-worker")]
+                                if state.worker_mode {
+                                    if let Some(key) = state.worker_body_keys.get(&entity) {
+                                        physics_worker_enqueue("set_motion_type", &serde_json::json!({"entityKey": key, "motionType": motion as u8}));
+                                    }
+                                }
                             }
                         } else if !state.remote_motion_types.contains_key(&entity) {
                             if let Some(motion) = state.physics.motion_type(entity) {
                                 state.remote_motion_types.insert(entity, motion);
                                 if motion == MotionType::Dynamic {
                                     state.physics.switch_to_kinematic(entity);
+                                    #[cfg(feature = "web-physics-worker")]
+                                    if state.worker_mode {
+                                        if let Some(key) = state.worker_body_keys.get(&entity) {
+                                            physics_worker_enqueue("set_motion_type", &serde_json::json!({"entityKey": key, "motionType": MotionType::Kinematic as u8}));
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1759,9 +1771,75 @@ mod web {
             state.net_diag_elapsed = 0.0;
         }
 
-        state.physics.step_and_sync_into(dt, &mut state.scene.transforms, &mut state.physics_collisions);
+        state.physics_collisions.clear();
+        if state.worker_mode {
+            #[cfg(feature = "web-physics-worker")]
+            if let Some(worker_state) = physics_worker_poll() {
+                if worker_state.get("state").and_then(serde_json::Value::as_str) == Some("failed") {
+                    let error = worker_state.get("error").and_then(serde_json::Value::as_str).unwrap_or("unknown worker startup/runtime error");
+                    log::error!("[RuntimePhysicsWorker] Worker failed; switching to deterministic main-thread fallback: {error}");
+                    state.worker_mode = false;
+                } else {
+                    if let Some(snapshot) = worker_state.get("snapshot").filter(|value| value.is_object()) {
+                        if let Some(transforms) = snapshot.get("transforms").and_then(serde_json::Value::as_array) {
+                            for item in transforms {
+                                let Some(key) = item.get("entityKey").and_then(serde_json::Value::as_str) else { continue };
+                                let Some(&entity) = state.worker_entity_keys.get(key) else { continue };
+                                if state.physics.motion_type(entity) != Some(MotionType::Dynamic) { continue; }
+                                let position = item.get("position").cloned().and_then(|value| serde_json::from_value::<[f32; 3]>(value).ok());
+                                let rotation = item.get("rotation").cloned().and_then(|value| serde_json::from_value::<[f32; 4]>(value).ok());
+                                if let (Some(position), Some(rotation), Some(mut transform)) =
+                                    (position, rotation, state.scene.transforms.local(entity)) {
+                                    transform.translation = Vec3::from_array(position);
+                                    transform.rotation = Quat::from_array(rotation).normalize();
+                                    state.scene.transforms.set_local(entity, transform);
+                                }
+                            }
+                        }
+                        if let Some(collisions) = snapshot.get("collisions").and_then(serde_json::Value::as_array) {
+                            for item in collisions {
+                                let Some(a) = item.get("entityA").and_then(serde_json::Value::as_str).and_then(|key| state.worker_entity_keys.get(key)).copied() else { continue };
+                                let Some(b) = item.get("entityB").and_then(serde_json::Value::as_str).and_then(|key| state.worker_entity_keys.get(key)).copied() else { continue };
+                                let impulse = item.get("impulse").and_then(serde_json::Value::as_f64).unwrap_or(0.0) as f32;
+                                state.physics_collisions.push(CollisionEvent { entity_a: a, entity_b: b, impulse });
+                            }
+                        }
+                    }
+                    if let Some(character) = worker_state.get("character") {
+                        if let (Some(position), Some(velocity), Some(grounded)) = (
+                            character.get("position").cloned().and_then(|value| serde_json::from_value::<[f32; 3]>(value).ok()),
+                            character.get("velocity").cloned().and_then(|value| serde_json::from_value::<[f32; 3]>(value).ok()),
+                            character.get("grounded").and_then(serde_json::Value::as_bool),
+                        ) {
+                            state.fps_feet = Vec3::from_array(position);
+                            state.fps_velocity = Vec3::from_array(velocity);
+                            state.fps_grounded = grounded;
+                        }
+                    }
+                }
+            }
+        }
+        if !state.worker_mode {
+            state.physics.step_and_sync_into(dt, &mut state.scene.transforms, &mut state.physics_collisions);
+        }
         state.scene.transforms.propagate();
         let has_collisions = !state.physics_collisions.is_empty();
+        #[cfg(feature = "web-physics-worker")]
+        if state.worker_mode {
+            for packet in &incoming_net {
+                if let ReplicationPacket::ApplyImpulseRpc { entity_slot, impulse } = packet {
+                    let slot = *entity_slot as usize;
+                    if slot < state.scene.transforms.len() {
+                        let entity = state.scene.transforms.entity_at_slot(slot);
+                        if let Some(key) = state.worker_body_keys.get(&entity) {
+                            physics_worker_enqueue("apply_impulse", &serde_json::json!({
+                                "entityKey": key, "impulse": impulse
+                            }));
+                        }
+                    }
+                }
+            }
+        }
         {
             let (scene, physics, renderer, rhi) = (&mut state.scene, &mut state.physics, &mut state.renderer, &mut state.rhi);
             voodoo_runtime::apply_replication_packets(scene, physics, &incoming_net, |material_id, base_color, metallic, roughness, emissive| {
@@ -1783,6 +1861,8 @@ mod web {
                 cinematic_paths: &state.cinematic_paths,
                 cinematic_playback: &mut state.cinematic_playback,
                 active_script_entity: None,
+                worker_mode: state.worker_mode,
+                worker_body_keys: &state.worker_body_keys,
                 dt,
             };
             execute_main_script_frame(
@@ -1892,10 +1972,12 @@ mod web {
                 } else {
                     state.fps_velocity.y -= 21.0 * dt;
                 }
-                if let Some(character) = state.physics.move_character(state.fps_velocity, dt) {
-                    state.fps_feet = character.position;
-                    state.fps_velocity = character.velocity;
-                    state.fps_grounded = character.grounded;
+                if !state.worker_mode {
+                    if let Some(character) = state.physics.move_character(state.fps_velocity, dt) {
+                        state.fps_feet = character.position;
+                        state.fps_velocity = character.velocity;
+                        state.fps_grounded = character.grounded;
+                    }
                 }
             } else {
                 if state.fps_grounded && state.keys[7] {
@@ -1967,6 +2049,35 @@ mod web {
             state.scene.camera.forward = (pose.look_at - pose.position).normalize_or_zero();
             state.scene.camera.fov_y_rad = pose.fov_deg.to_radians();
         }
+        #[cfg(feature = "web-physics-worker")]
+        if state.worker_mode {
+            let mut commands = Vec::with_capacity(state.worker_body_keys.len() + 1);
+            for (entity, key) in &state.worker_body_keys {
+                if state.physics.motion_type(*entity) != Some(MotionType::Kinematic) { continue; }
+                let Some(world) = state.scene.transforms.world(*entity) else { continue };
+                let (_, rotation, position) = world.to_scale_rotation_translation();
+                commands.push(serde_json::json!({
+                    "command": "set_kinematic_target",
+                    "payload": {
+                        "entityKey": key,
+                        "position": position.to_array(),
+                        "rotation": rotation.normalize().to_array(),
+                        "elapsedSeconds": dt
+                    }
+                }));
+            }
+            if state.fps_character_controller {
+                commands.push(serde_json::json!({
+                    "command": "character_move",
+                    "payload": {
+                        "velocity": state.fps_velocity.to_array(),
+                        "elapsedSeconds": dt
+                    }
+                }));
+            }
+            physics_worker_enqueue_frame(&commands, dt);
+        }
+
         let surface_view = match state.rhi.acquire_surface_view() {
             Ok(view) => view,
             Err(error) => {
