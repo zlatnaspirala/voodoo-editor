@@ -122,6 +122,47 @@
         if (bridgeCollisions === 0) throw new Error("Runtime bridge returned no collision events.");
         write("PASS: batched runtime bridge settled body at Y=" + bridgeBox.position[1].toFixed(3));
         write("PASS: runtime bridge returned " + bridgeCollisions + " collision event(s)");
+
+        bridge.enqueue("character_create", {
+          position: [0, 0, 0], radius: 0.35, halfHeight: 0.55,
+        });
+        bridge.enqueueFrame([{
+          command: "character_move",
+          payload: { velocity: [0, 0, 0], elapsedSeconds: 1 / 60 },
+        }], 1 / 60);
+        await delay(100);
+        const characterState = JSON.parse(bridge.takeState()).character;
+        if (!characterState || !Array.isArray(characterState.position)) {
+          throw new Error("Runtime bridge did not return the character-controller state.");
+        }
+        write("PASS: worker character create/move returned resolved state");
+        bridge.enqueue("character_destroy", {});
+
+        bridge.enqueue("set_motion_type", {
+          entityKey: "bridge:falling-box", motionType: 1,
+        });
+        bridge.enqueue("set_kinematic_target", {
+          entityKey: "bridge:falling-box",
+          position: [1, 2, 0],
+          rotation: [0, 0, 0, 1],
+          elapsedSeconds: 1 / 60,
+        });
+        bridge.enqueue("set_motion_type", {
+          entityKey: "bridge:falling-box", motionType: 2,
+        });
+        bridge.enqueue("apply_impulse", {
+          entityKey: "bridge:falling-box", impulse: [0, 1, 0],
+        });
+        bridge.enqueue("remove_body", { entityKey: "bridge:falling-box" });
+        bridge.enqueueFrame([], 1 / 60);
+        await delay(150);
+        const cleanupState = JSON.parse(bridge.takeState());
+        if (cleanupState.state === "failed") throw new Error(cleanupState.error);
+        if (cleanupState.snapshot?.transforms?.some((item) => item.entityKey === "bridge:falling-box")) {
+          throw new Error("Runtime bridge did not remove the worker body.");
+        }
+        write("PASS: kinematic targets, motion changes, impulses, and body removal");
+
         await bridge.shutdown();
         write("PASS: runtime bridge shutdown completed");
       } catch (error) {
