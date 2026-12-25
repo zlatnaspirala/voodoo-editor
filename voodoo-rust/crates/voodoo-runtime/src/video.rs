@@ -107,9 +107,14 @@ impl VideoSourceRegistry {
         true
     }
 
-    /// Returns a frame only when its sequence has not already been consumed by this caller.
-    /// The frame remains cached so multiple consumers can maintain their own cursors in a
-    /// future multi-consumer API; this initial registry exposes one renderer upload cursor.
+    /// Borrows the latest published frame without consuming it. Each material/texture
+    /// consumer tracks its own uploaded sequence, so one consumer cannot starve another.
+    pub fn latest_frame(&self, id: VideoSourceId) -> Option<&VideoFrame> {
+        self.sources.get(&id)?.latest_frame.as_ref()
+    }
+
+    /// Legacy single-consumer helper. New renderer integrations should use latest_frame()
+    /// and keep a per-consumer sequence cursor instead.
     pub fn take_latest_frame(&mut self, id: VideoSourceId) -> Option<VideoFrame> {
         let source = self.sources.get_mut(&id)?;
         let frame = source.latest_frame.as_ref()?;
@@ -158,8 +163,14 @@ mod tests {
         assert!(registry.publish_frame(id, VideoFrame {
             width: 1, height: 1, rgba8: vec![1, 2, 3, 4], sequence: 1,
         }));
+        // Multiple independent consumers can observe the same frame without consuming it.
+        let first_consumer_sequence = registry.latest_frame(id).unwrap().sequence;
+        let second_consumer_sequence = registry.latest_frame(id).unwrap().sequence;
+        assert_eq!(first_consumer_sequence, 1);
+        assert_eq!(second_consumer_sequence, 1);
         assert!(registry.take_latest_frame(id).is_some());
         assert!(registry.take_latest_frame(id).is_none());
+        assert_eq!(registry.latest_frame(id).unwrap().sequence, 1);
         assert!(!registry.publish_frame(id, VideoFrame {
             width: 1, height: 1, rgba8: vec![5, 6, 7, 8], sequence: 1,
         }));
