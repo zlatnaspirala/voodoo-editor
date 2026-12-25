@@ -10,7 +10,7 @@ function Initialize-VoodooEmscriptenEnvironment {
     }
 
     $resolved = (Resolve-Path $configuredPath -ErrorAction Stop).Path
-    $compilerNames = @("emcc.exe", "emcc.bat", "emcc", "emcc.py")
+    $compilerNames = @("emcc.exe", "emcc.bat", "emcc")
     $hasCompiler = $false
     foreach ($name in $compilerNames) {
         if (Test-Path (Join-Path $resolved $name) -PathType Leaf) {
