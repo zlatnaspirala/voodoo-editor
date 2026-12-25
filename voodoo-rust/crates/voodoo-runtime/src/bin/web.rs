@@ -38,6 +38,8 @@ mod web {
         );
         fn emscripten_get_now() -> f64;
         fn emscripten_console_log(message: *const c_char);
+        fn emscripten_run_script(script: *const c_char);
+        fn emscripten_run_script_string(script: *const c_char) -> *const c_char;
         fn emscripten_set_mousemove_callback_on_thread(
             target: *const c_char,
             user_data: *mut c_void,
@@ -420,7 +422,7 @@ mod web {
     fn load_project(
         rhi: &mut dyn RhiDevice,
         renderer: &mut VoodooRenderer,
-    ) -> Result<(Scene, u8, CompiledProgram, HashMap<EntityId, CompiledProgram>, PhysicsWorld, SoftBodyRuntimeSystem, OrbitCameraController, Vec<RuntimeAnimation>, Vec<SavedCinematicPath>, Vec<(u32, u32, f32)>), String> {
+    ) -> Result<(Scene, u8, CompiledProgram, HashMap<EntityId, CompiledProgram>, PhysicsWorld, SoftBodyRuntimeSystem, OrbitCameraController, Vec<RuntimeAnimation>, Vec<SavedCinematicPath>, Vec<(u32, u32, f32)>, Vec<(EntityId, String, serde_json::Value)>), String> {
         let json = std::fs::read_to_string(PROJECT_PATH)
             .map_err(|error| format!("Could not read packaged project {PROJECT_PATH}: {error}"))?;
         let doc = SavedProjectFile::from_json(&json)?;
@@ -605,6 +607,7 @@ mod web {
         // Emscripten uses the deterministic fallback backend, never native Jolt.
         let mut physics = PhysicsWorld::new(Vec3::new(0.0, -9.81, 0.0));
         let mut registered_bodies = 0usize;
+        let mut worker_bodies: Vec<(EntityId, String, serde_json::Value)> = Vec::new();
         for (saved, entity) in doc.entities.iter().zip(saved_entity_ids.iter().copied()) {
             let Some(saved_physics) = saved.physics.as_ref() else { continue };
             let Some(world_matrix) = scene.transforms.world(entity) else { continue };
@@ -635,7 +638,49 @@ mod web {
                 kind => { log::warn!("[RuntimePhysics] Unsupported saved collider shape {kind} on '{}'; using cube guard", saved.name); BodyShape::Box { half_extents: Vec3::splat(0.75) } }
             };
             let motion = match saved_physics.motion { 0 => MotionType::Static, 1 => MotionType::Kinematic, _ => MotionType::Dynamic };
-            physics.add_body(entity, transform, BodyDesc { shape, motion, mass: saved_physics.mass.max(0.001), restitution: saved_physics.restitution.clamp(0.0, 1.0) });
+            physics.add_body(entity, transform, BodyDesc { shape: shape.clone(), motion, mass: saved_physics.mass.max(0.001), restitution: saved_physics.restitution.clamp(0.0, 1.0) });
+            #[cfg(feature = "web-physics-worker")]
+            {
+                let entity_key = format!("scene-entity-{}", scene.transforms.slot_of(entity).unwrap_or(0));
+                let scaled_shape = voodoo_runtime::physics::scaled_body_shape(&shape, world_scale);
+                let shape_payload = match scaled_shape {
+                    BodyShape::Box { half_extents } => serde_json::json!({
+                        "type": "box", "halfExtents": half_extents.to_array()
+                    }),
+                    BodyShape::Sphere { radius } => serde_json::json!({
+                        "type": "sphere", "radius": radius
+                    }),
+                    BodyShape::ConvexHull { points, max_convex_radius } => serde_json::json!({
+                        "type": "convex_hull", "points": points, "maxConvexRadius": max_convex_radius
+                    }),
+                    BodyShape::TriangleMesh { vertices, indices } => serde_json::json!({
+                        "type": "triangle_mesh", "vertices": vertices, "indices": indices
+                    }),
+                    BodyShape::Plane { half_extents } => {
+                        let hx = half_extents.x;
+                        let hz = half_extents.y;
+                        serde_json::json!({
+                            "type": "triangle_mesh",
+                            "vertices": [[-hx,0.0,-hz],[hx,0.0,-hz],[hx,0.0,hz],[-hx,0.0,hz]],
+                            "indices": [0,2,1,0,3,2]
+                        })
+                    }
+                };
+                let worker_motion = if matches!(shape, BodyShape::Plane { .. } | BodyShape::TriangleMesh { .. }) {
+                    MotionType::Static
+                } else { motion };
+                let payload = serde_json::json!({
+                    "entityKey": entity_key,
+                    "shape": shape_payload,
+                    "motionType": worker_motion as u8,
+                    "mass": saved_physics.mass.max(0.001),
+                    "transform": {
+                        "position": world_translation.to_array(),
+                        "rotation": world_rotation.to_array()
+                    }
+                });
+                worker_bodies.push((entity, entity_key, payload));
+            }
             registered_bodies += 1;
         }
         let capabilities = physics.capabilities();
@@ -695,7 +740,7 @@ mod web {
             })
             .collect();
         log::info!("[RuntimeNet] Restored {} entity replication configuration(s)", network_settings.len());
-        Ok((scene, doc.camera_mode, script, entity_sub_scripts, physics, soft_bodies, orbit, runtime_animations, cinematic_paths, network_settings))
+        Ok((scene, doc.camera_mode, script, entity_sub_scripts, physics, soft_bodies, orbit, runtime_animations, cinematic_paths, network_settings, worker_bodies))
     }
 
     struct RuntimeScriptHost<'a> {
@@ -1247,6 +1292,60 @@ mod web {
                 light.intensity = intensity.max(0.0);
             }
         }
+    }
+
+
+    #[cfg(feature = "web-physics-worker")]
+    fn physics_worker_eval(script: &str) {
+        let Ok(script) = CString::new(script) else {
+            log::error!("[RuntimePhysicsWorker] JavaScript bridge call contained an invalid NUL byte");
+            return;
+        };
+        unsafe { emscripten_run_script(script.as_ptr()); }
+    }
+
+    #[cfg(feature = "web-physics-worker")]
+    fn physics_worker_start() {
+        physics_worker_eval(
+            "globalThis.VoodooPhysicsWorkerBridgePromise?.then(bridge => bridge.start({workerUrl:'./physics-worker/worker.mjs',gravity:[0,-9.81,0]})).catch(error => console.error('[RuntimePhysicsWorker]', error));"
+        );
+    }
+
+    #[cfg(feature = "web-physics-worker")]
+    fn physics_worker_enqueue(command: &str, payload: &serde_json::Value) {
+        let command = match serde_json::to_string(command) {
+            Ok(value) => value,
+            Err(error) => { log::error!("[RuntimePhysicsWorker] Could not encode command: {error}"); return; }
+        };
+        let payload = match serde_json::to_string(payload) {
+            Ok(value) => value,
+            Err(error) => { log::error!("[RuntimePhysicsWorker] Could not encode command payload: {error}"); return; }
+        };
+        physics_worker_eval(&format!(
+            "globalThis.VoodooPhysicsWorkerBridgePromise?.then(bridge => bridge.enqueue({command},{payload})).catch(error => console.error('[RuntimePhysicsWorker]', error));"
+        ));
+    }
+
+    #[cfg(feature = "web-physics-worker")]
+    fn physics_worker_enqueue_frame(commands: &[serde_json::Value], elapsed_seconds: f32) {
+        let commands = match serde_json::to_string(commands) {
+            Ok(value) => value,
+            Err(error) => { log::error!("[RuntimePhysicsWorker] Could not encode frame batch: {error}"); return; }
+        };
+        physics_worker_eval(&format!(
+            "globalThis.VoodooPhysicsWorkerBridgePromise?.then(bridge => bridge.enqueueFrame({commands},{elapsed_seconds})).catch(error => console.error('[RuntimePhysicsWorker]', error));"
+        ));
+    }
+
+    #[cfg(feature = "web-physics-worker")]
+    fn physics_worker_poll() -> Option<serde_json::Value> {
+        let script = CString::new(
+            "globalThis.VoodooPhysicsWorkerBridge?.takeState?.() || JSON.stringify({state:globalThis.VoodooPhysicsWorkerBridgeLoadError?'failed':'loading',error:globalThis.VoodooPhysicsWorkerBridgeLoadError||''})"
+        ).ok()?;
+        let pointer = unsafe { emscripten_run_script_string(script.as_ptr()) };
+        if pointer.is_null() { return None; }
+        let text = unsafe { CStr::from_ptr(pointer) }.to_string_lossy();
+        serde_json::from_str(&text).ok()
     }
 
     extern "C" fn runtime_mouse_move(
