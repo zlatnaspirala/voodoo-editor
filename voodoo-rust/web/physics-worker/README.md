@@ -36,7 +36,7 @@ A successful worker build produces:
 - `web/physics-worker/jolt-physics-worker.mjs` (generated Emscripten module)
 - `web/physics-worker/jolt-physics-worker.wasm` (Jolt WebAssembly binary)
 
-The generated module and WASM are build outputs and should not be committed.
+The generated module and WASM are build outputs and should not be committed. When packaged, open `packages/web/physics-worker/smoke-test.html` through the same local HTTP server as the runtime to exercise worker startup, a falling dynamic box, transform snapshots, collision events, and shutdown before runtime integration.
 
 ## Worker ownership and command payloads
 
