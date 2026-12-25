@@ -185,16 +185,21 @@ pub fn validate_lowered_operations(
                                 let source = action_nodes.get(&reference.action_id).and_then(|aliases| aliases.get("entity"));
                                 let source_node_id = source.and_then(|value| value.split_once('|')).map(|(id, _)| id);
                                 let source_pin_name = source.and_then(|value| value.split_once('|')).map(|(_, pin)| pin);
-                                let source_pin = source_node_id
+                                let source_pin_type = source_node_id
                                     .and_then(|id| all_nodes.get(id))
-                                    .and_then(|(_, source_node)| resolve_script_node_id(&source_node.node_id).map(|kind| (source_node, kind)))
-                                    .and_then(|(source_node, kind)| {
+                                    .and_then(|(_, source_node)| resolve_script_node_id(&source_node.node_id))
+                                    .and_then(|kind| {
                                         let (_, _, source_outputs) = script_node_spec(kind);
-                                        source_pin_name.and_then(|name| source_outputs.iter().find(|pin| pin.name == name && pin.dir == PinDir::Output)).map(|source_pin| (source_node, source_pin))
+                                        source_pin_name.and_then(|name| {
+                                            source_outputs
+                                                .iter()
+                                                .find(|pin| pin.name == name && pin.dir == PinDir::Output)
+                                                .map(|source_pin| source_pin.ty.clone())
+                                        })
                                     });
-                                match source_pin {
+                                match source_pin_type {
                                     None => report.push(issue("unknown_output_pin", format!("Action '{}' does not expose the referenced entity output.", reference.action_id), Some(&operation.action_id), Some(&node.id), Some(name))),
-                                    Some((_, source_pin)) if source_pin.ty != pin.ty => report.push(issue("pin_type_mismatch", format!("Output '{}' is {:?}, but input '{name}' expects {:?}.", reference.output_pin, source_pin.ty, pin.ty), Some(&operation.action_id), Some(&node.id), Some(name))),
+                                    Some(source_type) if source_type != pin.ty => report.push(issue("pin_type_mismatch", format!("Output '{}' is {:?}, but input '{name}' expects {:?}.", reference.output_pin, source_type, pin.ty), Some(&operation.action_id), Some(&node.id), Some(name))),
                                     Some(_) if reference.output_pin != "slot" => report.push(issue("unknown_output_pin", format!("Output pin '{}' is not exported by action '{}'.", reference.output_pin, reference.action_id), Some(&operation.action_id), Some(&node.id), Some(name))),
                                     Some(_) => {}
                                 }
