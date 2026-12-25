@@ -4,7 +4,7 @@
 //! operations against the engine-owned VM catalog and emits a typed lowering plan;
 //! it does not call an AI provider or mutate an editor graph.
 
-use crate::ai_catalog::{CatalogSelection, resolve_script_node_id};
+use crate::ai_catalog::CatalogSelection;
 use crate::script_compiler::ScriptNodeKind;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -359,7 +359,7 @@ fn invalid(action: &AbstractAction, argument: &str, expected: &str) -> Operation
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ai_catalog::select_script_ai_nodes;
+    use crate::ai_catalog::{resolve_script_node_id, select_script_ai_nodes};
 
     fn action(id: &str, operation: &str) -> AbstractAction {
         AbstractAction {
