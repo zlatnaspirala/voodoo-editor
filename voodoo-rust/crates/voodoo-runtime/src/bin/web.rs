@@ -1938,6 +1938,7 @@ mod web {
         {
             let mut host = RuntimeScriptHost {
                 scene: &mut state.scene,
+                physics: &mut state.physics,
                 renderer: &mut state.renderer,
                 rhi: &mut state.rhi,
                 net: &mut state.net,
