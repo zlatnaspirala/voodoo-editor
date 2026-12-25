@@ -10,6 +10,7 @@ const FIXED_DT = 1 / 60;
 const MAX_SUBSTEPS = 4;
 const MAX_BODIES = 4096;
 const MAX_COLLISIONS = 4096;
+const MAX_CHARACTER_CONTACTS = 256;
 const MAX_GEOMETRY_VERTICES = 1_000_000;
 const MAX_GEOMETRY_INDICES = 3_000_000;
 
@@ -209,7 +210,22 @@ function readSnapshot() {
   } finally {
     moduleInstance._free(collisionPointer);
   }
-  return { transforms, collisions };
+  const characterContactPointer = moduleInstance._malloc(MAX_CHARACTER_CONTACTS * 4);
+  if (!characterContactPointer) throw new Error("Jolt character contact buffer allocation failed.");
+  const characterContacts = [];
+  try {
+    const count = moduleInstance._voodoo_jolt_poll_character_contacts(
+      world, characterContactPointer, MAX_CHARACTER_CONTACTS,
+    );
+    const view = new DataView(moduleInstance.HEAPU8.buffer);
+    for (let i = 0; i < count; i++) {
+      const entityKey = entityByBody.get(view.getUint32(characterContactPointer + i * 4, true));
+      if (entityKey && !characterContacts.includes(entityKey)) characterContacts.push(entityKey);
+    }
+  } finally {
+    moduleInstance._free(characterContactPointer);
+  }
+  return { transforms, collisions, characterContacts };
 }
 
 function commandResult(requestId, result) {
