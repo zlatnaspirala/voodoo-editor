@@ -28,7 +28,7 @@ archive is not under `JOLT_PHYSICS_DIR/Build/WASM_Distribution`.
 To package the worker artifacts as part of the HTML5 runtime build, set
 `VOODOO_WEB_JOLT=1` and `VOODOO_WEB_PHYSICS_WORKER=1` before running
 `web/build-runtime.ps1` or `web/build-runtime.sh`. Worker packaging requires
-the Jolt-enabled build and does not activate the worker in the runtime.
+the Jolt-enabled build and enables the worker backend in the standalone runtime.
 
 A successful worker build produces:
 
@@ -77,6 +77,7 @@ Other commands use `entityKey` plus their corresponding vectors:
 - `remove_body`: `{ entityKey }`
 - `set_kinematic_target`: `{ entityKey, position, rotation, elapsedSeconds }`
 - `apply_impulse`: `{ entityKey, impulse }`
+- `set_motion_type`: `{ entityKey, motionType }`
 - `character_create`: `{ position, radius, halfHeight }`
 - `character_teleport`: `{ position }`
 - `character_move`: `{ velocity, elapsedSeconds }`
@@ -84,8 +85,10 @@ Other commands use `entityKey` plus their corresponding vectors:
 - `step`: `{ elapsedSeconds }`
 
 The worker uses a 1/60 second fixed timestep and at most four substeps per
-request. Step replies are accompanied by a batched snapshot of body transforms
-and collision events.
+request. The `batch` command preserves operation order and accepts at most 256
+subcommands; frame batches place kinematic targets and character movement
+before the step. Step replies are accompanied by a batched snapshot of body
+transforms and collision events.
 
 ## Runtime integration (Stage 4)
 
@@ -102,6 +105,7 @@ the existing Visual Script 'OnCollision' dispatch. Impulses and body motion
 changes are forwarded to the worker. Worker startup/runtime failure is logged
 and switches simulation back to the deterministic fallback.
 
-Protocol tests and a worker-enabled Emscripten compile-check run in CI. The
-real-browser acceptance gates in 'docs/html5-physics-worker.md' remain
-mandatory before describing the feature as production-verified.
+CI runs protocol/host tests, compiles the worker-enabled Emscripten runtime,
+and runs the direct-host and batched-bridge smoke test in headless Chromium.
+The full packaged-scene acceptance gates in 'docs/html5-physics-worker.md'
+remain mandatory before describing the feature as production-verified.
