@@ -12,6 +12,7 @@ use std::net::IpAddr;
 #[derive(Debug, Clone)]
 pub enum NetworkEvent {
     Connected { peer_id: String },
+    PeerJoined { peer_id: String },
     Packet { peer_id: String, packet: ReplicationPacket },
     ObjectOwner { entity_slot: u32, peer_id: String },
     ObjectOwnerReleased { entity_slot: u32, peer_id: String },
@@ -109,6 +110,7 @@ pub struct NetworkSession {
     local_peer_id: Option<String>,
     entity_owners: HashMap<u32, String>,
     requested_ownership: std::collections::HashSet<u32>,
+    requested_transfers: std::collections::HashSet<u32>,
     next_spawn_request_id: u64,
     outbox: Vec<ReplicationPacket>,
     #[cfg(target_os = "emscripten")]
@@ -221,6 +223,7 @@ impl NetworkSession {
             local_peer_id: None,
             entity_owners: HashMap::new(),
             requested_ownership: std::collections::HashSet::new(),
+            requested_transfers: std::collections::HashSet::new(),
             next_spawn_request_id: 1,
             outbox: Vec::new(),
             #[cfg(target_os = "emscripten")]
@@ -253,6 +256,25 @@ impl NetworkSession {
             unsafe { voodoo_rtc_send_signal(json.as_ptr(), json.len() as u32); }
         }
     }
+    /// Request a cooperative authority handoff after the local character contacts a remote-owned body.
+    pub fn request_ownership_transfer(&mut self, slot: u32) {
+        if !self.is_connected()
+            || self.owns_entity(slot)
+            || !self.requested_transfers.insert(slot)
+        {
+            return;
+        }
+        log::info!("[RuntimeNet] Requesting physics ownership transfer: entity_slot={slot}");
+        if let Ok(json) = serde_json::to_string(&SignalMessage::RequestObjectTransfer { entity_slot: slot }) {
+            #[cfg(not(target_os = "emscripten"))]
+            if let Some(tx) = &self.native_outbound {
+                let _ = tx.try_send(json);
+            }
+            #[cfg(target_os = "emscripten")]
+            unsafe { voodoo_rtc_send_signal(json.as_ptr(), json.len() as u32); }
+        }
+    }
+
     /// Ask the signaling server to allocate a stable network ID and spawn a prefab
     /// for every peer in the current room. The request ID only correlates the response.
     pub fn request_spawn(
@@ -308,9 +330,10 @@ impl NetworkSession {
         for event in &events {
             match event {
                 NetworkEvent::Connected { peer_id } => self.local_peer_id = Some(peer_id.clone()),
-                NetworkEvent::ObjectOwner { entity_slot, peer_id } => { self.entity_owners.insert(*entity_slot, peer_id.clone()); self.requested_ownership.remove(entity_slot); }
-                NetworkEvent::ObjectOwnerReleased { entity_slot, peer_id } => { if self.entity_owners.get(entity_slot).is_some_and(|owner| owner == peer_id) { self.entity_owners.remove(entity_slot); } self.requested_ownership.remove(entity_slot); }
-                NetworkEvent::Packet { .. }
+                NetworkEvent::ObjectOwner { entity_slot, peer_id } => { self.entity_owners.insert(*entity_slot, peer_id.clone()); self.requested_ownership.remove(entity_slot); self.requested_transfers.remove(entity_slot); }
+                NetworkEvent::ObjectOwnerReleased { entity_slot, peer_id } => { if self.entity_owners.get(entity_slot).is_some_and(|owner| owner == peer_id) { self.entity_owners.remove(entity_slot); } self.requested_ownership.remove(entity_slot); self.requested_transfers.remove(entity_slot); }
+                NetworkEvent::PeerJoined { .. }
+                | NetworkEvent::Packet { .. }
                 | NetworkEvent::EntitySpawned { .. }
                 | NetworkEvent::EntityDespawned { .. }
                 | NetworkEvent::SpawnRejected { .. } => {}
@@ -324,6 +347,7 @@ impl NetworkSession {
         match message {
             SignalMessage::Welcome { peer_id, .. } => self.inbox.push(NetworkEvent::Connected { peer_id }),
             SignalMessage::MatchFound { peer_id, .. } => self.inbox.push(NetworkEvent::Connected { peer_id }),
+            SignalMessage::PeerJoined { peer_id } => self.inbox.push(NetworkEvent::PeerJoined { peer_id }),
             SignalMessage::PeerPacket { peer_id, packet } => self.inbox.push(NetworkEvent::Packet { peer_id, packet }),
             SignalMessage::Packet { packet } => self.inbox.push(NetworkEvent::Packet { peer_id: String::new(), packet }),
             SignalMessage::ObjectOwner { entity_slot, peer_id } => self.inbox.push(NetworkEvent::ObjectOwner { entity_slot, peer_id }),
@@ -404,6 +428,17 @@ impl NetworkSession {
 
     pub fn tracked_slots(&self) -> Vec<(u32, NetEmitMask)> {
         self.tracked.iter().map(|(&s, t)| (s, t.mask)).collect()
+    }
+
+    /// Re-send a full current state for every locally-owned tracked entity.
+    /// Called when a peer joins so late joiners do not wait for the next transform change.
+    pub fn force_emit_owned_snapshots(&mut self) {
+        for (&slot, track) in &mut self.tracked {
+            if self.entity_owners.get(&slot) == self.local_peer_id.as_ref() {
+                track.initialized = false;
+                track.accum_dt = 0.0;
+            }
+        }
     }
 
     /// Emits dirty packets according to the object's `NetEmitMask` and target Hz rate.
@@ -721,9 +756,12 @@ fn spawn_native_socket(
                                 peers.store(current.len(), Ordering::Relaxed);
                                 connected.store(true, Ordering::Release);
                             }
-                            crate::protocol::SignalMessage::PeerJoined { .. } => {
-                                log::info!("A peer joined the signaling room");
+                            crate::protocol::SignalMessage::PeerJoined { peer_id } => {
+                                log::info!("Peer joined the signaling room: {peer_id}");
                                 peers.fetch_add(1, Ordering::Relaxed);
+                                if let Ok(mut queue) = inbox.lock() {
+                                    queue.push_back(NetworkEvent::PeerJoined { peer_id });
+                                }
                             }
                             crate::protocol::SignalMessage::PeerLeft { .. } => {
                                 log::info!("A peer left the signaling room");
@@ -804,6 +842,7 @@ impl NetworkSession {
         self.local_peer_id = None;
         self.entity_owners.clear();
         self.requested_ownership.clear();
+        self.requested_transfers.clear();
         #[cfg(target_os = "emscripten")]
         if let (Ok(url), Ok(q), Ok(r)) = (
             std::ffi::CString::new(server_url),
@@ -848,6 +887,7 @@ impl NetworkSession {
         self.local_peer_id = None;
         self.entity_owners.clear();
         self.requested_ownership.clear();
+        self.requested_transfers.clear();
         log::info!("[RuntimeNet] Disconnect requested");
         #[cfg(target_os = "emscripten")]
         unsafe { voodoo_rtc_disconnect(); }
@@ -865,6 +905,7 @@ impl NetTransport for NetworkSession {
         self.local_peer_id = None;
         self.entity_owners.clear();
         self.requested_ownership.clear();
+        self.requested_transfers.clear();
         #[cfg(target_os = "emscripten")]
         if let (Ok(u), Ok(r)) = (
             std::ffi::CString::new(signaling_url),

@@ -1278,6 +1278,18 @@ fn frame(s:&mut RuntimeState,dt:f32){
       log::warn!("[RuntimeNet] Ignored packet from non-owner peer={peer_id} entity_slot={slot}");
       continue;
      }
+     // The server relays packets to their sender too.
+     // Never apply our own authoritative transforms back onto locally simulated bodies.
+     if state.net.owns_entity(slot)
+         && matches!(
+             &packet,
+             ReplicationPacket::TransformSnapshot { .. }
+                 | ReplicationPacket::PositionSync { .. }
+                 | ReplicationPacket::RotationSync { .. }
+         )
+     {
+         continue;
+     }
      incoming_net.push(packet);
     }
     NetworkEvent::ObjectOwner { entity_slot, peer_id } => {
@@ -1306,6 +1318,10 @@ fn frame(s:&mut RuntimeState,dt:f32){
     }
     NetworkEvent::SpawnRejected { request_id, reason } => {
      log::warn!("[RuntimeNet] Entity spawn rejected: request_id={request_id}, reason={reason}");
+    }
+    NetworkEvent::PeerJoined { peer_id } => {
+     log::info!("[RuntimeNet] Peer joined '{}'; sending current authoritative scene snapshot", peer_id);
+     s.net.force_emit_owned_snapshots();
     }
     NetworkEvent::ObjectOwnerReleased { .. } | NetworkEvent::Connected { .. } => {}
    }

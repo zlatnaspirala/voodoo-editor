@@ -7,7 +7,6 @@
 mod web {
     use std::collections::{BTreeSet, HashMap, HashSet};
     use std::ffi::{CStr, CString, c_char, c_int, c_void};
-    use std::sync::atomic::{AtomicBool, Ordering};
 
     use glam::{EulerRot, Mat4, Quat, Vec3};
     use voodoo_core::{EntityId, ProjectionMode, Scene, Transform};
@@ -38,6 +37,8 @@ mod web {
         );
         fn emscripten_get_now() -> f64;
         fn emscripten_console_log(message: *const c_char);
+        fn emscripten_run_script(script: *const c_char);
+        fn emscripten_run_script_string(script: *const c_char) -> *const c_char;
         fn emscripten_set_mousemove_callback_on_thread(
             target: *const c_char,
             user_data: *mut c_void,
@@ -136,18 +137,32 @@ mod web {
     struct RuntimeKeyboardEvent {
         timestamp: f64,
         location: u32,
-        ctrl_key: c_int,
-        shift_key: c_int,
-        alt_key: c_int,
-        meta_key: c_int,
-        repeat: c_int,
-        key: [c_char; 32],
-        code: [c_char; 32],
-        char_value: [c_char; 32],
+        // Emscripten declares these modifier flags as C bool (1 byte).
+        ctrl_key: u8,
+        shift_key: u8,
+        alt_key: u8,
+        meta_key: u8,
+        repeat: u8,
         char_code: u32,
         key_code: u32,
         which: u32,
+        key: [c_char; 32],
+        code: [c_char; 32],
+        char_value: [c_char; 32],
+        locale: [c_char; 32],
     }
+
+    // Keep this FFI declaration synchronized with Emscripten 6.x html5.h.
+    const _: () = {
+        assert!(std::mem::offset_of!(RuntimeKeyboardEvent, location) == 8);
+        assert!(std::mem::offset_of!(RuntimeKeyboardEvent, ctrl_key) == 12);
+        assert!(std::mem::offset_of!(RuntimeKeyboardEvent, char_code) == 20);
+        assert!(std::mem::offset_of!(RuntimeKeyboardEvent, key) == 32);
+        assert!(std::mem::offset_of!(RuntimeKeyboardEvent, code) == 64);
+        assert!(std::mem::offset_of!(RuntimeKeyboardEvent, char_value) == 96);
+        assert!(std::mem::offset_of!(RuntimeKeyboardEvent, locale) == 128);
+        assert!(std::mem::size_of::<RuntimeKeyboardEvent>() == 160);
+    };
 
     struct WebConsoleLogger;
 
@@ -420,7 +435,7 @@ mod web {
     fn load_project(
         rhi: &mut dyn RhiDevice,
         renderer: &mut VoodooRenderer,
-    ) -> Result<(Scene, u8, CompiledProgram, HashMap<EntityId, CompiledProgram>, PhysicsWorld, SoftBodyRuntimeSystem, OrbitCameraController, Vec<RuntimeAnimation>, Vec<SavedCinematicPath>, Vec<(u32, u32, f32)>), String> {
+    ) -> Result<(Scene, u8, CompiledProgram, HashMap<EntityId, CompiledProgram>, PhysicsWorld, SoftBodyRuntimeSystem, OrbitCameraController, Vec<RuntimeAnimation>, Vec<SavedCinematicPath>, Vec<(u32, u32, f32)>, Vec<(EntityId, String, serde_json::Value)>), String> {
         let json = std::fs::read_to_string(PROJECT_PATH)
             .map_err(|error| format!("Could not read packaged project {PROJECT_PATH}: {error}"))?;
         let doc = SavedProjectFile::from_json(&json)?;
@@ -605,6 +620,7 @@ mod web {
         // Emscripten uses the deterministic fallback backend, never native Jolt.
         let mut physics = PhysicsWorld::new(Vec3::new(0.0, -9.81, 0.0));
         let mut registered_bodies = 0usize;
+        let mut worker_bodies: Vec<(EntityId, String, serde_json::Value)> = Vec::new();
         for (saved, entity) in doc.entities.iter().zip(saved_entity_ids.iter().copied()) {
             let Some(saved_physics) = saved.physics.as_ref() else { continue };
             let Some(world_matrix) = scene.transforms.world(entity) else { continue };
@@ -635,10 +651,34 @@ mod web {
                 kind => { log::warn!("[RuntimePhysics] Unsupported saved collider shape {kind} on '{}'; using cube guard", saved.name); BodyShape::Box { half_extents: Vec3::splat(0.75) } }
             };
             let motion = match saved_physics.motion { 0 => MotionType::Static, 1 => MotionType::Kinematic, _ => MotionType::Dynamic };
-            physics.add_body(entity, transform, BodyDesc { shape, motion, mass: saved_physics.mass.max(0.001), restitution: saved_physics.restitution.clamp(0.0, 1.0) });
+            physics.add_body(entity, transform, BodyDesc { shape: shape.clone(), motion, mass: saved_physics.mass.max(0.001), restitution: saved_physics.restitution.clamp(0.0, 1.0) });
+            #[cfg(feature = "web-physics-worker")]
+            {
+                let entity_key = format!("scene-entity-{}-{:?}", scene.transforms.slot_of(entity).unwrap_or(0), entity);
+                let scaled_shape = voodoo_runtime::physics::scaled_body_shape(&shape, world_scale);
+                let shape_payload = worker_shape_payload(&scaled_shape);
+                let worker_motion = if matches!(shape, BodyShape::Plane { .. } | BodyShape::TriangleMesh { .. }) {
+                    MotionType::Static
+                } else { motion };
+                let payload = serde_json::json!({
+                    "entityKey": entity_key,
+                    "shape": shape_payload,
+                    "motionType": worker_motion as u8,
+                    "mass": saved_physics.mass.max(0.001),
+                    "transform": {
+                        "position": world_translation.to_array(),
+                        "rotation": world_rotation.to_array()
+                    }
+                });
+                worker_bodies.push((entity, entity_key, payload));
+            }
             registered_bodies += 1;
         }
+        #[cfg(not(feature = "web-physics-worker"))]
         let capabilities = physics.capabilities();
+        #[cfg(feature = "web-physics-worker")]
+        log::info!("[RuntimePhysics] Standby backend: {}; registered {} saved bodies. Active simulation is delegated to the Jolt worker.", physics.backend_name(), registered_bodies);
+        #[cfg(not(feature = "web-physics-worker"))]
         log::info!("[RuntimePhysics] Backend: {}; registered {} saved bodies; rigid_body_dynamics={}, collision_events={}, triangle_mesh_collision={}, convex_hull_collision={}", physics.backend_name(), registered_bodies, capabilities.rigid_body_dynamics, capabilities.collision_events, capabilities.triangle_mesh_collision, capabilities.convex_hull_collision);
         let mut runtime_animations = Vec::with_capacity(doc.animations.len());
         for saved_animation in &doc.animations {
@@ -695,11 +735,12 @@ mod web {
             })
             .collect();
         log::info!("[RuntimeNet] Restored {} entity replication configuration(s)", network_settings.len());
-        Ok((scene, doc.camera_mode, script, entity_sub_scripts, physics, soft_bodies, orbit, runtime_animations, cinematic_paths, network_settings))
+        Ok((scene, doc.camera_mode, script, entity_sub_scripts, physics, soft_bodies, orbit, runtime_animations, cinematic_paths, network_settings, worker_bodies))
     }
 
     struct RuntimeScriptHost<'a> {
         scene: &'a mut Scene,
+        physics: &'a mut PhysicsWorld,
         renderer: &'a mut VoodooRenderer,
         rhi: &'a mut dyn RhiDevice,
         net: &'a mut NetworkSession,
@@ -707,6 +748,8 @@ mod web {
         cinematic_paths: &'a [SavedCinematicPath],
         cinematic_playback: &'a mut RuntimeCinematicPlayback,
         active_script_entity: Option<EntityId>,
+        worker_mode: bool,
+        worker_body_keys: &'a HashMap<EntityId, String>,
         dt: f32,
     }
 
@@ -1096,15 +1139,37 @@ mod web {
 
         fn despawn_entity(&mut self, slot: usize) {
             if let Some(entity) = self.slot_entity(slot) {
+                if self.worker_mode {
+                    if let Some(entity_key) = self.worker_body_keys.get(&entity) {
+                        #[cfg(feature = "web-physics-worker")]
+                        physics_worker_enqueue("remove_body", &serde_json::json!({
+                            "entityKey": entity_key
+                        }));
+                    }
+                }
+                self.physics.remove_entity(entity);
                 self.animations.retain(|animation| !animation.references_entity(entity));
                 self.scene.despawn_entity(entity);
             }
         }
 
-        fn apply_impulse(&mut self, _slot: usize, _impulse: Vec3) {
-            log::warn!(
-                "[VisualScript] Physics impulses are not available in the standalone web runtime"
-            );
+        fn apply_impulse(&mut self, slot: usize, impulse: Vec3) {
+            let Some(entity) = self.slot_entity(slot) else { return };
+            if !self.physics.has_body(entity) {
+                log::warn!("[VisualScript] Apply Impulse target has no registered physics body (slot={slot})");
+                return;
+            }
+            // Keep the deterministic fallback warm for worker-failure recovery.
+            self.physics.apply_impulse(entity, impulse);
+            if self.worker_mode {
+                if let Some(entity_key) = self.worker_body_keys.get(&entity) {
+                    #[cfg(feature = "web-physics-worker")]
+                    physics_worker_enqueue("apply_impulse", &serde_json::json!({
+                        "entityKey": entity_key,
+                        "impulse": impulse.to_array()
+                    }));
+                }
+            }
         }
 
         fn add_mesh(
@@ -1249,21 +1314,92 @@ mod web {
         }
     }
 
+
+    #[cfg(feature = "web-physics-worker")]
+    fn worker_shape_payload(shape: &BodyShape) -> serde_json::Value {
+        match shape {
+            BodyShape::Box { half_extents } => serde_json::json!({
+                "type": "box", "halfExtents": half_extents.to_array()
+            }),
+            BodyShape::Sphere { radius } => serde_json::json!({
+                "type": "sphere", "radius": radius
+            }),
+            BodyShape::ConvexHull { points, max_convex_radius } => serde_json::json!({
+                "type": "convex_hull", "points": points, "maxConvexRadius": max_convex_radius
+            }),
+            BodyShape::TriangleMesh { vertices, indices } => serde_json::json!({
+                "type": "triangle_mesh", "vertices": vertices, "indices": indices
+            }),
+            BodyShape::Plane { half_extents } => {
+                let hx = half_extents.x;
+                let hz = half_extents.y;
+                serde_json::json!({
+                    "type": "triangle_mesh",
+                    "vertices": [[-hx,0.0,-hz],[hx,0.0,-hz],[hx,0.0,hz],[-hx,0.0,hz]],
+                    "indices": [0,2,1,0,3,2]
+                })
+            }
+        }
+    }
+
+    #[cfg(feature = "web-physics-worker")]
+    fn physics_worker_eval(script: &str) {
+        let Ok(script) = CString::new(script) else {
+            log::error!("Physics worker bridge call contained an invalid NUL byte");
+            return;
+        };
+        unsafe { emscripten_run_script(script.as_ptr()); }
+    }
+
+    #[cfg(feature = "web-physics-worker")]
+    fn physics_worker_start() {
+        physics_worker_eval(
+            "globalThis.VoodooPhysicsWorkerBridgePromise?.then(bridge => bridge.start({workerUrl:'./physics-worker/worker.mjs',gravity:[0,-9.81,0]})).catch(error => console.error('Physics worker failed:', error));"
+        );
+    }
+
+    #[cfg(feature = "web-physics-worker")]
+    fn physics_worker_enqueue(command: &str, payload: &serde_json::Value) {
+        let command = match serde_json::to_string(command) {
+            Ok(value) => value,
+            Err(error) => { log::error!("Physics worker command encoding failed: {error}"); return; }
+        };
+        let payload = match serde_json::to_string(payload) {
+            Ok(value) => value,
+            Err(error) => { log::error!("Physics worker payload encoding failed: {error}"); return; }
+        };
+        physics_worker_eval(&format!(
+            "globalThis.VoodooPhysicsWorkerBridgePromise?.then(bridge => bridge.enqueue({command},{payload})).catch(error => console.error('Physics worker failed:', error));"
+        ));
+    }
+
+    #[cfg(feature = "web-physics-worker")]
+    fn physics_worker_enqueue_frame(commands: &[serde_json::Value], elapsed_seconds: f32) {
+        let commands = match serde_json::to_string(commands) {
+            Ok(value) => value,
+            Err(error) => { log::error!("Physics worker frame encoding failed: {error}"); return; }
+        };
+        physics_worker_eval(&format!(
+            "globalThis.VoodooPhysicsWorkerBridgePromise?.then(bridge => bridge.enqueueFrame({commands},{elapsed_seconds})).catch(error => console.error('Physics worker failed:', error));"
+        ));
+    }
+
+    #[cfg(feature = "web-physics-worker")]
+    fn physics_worker_poll() -> Option<serde_json::Value> {
+        let script = CString::new(
+            "(()=>{const bridge=globalThis.VoodooPhysicsWorkerBridge;if(!bridge)return JSON.stringify({state:globalThis.VoodooPhysicsWorkerBridgeLoadError?'failed':'loading',error:globalThis.VoodooPhysicsWorkerBridgeLoadError||''});const value=bridge.takeState();if(value.snapshot){globalThis.__voodooWorkerRuntimeSnapshotCount=(globalThis.__voodooWorkerRuntimeSnapshotCount||0)+1;if(value.snapshot.collisions?.length)globalThis.__voodooWorkerRuntimeCollisionSnapshotCount=(globalThis.__voodooWorkerRuntimeCollisionSnapshotCount||0)+value.snapshot.collisions.length;}if(value.character)globalThis.__voodooWorkerRuntimeCharacterSnapshotCount=(globalThis.__voodooWorkerRuntimeCharacterSnapshotCount||0)+1;return JSON.stringify(value);})()"
+        ).ok()?;
+        let pointer = unsafe { emscripten_run_script_string(script.as_ptr()) };
+        if pointer.is_null() { return None; }
+        let text = unsafe { CStr::from_ptr(pointer) }.to_string_lossy();
+        serde_json::from_str(&text).ok()
+    }
+
     extern "C" fn runtime_mouse_move(
         _: c_int,
         event: *const RuntimeMouseEvent,
         arg: *mut c_void,
     ) -> c_int {
-        static MOUSE_MOVE_LOGGED: AtomicBool = AtomicBool::new(false);
-        if !MOUSE_MOVE_LOGGED.swap(true, Ordering::Relaxed) {
-            unsafe {
-                emscripten_console_log(
-                    b"VOODOO INPUT: runtime mouse move callback reached\0"
-                        .as_ptr()
-                        .cast(),
-                );
-            }
-        }
         let state = unsafe { state_from_arg(arg) };
         let event = unsafe { &*event };
         let x = event.client_x as f32;
@@ -1342,16 +1478,6 @@ mod web {
         event: *const RuntimeKeyboardEvent,
         pressed: bool,
     ) -> c_int {
-        static KEY_LOGGED: AtomicBool = AtomicBool::new(false);
-        if !KEY_LOGGED.swap(true, Ordering::Relaxed) {
-            unsafe {
-                emscripten_console_log(
-                    b"VOODOO INPUT: runtime keyboard callback reached\0"
-                        .as_ptr()
-                        .cast(),
-                );
-            }
-        }
         let event = unsafe { &*event };
         let code = unsafe { CStr::from_ptr(event.code.as_ptr()) }.to_string_lossy();
         let index = match code.as_ref() {
@@ -1451,7 +1577,7 @@ mod web {
             {
                 if result != 0 {
                     let message = CString::new(format!(
-                        "VOODOO INPUT: runtime Emscripten {event} callback registration failed: {result}"
+                        "Runtime event callback {event} callback registration failed: {result}"
                     ))
                     .expect("registration diagnostic contains no NUL bytes");
                     emscripten_console_log(message.as_ptr());
@@ -1467,11 +1593,13 @@ mod web {
         net: NetworkSession,
         net_entities_scratch: Vec<EntityId>,
         remote_motion_types: HashMap<EntityId, MotionType>,
-        last_logged_peer_count: usize,
-        last_logged_connected: bool,
-        net_diag_elapsed: f32,
-        net_received_packets: u32,
         physics: PhysicsWorld,
+        worker_mode: bool,
+        worker_body_keys: HashMap<EntityId, String>,
+        #[cfg(feature = "web-physics-worker")]
+        worker_body_order: Vec<EntityId>,
+        #[cfg(feature = "web-physics-worker")]
+        worker_entity_keys: HashMap<String, EntityId>,
         physics_collisions: Vec<CollisionEvent>,
         collision_entities_scratch: Vec<EntityId>,
         soft_bodies: SoftBodyRuntimeSystem,
@@ -1512,7 +1640,7 @@ mod web {
     }
 
     extern "C" fn frame(arg: *mut c_void) {
-        let state = unsafe { state_from_arg(arg) };
+;
         let now = unsafe { emscripten_get_now() };
         let dt = (((now - state.last_ms) * 0.001) as f32).clamp(0.001, 0.1);
         state.last_ms = now;
@@ -1538,6 +1666,11 @@ mod web {
                     has_net_events = true;
                     log::info!("[RuntimeNet] Connected and joined room '{}'; local_peer_id={peer_id}", state.net.room());
                 }
+                NetworkEvent::PeerJoined { peer_id } => {
+                    has_net_events = true;
+                    log::info!("[RuntimeNet] Peer joined '{}'; sending current authoritative scene snapshot", peer_id);
+                    state.net.force_emit_owned_snapshots();
+                }
                 NetworkEvent::Packet { peer_id, packet } => {
                     let slot = match &packet {
                         ReplicationPacket::TransformSnapshot { entity_slot, .. }
@@ -1553,8 +1686,19 @@ mod web {
                         log::warn!("[RuntimeNet] Ignored packet from non-owner peer={peer_id} entity_slot={slot}");
                         continue;
                     }
+                    // The server relays packets to their sender too.
+                    // Never apply our own authoritative transforms back onto locally simulated bodies.
+                    if state.net.owns_entity(slot)
+                        && matches!(
+                            &packet,
+                            ReplicationPacket::TransformSnapshot { .. }
+                                | ReplicationPacket::PositionSync { .. }
+                                | ReplicationPacket::RotationSync { .. }
+                        )
+                    {
+                        continue;
+                    }
                     incoming_net.push(packet);
-                    state.net_received_packets = state.net_received_packets.saturating_add(1);
                     has_net_events = true;
                 }
                 NetworkEvent::ObjectOwner { entity_slot, peer_id } => {
@@ -1565,12 +1709,24 @@ mod web {
                         if state.net.local_peer_id() == Some(peer_id.as_str()) {
                             if let Some(motion) = state.remote_motion_types.remove(&entity) {
                                 state.physics.set_motion_type(entity, motion);
+                                #[cfg(feature = "web-physics-worker")]
+                                if state.worker_mode {
+                                    if let Some(key) = state.worker_body_keys.get(&entity) {
+                                        physics_worker_enqueue("set_motion_type", &serde_json::json!({"entityKey": key, "motionType": motion as u8}));
+                                    }
+                                }
                             }
                         } else if !state.remote_motion_types.contains_key(&entity) {
                             if let Some(motion) = state.physics.motion_type(entity) {
                                 state.remote_motion_types.insert(entity, motion);
                                 if motion == MotionType::Dynamic {
                                     state.physics.switch_to_kinematic(entity);
+                                    #[cfg(feature = "web-physics-worker")]
+                                    if state.worker_mode {
+                                        if let Some(key) = state.worker_body_keys.get(&entity) {
+                                            physics_worker_enqueue("set_motion_type", &serde_json::json!({"entityKey": key, "motionType": MotionType::Kinematic as u8}));
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1584,6 +1740,12 @@ mod web {
                         let entity = state.scene.transforms.entity_at_slot(slot);
                         if let Some(motion) = state.remote_motion_types.remove(&entity) {
                             state.physics.set_motion_type(entity, motion);
+                            #[cfg(feature = "web-physics-worker")]
+                            if state.worker_mode {
+                                if let Some(key) = state.worker_body_keys.get(&entity) {
+                                    physics_worker_enqueue("set_motion_type", &serde_json::json!({"entityKey": key, "motionType": motion as u8}));
+                                }
+                            }
                         }
                     }
                     log::info!("[RuntimeNet] Ownership released: entity_slot={entity_slot}, previous_owner={peer_id}");
@@ -1602,38 +1764,101 @@ mod web {
                 }
             }
         }
-        let connected = state.net.is_connected();
-        let peer_count = state.net.connected_peers();
-        if connected != state.last_logged_connected || peer_count != state.last_logged_peer_count {
-            log::info!("[RuntimeNet] Status: connected={connected}, peers={peer_count}, room='{}'", state.net.room());
-            state.last_logged_connected = connected;
-            state.last_logged_peer_count = peer_count;
-        }
-
-        state.net_diag_elapsed += dt;
-        if state.net_diag_elapsed >= 1.0 {
-            if state.net.is_connected() {
-                let tracked_entities = state.net.tracked_slots();
-                let owned_entities = tracked_entities.iter()
-                    .filter(|(slot, _)| state.net.owns_entity(*slot))
-                    .count();
-                if state.net_received_packets > 0 || owned_entities > 0 {
-                    // log::info!(
-                    //     "[RuntimeNet] Replication: received_packets={}, tracked_entities={}, locally_owned_entities={}, peers={}",
-                    //     state.net_received_packets,
-                    //     tracked_entities.len(),
-                    //     owned_entities,
-                    //     state.net.connected_peers()
-                    // );
+        state.physics_collisions.clear();
+        if state.worker_mode {
+            #[cfg(feature = "web-physics-worker")]
+            if let Some(worker_state) = physics_worker_poll() {
+                if worker_state.get("state").and_then(serde_json::Value::as_str) == Some("failed") {
+                    let error = worker_state.get("error").and_then(serde_json::Value::as_str).unwrap_or("unknown worker startup/runtime error");
+                    log::error!("Physics worker failed; switching to deterministic main-thread fallback: {error}");
+                    physics_worker_eval("if (globalThis.document) { const status = document.getElementById('runtime-status'); if (status) status.textContent = 'VOODOO RUST RUNTIME · PHYSICS WORKER FAILED — USING FALLBACK'; }");
+                    state.worker_mode = false;
+                } else {
+                    if let Some(snapshot) = worker_state.get("snapshot").filter(|value| value.is_object()) {
+                        if let Some(transforms) = snapshot.get("transforms").and_then(serde_json::Value::as_array) {
+                            for item in transforms {
+                                let Some(key) = item.get("entityKey").and_then(serde_json::Value::as_str) else { continue };
+                                let Some(&entity) = state.worker_entity_keys.get(key) else { continue };
+                                if state.physics.motion_type(entity) != Some(MotionType::Dynamic) { continue; }
+                                let position = item.get("position").cloned().and_then(|value| serde_json::from_value::<[f32; 3]>(value).ok());
+                                let rotation = item.get("rotation").cloned().and_then(|value| serde_json::from_value::<[f32; 4]>(value).ok());
+                                if let (Some(position), Some(rotation), Some(mut transform)) =
+                                    (position, rotation, state.scene.transforms.local(entity)) {
+                                    transform.translation = Vec3::from_array(position);
+                                    transform.rotation = Quat::from_array(rotation).normalize();
+                                    state.scene.transforms.set_local(entity, transform);
+                                    // Keep the deterministic fallback at the latest worker pose so
+                                    // a worker crash does not reset bodies to their spawn positions.
+                                    state.physics.teleport_body(entity, transform.translation, transform.rotation);
+                                }
+                            }
+                        }
+                        if let Some(contacts) = snapshot.get("characterContacts").and_then(serde_json::Value::as_array) {
+                            for contact in contacts {
+                                let Some(key) = contact.as_str() else { continue };
+                                let Some(&entity) = state.worker_entity_keys.get(key) else { continue };
+                                if !matches!(state.remote_motion_types.get(&entity), Some(MotionType::Dynamic)) {
+                                    continue;
+                                }
+                                for slot in 0..state.scene.transforms.len() {
+                                    if state.scene.transforms.entity_at_slot(slot) == entity
+                                        && !state.net.owns_entity(slot as u32)
+                                    {
+                                                            state.net.request_ownership_transfer(slot as u32);
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                        if let Some(collisions) = snapshot.get("collisions").and_then(serde_json::Value::as_array) {
+                            for item in collisions {
+                                let Some(a) = item.get("entityA").and_then(serde_json::Value::as_str).and_then(|key| state.worker_entity_keys.get(key)).copied() else { continue };
+                                let Some(b) = item.get("entityB").and_then(serde_json::Value::as_str).and_then(|key| state.worker_entity_keys.get(key)).copied() else { continue };
+                                if state.scene.transforms.local(a).is_none() || state.scene.transforms.local(b).is_none() {
+                                    continue;
+                                }
+                                let impulse = item.get("impulse").and_then(serde_json::Value::as_f64).unwrap_or(0.0) as f32;
+                                state.physics_collisions.push(CollisionEvent { entity_a: a, entity_b: b, impulse });
+                            }
+                        }
+                    }
+                    if let Some(character) = worker_state.get("character") {
+                        if let (Some(position), Some(velocity), Some(grounded)) = (
+                            character.get("position").cloned().and_then(|value| serde_json::from_value::<[f32; 3]>(value).ok()),
+                            character.get("velocity").cloned().and_then(|value| serde_json::from_value::<[f32; 3]>(value).ok()),
+                            character.get("grounded").and_then(serde_json::Value::as_bool),
+                        ) {
+                            state.fps_feet = Vec3::from_array(position);
+                            state.fps_velocity = Vec3::from_array(velocity);
+                            state.fps_grounded = grounded;
+                                    // Keep the standby character near the active worker controller.
+                            state.physics.teleport_character(state.fps_feet);
+                        }
+                    }
                 }
             }
-            state.net_received_packets = 0;
-            state.net_diag_elapsed = 0.0;
         }
-
-        state.physics.step_and_sync_into(dt, &mut state.scene.transforms, &mut state.physics_collisions);
+        if !state.worker_mode {
+            state.physics.step_and_sync_into(dt, &mut state.scene.transforms, &mut state.physics_collisions);
+        }
         state.scene.transforms.propagate();
         let has_collisions = !state.physics_collisions.is_empty();
+        #[cfg(feature = "web-physics-worker")]
+        if state.worker_mode {
+            for packet in &incoming_net {
+                if let ReplicationPacket::ApplyImpulseRpc { entity_slot, impulse } = packet {
+                    let slot = *entity_slot as usize;
+                    if slot < state.scene.transforms.len() {
+                        let entity = state.scene.transforms.entity_at_slot(slot);
+                        if let Some(key) = state.worker_body_keys.get(&entity) {
+                            physics_worker_enqueue("apply_impulse", &serde_json::json!({
+                                "entityKey": key, "impulse": impulse
+                            }));
+                        }
+                    }
+                }
+            }
+        }
         {
             let (scene, physics, renderer, rhi) = (&mut state.scene, &mut state.physics, &mut state.renderer, &mut state.rhi);
             voodoo_runtime::apply_replication_packets(scene, physics, &incoming_net, |material_id, base_color, metallic, roughness, emissive| {
@@ -1644,10 +1869,10 @@ mod web {
         for collision in &state.physics_collisions { state.collision_entities_scratch.push(collision.entity_a); state.collision_entities_scratch.push(collision.entity_b); }
         state.collision_entities_scratch.sort_unstable();
         state.collision_entities_scratch.dedup();
-        if has_collisions { log::info!("[RuntimePhysics] {} collision event(s) this frame", state.physics_collisions.len()); }
         {
             let mut host = RuntimeScriptHost {
                 scene: &mut state.scene,
+                physics: &mut state.physics,
                 renderer: &mut state.renderer,
                 rhi: &mut state.rhi,
                 net: &mut state.net,
@@ -1655,6 +1880,8 @@ mod web {
                 cinematic_paths: &state.cinematic_paths,
                 cinematic_playback: &mut state.cinematic_playback,
                 active_script_entity: None,
+                worker_mode: state.worker_mode,
+                worker_body_keys: &state.worker_body_keys,
                 dt,
             };
             execute_main_script_frame(
@@ -1665,6 +1892,13 @@ mod web {
                 has_net_events,
                 &mut host,
             );
+        }
+        #[cfg(feature = "web-physics-worker")]
+        if state.worker_mode && has_collisions {
+            let count = state.physics_collisions.len();
+            physics_worker_eval(&format!(
+                "globalThis.__voodooWorkerRuntimeCollisionDispatchCount=(globalThis.__voodooWorkerRuntimeCollisionDispatchCount||0)+{count};"
+            ));
         }
 
         state.net_entities_scratch.clear();
@@ -1695,6 +1929,7 @@ mod web {
         {
             let mut host = RuntimeScriptHost {
                 scene: &mut state.scene,
+                physics: &mut state.physics,
                 renderer: &mut state.renderer,
                 rhi: &mut state.rhi,
                 net: &mut state.net,
@@ -1702,6 +1937,8 @@ mod web {
                 cinematic_paths: &state.cinematic_paths,
                 cinematic_playback: &mut state.cinematic_playback,
                 active_script_entity: None,
+                worker_mode: state.worker_mode,
+                worker_body_keys: &state.worker_body_keys,
                 dt,
             };
             execute_sub_script_frame(
@@ -1764,10 +2001,12 @@ mod web {
                 } else {
                     state.fps_velocity.y -= 21.0 * dt;
                 }
-                if let Some(character) = state.physics.move_character(state.fps_velocity, dt) {
-                    state.fps_feet = character.position;
-                    state.fps_velocity = character.velocity;
-                    state.fps_grounded = character.grounded;
+                if !state.worker_mode {
+                    if let Some(character) = state.physics.move_character(state.fps_velocity, dt) {
+                        state.fps_feet = character.position;
+                        state.fps_velocity = character.velocity;
+                        state.fps_grounded = character.grounded;
+                    }
                 }
             } else {
                 if state.fps_grounded && state.keys[7] {
@@ -1839,6 +2078,82 @@ mod web {
             state.scene.camera.forward = (pose.look_at - pose.position).normalize_or_zero();
             state.scene.camera.fov_y_rad = pose.fov_deg.to_radians();
         }
+        #[cfg(feature = "web-physics-worker")]
+        if state.worker_mode {
+            // Rebuild worker colliders only when the scene/world scale changes.
+            // The worker preserves dynamic linear/angular velocity across replacement.
+            let scale_updates: Vec<(EntityId, String, Transform, BodyDesc, Vec3)> = state.worker_body_order.iter()
+                .filter_map(|entity| {
+                    let key = state.worker_body_keys.get(entity)?;
+                    let world = state.scene.transforms.world(*entity)?;
+                    let (scale, rotation, position) = world.to_scale_rotation_translation();
+                    if state.physics.applied_scale(*entity) == Some(scale) {
+                        return None;
+                    }
+                    let desc = state.physics.body_desc(*entity)?.clone();
+                    let physics_scale = state.physics.physics_scale(*entity).unwrap_or(Vec3::ONE);
+                    Some((
+                        *entity,
+                        key.clone(),
+                        Transform { translation: position, rotation: rotation.normalize(), scale },
+                        desc,
+                        physics_scale,
+                    ))
+                })
+                .collect();
+            for (entity, key, transform, desc, physics_scale) in scale_updates {
+                let scaled_shape = voodoo_runtime::physics::scaled_body_shape(
+                    &desc.shape,
+                    transform.scale * physics_scale,
+                );
+                let shape_payload = worker_shape_payload(&scaled_shape);
+                let motion = if matches!(scaled_shape, BodyShape::Plane { .. } | BodyShape::TriangleMesh { .. }) {
+                    MotionType::Static
+                } else {
+                    desc.motion
+                };
+                let payload = serde_json::json!({
+                    "entityKey": key,
+                    "shape": shape_payload,
+                    "motionType": motion as u8,
+                    "mass": desc.mass.max(0.001),
+                    "transform": {
+                        "position": transform.translation.to_array(),
+                        "rotation": transform.rotation.to_array()
+                    }
+                });
+                physics_worker_enqueue("replace_body", &payload);
+                state.physics.sync_body_transform(entity, transform);
+            }
+
+            let mut commands = Vec::with_capacity(state.worker_body_keys.len() + 1);
+            for entity in &state.worker_body_order {
+                let Some(key) = state.worker_body_keys.get(entity) else { continue };
+                if state.physics.motion_type(*entity) != Some(MotionType::Kinematic) { continue; }
+                let Some(world) = state.scene.transforms.world(*entity) else { continue };
+                let (_, rotation, position) = world.to_scale_rotation_translation();
+                commands.push(serde_json::json!({
+                    "command": "set_kinematic_target",
+                    "payload": {
+                        "entityKey": key,
+                        "position": position.to_array(),
+                        "rotation": rotation.normalize().to_array(),
+                        "elapsedSeconds": dt
+                    }
+                }));
+            }
+            if state.fps_character_controller {
+                    commands.push(serde_json::json!({
+                    "command": "character_move",
+                    "payload": {
+                        "velocity": state.fps_velocity.to_array(),
+                        "elapsedSeconds": dt
+                    }
+                }));
+            }
+            physics_worker_enqueue_frame(&commands, dt);
+        }
+
         let surface_view = match state.rhi.acquire_surface_view() {
             Ok(view) => view,
             Err(error) => {
@@ -1860,7 +2175,7 @@ mod web {
             EmdawnRhiDevice::new("#canvas", 1280, 720).expect("initialize Voodoo Emscripten RHI");
         let (width, height) = rhi.surface_size();
         let mut renderer = VoodooRenderer::new(&mut rhi);
-        let (scene, camera_mode, script, entity_sub_scripts, mut physics, soft_bodies, orbit, animations, cinematic_paths, network_settings) = match load_project(&mut rhi, &mut renderer) {
+        let (scene, camera_mode, script, entity_sub_scripts, mut physics, soft_bodies, orbit, animations, cinematic_paths, network_settings, worker_bodies) = match load_project(&mut rhi, &mut renderer) {
             Ok(project) => project,
             Err(error) => {
                 panic!("Voodoo Runtime project startup failed: {error}");
@@ -1873,6 +2188,9 @@ mod web {
         let fps_character_controller = if camera_mode == 1 {
             let created = physics.create_character(fps_feet, 0.35, 0.55);
             if created {
+                #[cfg(feature = "web-physics-worker")]
+                log::info!("[RuntimePhysics] Standby FPS character controller created at {:?}; active controller will be created in the Jolt worker.", fps_feet);
+                #[cfg(not(feature = "web-physics-worker"))]
                 log::info!("[RuntimePhysics] FPS character controller created at {:?} (backend: {})", fps_feet, physics.backend_name());
             } else {
                 log::error!("[RuntimePhysics] FPS character controller creation failed; using legacy movement");
@@ -1881,6 +2199,37 @@ mod web {
         } else {
             false
         };
+        #[cfg(feature = "web-physics-worker")]
+        let worker_mode = true;
+        #[cfg(not(feature = "web-physics-worker"))]
+        let worker_mode = false;
+        #[cfg(feature = "web-physics-worker")]
+        let mut worker_body_keys = HashMap::with_capacity(worker_bodies.len());
+        #[cfg(not(feature = "web-physics-worker"))]
+        let worker_body_keys = HashMap::new();
+        #[cfg(feature = "web-physics-worker")]
+        let worker_body_order: Vec<EntityId> = worker_bodies.iter().map(|(entity, _, _)| *entity).collect();
+        #[cfg(not(feature = "web-physics-worker"))]
+        let _ = worker_bodies;
+        #[cfg(feature = "web-physics-worker")]
+        let mut worker_entity_keys = HashMap::with_capacity(worker_bodies.len());
+        #[cfg(feature = "web-physics-worker")]
+        if worker_mode {
+            physics_worker_start();
+            for (entity, entity_key, payload) in &worker_bodies {
+                worker_body_keys.insert(*entity, entity_key.clone());
+                worker_entity_keys.insert(entity_key.clone(), *entity);
+                physics_worker_enqueue("create_body", payload);
+            }
+            if camera_mode == 1 {
+                physics_worker_enqueue("character_create", &serde_json::json!({
+                    "position": fps_feet.to_array(),
+                    "radius": 0.35,
+                    "halfHeight": 0.55
+                }));
+            }
+            log::info!("Jolt worker initialized with {} body registration(s)", worker_bodies.len());
+        }
         let boxed = Box::new(RuntimeState {
             rhi,
             renderer,
@@ -1894,11 +2243,13 @@ mod web {
             },
             net_entities_scratch: Vec::with_capacity(128),
             remote_motion_types: HashMap::with_capacity(64),
-            last_logged_peer_count: 0,
-            last_logged_connected: false,
-            net_diag_elapsed: 0.0,
-            net_received_packets: 0,
             physics,
+            worker_mode,
+            worker_body_keys,
+            #[cfg(feature = "web-physics-worker")]
+            worker_body_order,
+            #[cfg(feature = "web-physics-worker")]
+            worker_entity_keys,
             physics_collisions: Vec::with_capacity(64),
             collision_entities_scratch: Vec::with_capacity(64),
             soft_bodies,

@@ -8,6 +8,7 @@ members = [
     "crates/voodoo-gltf",
     "crates/voodoo-render",
     "crates/voodoo-physics",
+    "crates/voodoo-fluid",
     "crates/voodoo-graph",
     "crates/voodoo-net",
     "crates/voodoo-signaling",
@@ -31,11 +32,9 @@ thiserror = "2.0"
 log = "0.4"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-# Keep common shader support lean. The Emscripten WebGL fallback opts into
-# GLSL output locally in voodoo-rhi-emdawn.
 naga = { version = "24.0", features = ["wgsl-in"] }
 egui = "0.30"
-gltf = { version = "1.4", features = ["utils", "names", "KHR_lights_punctual",  "KHR_materials_ior"] }
+gltf = { version = "1.4", features = ["utils", "names", "KHR_lights_punctual", "KHR_materials_ior"] }
 
 [profile.release]
 opt-level = 3

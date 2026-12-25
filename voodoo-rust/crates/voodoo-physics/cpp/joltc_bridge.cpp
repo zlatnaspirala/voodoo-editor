@@ -66,6 +66,18 @@ public:
     }
 };
 
+struct CharacterContactQueue {
+    std::mutex mtx;
+    std::vector<uint32_t> body_ids;
+
+    void record(uint32_t body_id) {
+        std::lock_guard<std::mutex> lock(mtx);
+        if (std::find(body_ids.begin(), body_ids.end(), body_id) == body_ids.end()) {
+            body_ids.push_back(body_id);
+        }
+    }
+};
+
 struct VoodooJoltWorld {
     JPH::TempAllocatorImpl temp_alloc{ 10 * 1024 * 1024 };
 #ifdef __EMSCRIPTEN__
@@ -77,6 +89,7 @@ struct VoodooJoltWorld {
     ObjVsBPLayerFilterImpl obj_vs_bp;
     ObjLayerPairFilterImpl obj_pair;
     ContactQueueListener contact_listener;
+    CharacterContactQueue character_contacts;
     JPH::PhysicsSystem physics;
     std::vector<JPH::BodyID> tracked_bodies;
     std::unique_ptr<JPH::CharacterVirtual> fps_character;
@@ -155,6 +168,13 @@ uint8_t voodoo_jolt_character_move(VoodooJoltWorld* world, float vx, float vy, f
             world->physics.GetDefaultBroadPhaseLayerFilter(Layers::MOVING),
             world->physics.GetDefaultLayerFilter(Layers::MOVING),
             JPH::BodyFilter(), JPH::ShapeFilter(), world->temp_alloc);
+        // GetActiveContacts is available across the Jolt versions supported by
+        // this bridge and includes the actual body IDs touched by CharacterVirtual.
+        for (const auto& contact : character.GetActiveContacts()) {
+            if (contact.mHadCollision && !contact.mBodyB.IsInvalid()) {
+                world->character_contacts.record(contact.mBodyB.GetIndexAndSequenceNumber());
+            }
+        }
     }
     const JPH::RVec3 position = character.GetPosition();
     const JPH::Vec3 velocity = character.GetLinearVelocity();
@@ -410,6 +430,19 @@ uint32_t voodoo_jolt_read_transforms(VoodooJoltWorld* world, VoodooJoltBodyTrans
         out_buf[i].rot[3] = q.GetW();
     }
     return n;
+}
+
+uint32_t voodoo_jolt_poll_character_contacts(VoodooJoltWorld* world, uint32_t* out_buf, uint32_t max_count) {
+    if (!world || !out_buf || max_count == 0) return 0;
+    std::lock_guard<std::mutex> lock(world->character_contacts.mtx);
+    uint32_t count = static_cast<uint32_t>(world->character_contacts.body_ids.size());
+    if (count > max_count) count = max_count;
+    for (uint32_t i = 0; i < count; ++i) out_buf[i] = world->character_contacts.body_ids[i];
+    world->character_contacts.body_ids.erase(
+        world->character_contacts.body_ids.begin(),
+        world->character_contacts.body_ids.begin() + count
+    );
+    return count;
 }
 
 uint32_t voodoo_jolt_poll_collisions(VoodooJoltWorld* world, VoodooJoltCollisionEvent* out_buf, uint32_t max_count) {

@@ -462,6 +462,21 @@ impl PhysicsWorld {
         self.entity_motions.get(&entity).copied()
     }
 
+    /// Original collider description used to rebuild a body after entity scale changes.
+    pub fn body_desc(&self, entity: EntityId) -> Option<&BodyDesc> {
+        self.entity_body_descs.get(&entity)
+    }
+
+    /// Caller-controlled collider scale multiplier, separate from entity/world scale.
+    pub fn physics_scale(&self, entity: EntityId) -> Option<Vec3> {
+        self.entity_physics_scales.get(&entity).copied()
+    }
+
+    /// Last entity scale applied to the registered collider.
+    pub fn applied_scale(&self, entity: EntityId) -> Option<Vec3> {
+        self.entity_applied_scales.get(&entity).copied()
+    }
+
     /// Switches an existing real-physics body between `Static`, `Kinematic`, and `Dynamic` (RigidBody).
     pub fn set_motion_type(&mut self, entity: EntityId, motion: MotionType) {
         let Some(&bid) = self.entity_to_body.get(&entity) else {

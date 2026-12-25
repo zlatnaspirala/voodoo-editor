@@ -354,6 +354,7 @@ async fn handle_peer(socket: WebSocket, state: Arc<RwLock<SignalingState>>) {
                 spawn_network_entity(&state, &peer_id, request_id, prefab_key, position, rotation, scale).await;
             }
             SignalMessage::ClaimObject { entity_slot } => { claim_object(&state, &peer_id, entity_slot).await; }
+            SignalMessage::RequestObjectTransfer { entity_slot } => { transfer_object(&state, &peer_id, entity_slot).await; }
             SignalMessage::Packet { packet } => { relay_packet(&state, &peer_id, packet).await; }
             SignalMessage::PeerPacket { .. } => {
                 // Never accept a client-supplied identity envelope.
@@ -638,6 +639,30 @@ async fn claim_object(state: &Arc<RwLock<RwLockState>>, requester: &str, entity_
     }
 }
 
+async fn transfer_object(state: &Arc<RwLock<RwLockState>>, requester: &str, entity_slot: u32) {
+    let mut guard = state.write().await;
+    let Some(room) = guard.peer_rooms.get(requester).cloned() else { return; };
+    let key = (room.clone(), entity_slot);
+    let previous_owner = guard.object_owners.get(&key).cloned();
+    if previous_owner.as_deref() == Some(requester) {
+        return;
+    }
+    guard.object_owners.insert(key, requester.to_string());
+    log::info!(
+        "Transferred network object ownership room={room} entity_slot={entity_slot} previous_owner={} new_owner={requester}",
+        previous_owner.as_deref().unwrap_or("<unclaimed>")
+    );
+    let message = SignalMessage::ObjectOwner {
+        entity_slot,
+        peer_id: requester.to_string(),
+    };
+    if let (Some(peers), Ok(json)) = (guard.rooms.get(&room), serde_json::to_string(&message)) {
+        for tx in peers.values() {
+            let _ = tx.try_send(Message::Text(json.clone().into()));
+        }
+    }
+}
+
 async fn relay_packet(
     state: &Arc<RwLock<RwLockState>>,
     sender: &str,
@@ -812,6 +837,53 @@ mod tests {
         ));
         assert_eq!(host.connected_peers(), 1);
         assert_eq!(client.connected_peers(), 1);
+    }
+
+    #[tokio::test]
+    async fn remote_peer_can_take_physics_ownership_after_interaction() {
+        let url = start_test_server().await;
+        let mut owner = NetworkSession::new();
+        let mut pusher = NetworkSession::new();
+        owner.connect(&url, "physics-ownership-transfer-test");
+        pusher.connect(&url, "physics-ownership-transfer-test");
+        wait_connected(&owner).await;
+        wait_connected(&pusher).await;
+        wait_peer_count(&owner, 1).await;
+        wait_peer_count(&pusher, 1).await;
+
+        owner.request_ownership(23);
+        tokio::time::timeout(std::time::Duration::from_secs(3), async {
+            loop {
+                owner.poll_events();
+                pusher.poll_events();
+                if owner.owns_entity(23) { break; }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        }).await.expect("first peer should own the physics body");
+
+        pusher.request_ownership_transfer(23);
+        tokio::time::timeout(std::time::Duration::from_secs(3), async {
+            loop {
+                owner.poll_events();
+                pusher.poll_events();
+                if pusher.owns_entity(23) && !owner.owns_entity(23) { break; }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        }).await.expect("server should transfer body authority to the interacting peer");
+
+        pusher.emit_position(23, [7.0, 1.0, -2.0]);
+        let received = tokio::time::timeout(std::time::Duration::from_secs(3), async {
+            loop {
+                let packets = owner.poll_packets();
+                if !packets.is_empty() { break packets; }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        }).await.expect("new owner should be allowed to replicate the body");
+        assert!(matches!(
+            received.first(),
+            Some(ReplicationPacket::PositionSync { entity_slot: 23, pos })
+                if *pos == [7.0, 1.0, -2.0]
+        ));
     }
 
     #[tokio::test]

@@ -56,17 +56,29 @@ See **[Platform Testing & Contributors](test-contributors.md)** for the current 
 
 ## Explore Voodoo Rust
 
-- **[Dedicated Multiplayer Server](voodoo-rust/dedicated-server.md)** — host rooms, matchmaking, and packet relay.
-- **[Visual Scripting](voodoo-rust/visual-scripting.md)** — understand the gameplay VM and node workflows.
 - **[How to Build the Engine](voodoo-rust/how-to-build-engine.md)** — prerequisites, native builds, web builds, and platform guides.
 - **[Examples](voodoo-rust/examples/README.md)** — explore engine features through sample projects.
+- **[Visual Scripting](voodoo-rust/visual-scripting.md)** — understand the gameplay VM and node workflows.
 - **[Assets Guide](voodoo-rust/assets/README.md)** — supported asset formats and workflows.
+- **[Dedicated Multiplayer Server](voodoo-rust/dedicated-server.md)** — host rooms, matchmaking, and packet relay.
+
 
 > **Project status:** Voodoo Rust is under active development (0.3 beta work in progress). Platform support and feature maturity vary by target; consult the build guide before planning a production release.
+> Tested targets :
+>  - windows
+>  - html5
+
+
+> **Interest features:** 
+> - Loading ply, glb, obj
+> - Html5 builds comes with web worker support.
+> - AI top level tool for node gen (experimental)
+
+## Api docs
+ - https://voodoo-editor.onrender.com/#general
 
 
 ## Screenshots
-
 >
 > <img src="./screenshots/package-toolchain-configuration.png" alt="Windows" width="300"/>
 >

@@ -245,6 +245,19 @@ jobs:
       - name: Verify Emscripten
         run: emcc --version
 
+      - name: Setup Node.js for worker protocol tests
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Test physics worker protocol and host
+        working-directory: voodoo-rust
+        run: node --test web/physics-worker/protocol.test.mjs
+
+      - name: Compile-check worker-enabled Web Runtime
+        working-directory: voodoo-rust
+        run: cargo build -p voodoo-runtime --bin voodoo-runtime-web --profile wasm-release --target wasm32-unknown-emscripten --target-dir target/web-worker-ci --config .cargo/config-web-runtime.toml --features web-runtime,web-physics-worker
+
       - name: Verify runtime dependency boundary
         working-directory: voodoo-rust
         shell: bash
@@ -270,3 +283,62 @@ jobs:
           path: |
             voodoo-rust/packages/web/
             voodoo-rust/packages/web-editor/
+
+  # ==========================================
+  # WEBWORKER PHYSICS IN A REAL BROWSER
+  # ==========================================
+  web-worker:
+    name: WebWorker Physics - Jolt + Chromium
+    runs-on: ubuntu-24.04
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: voodoo-editor
+
+      - uses: actions/checkout@v4
+        with:
+          repository: jrouwe/JoltPhysics
+          path: jolt
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-emscripten
+
+      - name: Setup Emscripten
+        uses: mymindstorm/setup-emsdk@v14
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install browser test dependencies
+        working-directory: voodoo-editor/voodoo-rust
+        run: |
+          npm install --no-save playwright
+          npx playwright install --with-deps chromium
+
+      - name: Build deterministic Jolt WebAssembly archive
+        working-directory: voodoo-editor/voodoo-rust
+        run: pwsh -NoProfile -File web/build-jolt-wasm.ps1 -EmsdkPath "$EMSDK" -JoltPath "$GITHUB_WORKSPACE/jolt"
+
+      - name: Build worker-enabled Web Runtime package
+        working-directory: voodoo-editor/voodoo-rust
+        shell: bash
+        run: |
+          export JOLT_PHYSICS_DIR="$GITHUB_WORKSPACE/jolt"
+          export JOLT_WASM_LIBRARY_DIR="$GITHUB_WORKSPACE/jolt/Build/WASM_Distribution"
+          export VOODOO_WEB_JOLT=1
+          export VOODOO_WEB_PHYSICS_WORKER=1
+          bash web/build-runtime.sh
+
+      - name: Serve worker package
+        working-directory: voodoo-editor/voodoo-rust
+        run: |
+          python3 -m http.server 8765 --directory packages/web > /tmp/voodoo-worker-http.log 2>&1 &
+          echo $! > /tmp/voodoo-worker-http.pid
+
+      - name: Run real-browser physics worker acceptance test
+        working-directory: voodoo-editor/voodoo-rust
+        run: node web/physics-worker/browser-smoke.mjs

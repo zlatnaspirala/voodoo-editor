@@ -5,6 +5,7 @@ use crate::project::{
     ProjectState, SavedAnimationClip, SavedEntity, SavedMaterial, SavedPhysics, SavedPrimitiveKind, SavedProjectFile,
     SavedRenderSettings, SavedMeshGeometry, SavedMeshMaterial, SavedMeshSlot, SavedGeometryRef, SavedCinematicPath, SavedNetworkSettings, SubScriptData,
 };
+use crate::ui::ai_node_window::AiNodeWindowState;
 use crate::ui::assets_panel::{AssetsPanelAction, AssetsPanelState};
 use crate::ui::game_ui::UiCanvasEditorExt;
 use voodoo_runtime::ui::{UiCanvas, UiElementKind, UiInteractionEvent};
@@ -12,7 +13,7 @@ use crate::ui::gizmo::{GizmoMode, GizmoState};
 use crate::ui::hierarchy::{HierarchyUiState, PendingSpawnKind};
 use crate::ui::node_canvas::{GraphEditorTab, NodeCanvasState};
 use crate::ui::subscript_window::SubScriptWindowState;
-use crate::ui::viewport::draw_render_debugger;
+use crate::ui::viewport::{draw_render_controls, draw_render_info};
 use glam::{EulerRot, Mat4, Quat, Vec2, Vec3};
 use voodoo_runtime::{
     core as voodoo_core, gltf as voodoo_gltf, graph as voodoo_graph, net as voodoo_net,
@@ -167,7 +168,7 @@ impl PackageConfig {
         // Emscripten 6.x on Windows ships emcc.exe; older SDKs may
         // still expose emcc.bat or the Python launcher.
         let has_emcc = |dir: &Path| {
-            ["emcc.exe", "emcc", "emcc.bat", "emcc.py"]
+            ["emcc.exe", "emcc.bat", "emcc"]
                 .iter()
                 .any(|name| dir.join(name).is_file())
         };
@@ -289,6 +290,7 @@ struct PackageBuildOptions {
     windows_project_json: Option<String>,
     windows_app_name: String,
     use_jolt: bool,
+    run_web_worker: bool,
     android_arm64: bool,
     android_armv7: bool,
     android_x86_64: bool,
@@ -389,6 +391,92 @@ fn copy_package_directory(source: &Path, destination: &Path) -> Result<(), Strin
         }
     }
     Ok(())
+}
+
+fn capture_emscripten_environment(emsdk_root: &Path) -> Result<Vec<(String, String)>, String> {
+    #[cfg(windows)]
+    let output = {
+        let activation_script = emsdk_root.join("emsdk_env.bat");
+        if !activation_script.is_file() {
+            return Err(format!(
+                "emsdk_env.bat was not found under configured SDK root: {}",
+                emsdk_root.display()
+            ));
+        }
+        use std::os::windows::process::CommandExt;
+
+        // cmd.exe applies special quote stripping to /c. Passing this through
+        // Command::arg() escapes nested quotes and can make CMD execute a
+        // literal escaped path. Supply the complete /c command line verbatim.
+        let command = format!(
+            r#""call "{}" >nul && set""#,
+            activation_script.display()
+        );
+        Command::new("cmd.exe")
+            .args(["/d", "/c"])
+            .raw_arg(command)
+            .output()
+            .map_err(|error| format!("Could not activate Emscripten SDK: {error}"))?
+    };
+
+    #[cfg(not(windows))]
+    let output = {
+        let activation_script = emsdk_root.join("emsdk_env.sh");
+        if !activation_script.is_file() {
+            return Err(format!(
+                "emsdk_env.sh was not found under configured SDK root: {}",
+                emsdk_root.display()
+            ));
+        }
+        Command::new("bash")
+            .args(["-c", "source \"$1\" >/dev/null && env", "voodoo-emsdk"])
+            .arg(&activation_script)
+            .output()
+            .map_err(|error| format!("Could not activate Emscripten SDK: {error}"))?
+    };
+
+    if !output.status.success() {
+        return Err(format!(
+            "Emscripten environment activation failed ({}): {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr)
+        ));
+    }
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let mut variables = Vec::new();
+    for line in stdout.lines() {
+        if let Some((key, value)) = line.split_once('=') {
+            // CMD may emit pseudo variables such as '=C:'. They are not valid
+            // process environment names and are not needed by the toolchain.
+            if !key.is_empty() && !key.starts_with('=') {
+                variables.push((key.to_owned(), value.to_owned()));
+            }
+        }
+    }
+    Ok(variables)
+}
+
+/// Native Windows builds must not inherit Emscripten compiler overrides from the
+/// shell that launched the editor. Web/WebEditor builds deliberately keep their
+/// target-specific Emscripten environment and do not call this helper.
+fn isolate_native_msvc_environment(command: &mut Command) {
+    const INHERITED_TOOLCHAIN_VARS: &[&str] = &[
+        "CC", "CXX", "AR", "RANLIB",
+        "CFLAGS", "CXXFLAGS", "CPPFLAGS", "ARFLAGS",
+        "EMCC", "EMXX", "EMAR", "EMSDK",
+        "EMCC_CFLAGS",
+        "CC_x86_64-pc-windows-msvc", "CXX_x86_64-pc-windows-msvc",
+        "AR_x86_64-pc-windows-msvc",
+        "CC_x86_64_pc_windows_msvc", "CXX_x86_64_pc_windows_msvc",
+        "AR_x86_64_pc_windows_msvc",
+        "CFLAGS_x86_64-pc-windows-msvc", "CXXFLAGS_x86_64-pc-windows-msvc",
+        "CFLAGS_x86_64_pc_windows_msvc", "CXXFLAGS_x86_64_pc_windows_msvc",
+        "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER",
+    ];
+    for name in INHERITED_TOOLCHAIN_VARS {
+        command.env_remove(name);
+    }
 }
 
 fn run_package_command(command: &mut Command, label: &str) -> Result<(), String> {
@@ -540,6 +628,9 @@ fn run_platform_package_build(
 
     match target {
         PackageTarget::Windows => {
+            if cfg!(windows) {
+                isolate_native_msvc_environment(&mut command);
+            }
             if !cfg!(windows) {
                 return "Windows packaging currently requires running the editor on Windows (native MSVC build).".into();
             }
@@ -729,6 +820,15 @@ fn run_platform_package_build(
                 Ok(path) => path,
                 Err(e) => return format!("Emscripten SDK validation failed: {e}"),
             };
+            let emscripten_environment = match capture_emscripten_environment(&emsdk) {
+                Ok(environment) => environment,
+                Err(error) => return format!("Emscripten environment setup failed: {error}"),
+            };
+            // Import every variable exported by emsdk_env so build scripts such
+            // as meshopt see the same SDK environment as an activated terminal.
+            for (key, value) in &emscripten_environment {
+                command.env(key, value);
+            }
             command.env("EMSDK", &emsdk);
             let emscripten_bin = emsdk.join("upstream/emscripten");
             // Emscripten 6.0+ ships native .exe launchers on Windows instead
@@ -771,15 +871,26 @@ fn run_platform_package_build(
                     emsdk.join("upstream").join("bin").display()
                 );
             };
-            // cc-rs build scripts do not reliably resolve Emscripten tools
-            // from PATH on Windows. Pass absolute SDK tool paths explicitly.
+            // Prefer the native Emscripten 6.x .exe launchers. Explicit EMCC
+            // variables are also required by build scripts that bypass cc-rs.
+            command.env("EMCC", &emcc);
+            command.env("EMXX", &emxx);
+            command.env("EMAR", &emar);
+            command.env("CC", &emcc);
+            command.env("CXX", &emxx);
+            command.env("AR", &emar);
             for target in ["wasm32-unknown-emscripten", "wasm32_unknown_emscripten"] {
                 command.env(format!("CC_{target}"), &emcc);
                 command.env(format!("CXX_{target}"), &emxx);
                 command.env(format!("AR_{target}"), &emar);
             }
             command.env("CARGO_TARGET_WASM32_UNKNOWN_EMSCRIPTEN_LINKER", &emxx);
-            let old_path = std::env::var_os("PATH").unwrap_or_default();
+            let activated_path = emscripten_environment
+                .iter()
+                .find(|(key, _)| key.eq_ignore_ascii_case("PATH"))
+                .map(|(_, value)| value.clone())
+                .or_else(|| std::env::var("PATH").ok())
+                .unwrap_or_default();
             let mut paths = vec![emscripten_bin, emsdk.join("upstream").join("bin")];
             if let Some(node_bin) = std::fs::read_dir(emsdk.join("node"))
                 .ok()
@@ -788,7 +899,7 @@ fn run_platform_package_build(
             {
                 paths.push(node_bin);
             }
-            paths.extend(std::env::split_paths(&old_path));
+            paths.extend(std::env::split_paths(std::ffi::OsStr::new(&activated_path)));
             if let Ok(joined) = std::env::join_paths(paths) {
                 command.env("PATH", joined);
             }
@@ -839,7 +950,12 @@ fn run_platform_package_build(
             // Keep this feature enabled for every standalone Web build, and add
             // the Jolt bridge only when the Editor's Web Runtime Jolt option is set.
             if target == PackageTarget::Web {
-                let features = if options.use_jolt {
+                if options.run_web_worker && !options.use_jolt {
+                    return "Run in WebWorker requires Compile Web Runtime with Jolt Physics.".into();
+                }
+                let features = if options.run_web_worker {
+                    "web-runtime,web-physics-worker"
+                } else if options.use_jolt {
                     "web-runtime,voodoo-physics/jolt-cpp"
                 } else {
                     "web-runtime"
@@ -888,6 +1004,22 @@ fn run_platform_package_build(
                     return format!("Jolt archive has no parent directory: {}", jolt_archive.display());
                 };
                 command.env("JOLT_WASM_LIBRARY_DIR", jolt_library_dir);
+                if options.run_web_worker {
+                    let worker_helper = workspace.join("web").join("build-physics-worker.ps1");
+                    if !worker_helper.is_file() {
+                        return format!("Physics worker build helper is missing: {}", worker_helper.display());
+                    }
+                    let mut worker_build = Command::new(if cfg!(windows) { "powershell.exe" } else { "pwsh" });
+                    worker_build.current_dir(&workspace)
+                        .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
+                        .arg(&worker_helper)
+                        .arg("-EmsdkPath").arg(&emsdk)
+                        .arg("-JoltPath").arg(&jolt_root)
+                        .arg("-JoltLibraryDir").arg(jolt_library_dir);
+                    if let Err(error) = run_package_command(&mut worker_build, "Jolt physics worker build") {
+                        return error;
+                    }
+                }
             }
             if let Err(e) = run_package_command(&mut command, build_label) {
                 return e;
@@ -953,6 +1085,23 @@ fn run_platform_package_build(
             // Apache hosting needs the WASM MIME type. Keep this alongside the
             // standalone HTML5 runtime package, not the full WebEditor package.
             if target == PackageTarget::Web {
+                let worker_source = workspace.join("web").join("physics-worker");
+                let worker_output = output_dir.join("physics-worker");
+                if let Err(error) = std::fs::create_dir_all(&worker_output) {
+                    return format!("Could not create physics worker package directory: {error}");
+                }
+                for file in ["protocol.mjs", "host.mjs", "bridge.mjs"] {
+                    if let Err(error) = std::fs::copy(worker_source.join(file), worker_output.join(file)) {
+                        return format!("Could not stage physics worker transport {file}: {error}");
+                    }
+                }
+                if options.run_web_worker {
+                    for file in ["worker.mjs", "smoke-test.html", "jolt-physics-worker.mjs", "jolt-physics-worker.wasm"] {
+                        if let Err(error) = std::fs::copy(worker_source.join(file), worker_output.join(file)) {
+                            return format!("Could not stage physics worker artifact {file}: {error}");
+                        }
+                    }
+                }
                 let htaccess_source = workspace.join("web").join(".htaccess");
                 if let Err(error) = std::fs::copy(&htaccess_source, output_dir.join(".htaccess")) {
                     return format!(
@@ -3348,6 +3497,7 @@ pub struct VoodooEditorApp {
     show_controller_editor: bool,
     controller_editor_kind: ControllerKind,
     show_cinematic_path_popup: bool,
+    ai_node_window: AiNodeWindowState,
     cinematic_preview_previous_controller: Option<ControllerKind>,
     pub show_panels: bool,
     pub show_hierarchy: bool,
@@ -3360,6 +3510,7 @@ pub struct VoodooEditorApp {
     output_search: String,
     output_level: log::LevelFilter,
     pub show_about_popup: bool,
+    show_render_info_popup: bool,
     pub show_package_popup: bool,
     show_customize_editor_popup: bool,
     editor_theme: String,
@@ -3390,6 +3541,7 @@ pub struct VoodooEditorApp {
     can_build_macos: bool,
     package_icon_textures: HashMap<&'static str, egui::TextureHandle>,
     package_use_jolt: bool,
+    package_run_web_worker: bool,
     package_android_arm64: bool,
     package_android_armv7: bool,
     package_android_x86_64: bool,
@@ -3914,6 +4066,7 @@ impl VoodooEditorApp {
                 PackageTarget::RaspberryPi => self.package_raspberry_pi_output.clone(),
             },
             use_jolt: self.package_use_jolt,
+            run_web_worker: target == PackageTarget::Web && self.package_use_jolt && self.package_run_web_worker,
             android_arm64: self.package_android_arm64,
             android_armv7: self.package_android_armv7,
             android_x86_64: self.package_android_x86_64,
@@ -4271,6 +4424,7 @@ impl VoodooEditorApp {
             show_controller_editor: false,
             controller_editor_kind: ControllerKind::Orbit,
             show_cinematic_path_popup: false,
+            ai_node_window: AiNodeWindowState::default(),
             cinematic_preview_previous_controller: None,
             show_panels: true,
             show_hierarchy: true,
@@ -4283,6 +4437,7 @@ impl VoodooEditorApp {
             output_search: String::new(),
             output_level: log::LevelFilter::Trace,
             show_about_popup: false,
+            show_render_info_popup: false,
             show_package_popup: false,
             show_customize_editor_popup: false,
             editor_theme: appearance.theme.clone(),
@@ -4315,6 +4470,7 @@ impl VoodooEditorApp {
             can_build_macos: PackageTarget::MacOS.is_supported_on_host(),
             package_icon_textures: HashMap::new(),
             package_use_jolt: false,
+            package_run_web_worker: false,
             package_android_arm64: true,
             package_android_armv7: false,
             package_android_x86_64: true,
@@ -5467,6 +5623,11 @@ impl VoodooEditorApp {
                     });
 
                     ui.menu_button("Tools", |ui| {
+                        if ui.button("Voodoo AI Node…").clicked() {
+                            self.ai_node_window.open = true;
+                            ui.close_menu();
+                        }
+                        ui.separator();
                         if ui.button("Cinematic Camera Path…").clicked() {
                             self.show_cinematic_path_popup = true;
                             ui.close_menu();
@@ -5687,6 +5848,10 @@ impl VoodooEditorApp {
                             self.output_panel_open = !self.output_panel_open;
                             ui.close_menu();
                         }
+                        if ui.button("Render info").clicked() {
+                            self.show_render_info_popup = true;
+                            ui.close_menu();
+                        }
                         ui.separator();
                         ui.checkbox(&mut self.show_panels, "Master Editor Panels");
                         ui.separator();
@@ -5745,6 +5910,22 @@ impl VoodooEditorApp {
                         self.show_about_popup = !self.show_about_popup;
                     }
 
+                    ui.separator();
+                    let play_button = egui::Button::new(
+                        if self.node_canvas.script_running { "■ STOP" } else { "▶ PLAY" }
+                    )
+                    .fill(if self.node_canvas.script_running {
+                        egui::Color32::from_rgb(150, 55, 55)
+                    } else {
+                        egui::Color32::from_rgb(45, 125, 75)
+                    });
+                    if ui.add_sized([78.0, 24.0], play_button).clicked() {
+                        if self.node_canvas.script_running {
+                            self.node_canvas.stop_requested = true;
+                        } else {
+                            self.node_canvas.play_requested = true;
+                        }
+                    }
                     ui.separator();
                     ui.label("Gizmo:");
                     ui.selectable_value(&mut self.gizmo.mode, GizmoMode::Translate, "Move");
@@ -5972,23 +6153,29 @@ impl VoodooEditorApp {
                 }
             }
 
+            self.ai_node_window.show(ctx, &self.assets);
+
             let mut node_viewport_rect = None;
             if self.show_panels && !self.node_canvas_fullscreen {
                 if self.show_hierarchy {
+                    let screen_width = ctx.screen_rect().width().max(1.0);
+                    let left_min_width = (screen_width * 0.22).min(300.0);
+                    let left_max_width = (screen_width * 0.38).min(520.0).max(left_min_width);
+                    let left_default_width =
+                        (screen_width * 0.27).clamp(left_min_width, left_max_width);
                     egui::SidePanel::left("hierarchy_panel")
-                        .default_width(360.0)
-                        .width_range(300.0..=520.0)
+                        .default_width(left_default_width)
+                        .width_range(left_min_width..=left_max_width)
                         .resizable(true)
                         .show(ctx, |ui| {
                             let panel_clip = ui.max_rect().intersect(ui.clip_rect());
                             ui.set_clip_rect(panel_clip);
+                            let hierarchy_viewport_height = panel_clip.height().max(1.0);
                             egui::ScrollArea::vertical()
                                 .id_salt("hierarchy_panel_outer_scroll")
-                                .max_height(ui.available_height())
+                                .max_height(hierarchy_viewport_height)
                                 .auto_shrink([false, false])
                                 .show(ui, |ui| {
-                                    // Keep nested panel scrollbars clear of the outer panel scrollbar.
-                                    ui.set_width((ui.available_width() - 30.0).max(0.0));
                                     self.hierarchy.draw(
                                         ui,
                                         &mut self.scene,
@@ -6201,17 +6388,32 @@ impl VoodooEditorApp {
                 }
 
                 if self.show_render_panel || self.show_assets_panel {
+                    let remaining_width = ctx.available_rect().width().max(1.0);
+                    let right_min_width = (remaining_width * 0.18).min(220.0);
+                    let right_max_width =
+                        (remaining_width * 0.38).min(420.0).max(right_min_width);
+                    let right_default_width =
+                        (remaining_width * 0.28).clamp(right_min_width, right_max_width);
                     egui::SidePanel::right("right_inspector_panel")
-                        .default_width(290.0)
+                        .default_width(right_default_width)
+                        .width_range(right_min_width..=right_max_width)
+                        .resizable(true)
                         .show(ctx, |ui| {
                             let panel_clip = ui.max_rect().intersect(ui.clip_rect());
                             ui.set_clip_rect(panel_clip);
-                            egui::ScrollArea::vertical()
-                                .id_salt("right_panel_scroll")
-                                .max_height(ui.available_height())
-                                .auto_shrink([false, false])
-                                .show(ui, |ui| {
-                                    if self.show_render_panel {
+                            let panel_height = ui.available_height().max(1.0);
+
+                            // Render controls and Assets are separate dock regions.
+                            // Each owns its own bounded vertical scroll viewport so
+                            // the wheel never has to scroll one combined inspector.
+                            if self.show_render_panel && self.show_assets_panel {
+                                let render_height = (panel_height * 0.36)
+                                    .clamp(140.0, (panel_height - 120.0).max(140.0));
+                                egui::ScrollArea::vertical()
+                                    .id_salt("right_render_panel_scroll")
+                                    .max_height(render_height)
+                                    .auto_shrink([false, false])
+                                    .show(ui, |ui| {
                                         let before_render = (
                                             self.renderer.settings.enable_hiz_occlusion,
                                             self.renderer.settings.enable_ssr,
@@ -6226,11 +6428,7 @@ impl VoodooEditorApp {
                                             self.renderer.settings.exposure.to_bits(),
                                             self.renderer.settings.cull_mode,
                                         );
-                                        draw_render_debugger(
-                                            ui,
-                                            &mut self.renderer.settings,
-                                            &self.renderer.stats,
-                                        );
+                                        draw_render_controls(ui, &mut self.renderer.settings);
                                         let after_render = (
                                             self.renderer.settings.enable_hiz_occlusion,
                                             self.renderer.settings.enable_ssr,
@@ -6249,22 +6447,68 @@ impl VoodooEditorApp {
                                             self.project.dirty = true;
                                             self.has_uncommitted_edit = true;
                                         }
-                                        if self.show_assets_panel {
-                                            ui.separator();
+                                    });
+                                ui.separator();
+                                let act = self.assets_panel.draw(
+                                    ui,
+                                    &mut self.assets,
+                                    &self.cinematic_paths,
+                                    self.active_cinematic_path_id,
+                                );
+                                if !matches!(act, AssetsPanelAction::None) {
+                                    self.pending_asset_action = act;
+                                }
+                            } else if self.show_render_panel {
+                                egui::ScrollArea::vertical()
+                                    .id_salt("right_render_panel_scroll")
+                                    .max_height(panel_height)
+                                    .auto_shrink([false, false])
+                                    .show(ui, |ui| {
+                                        let before_render = (
+                                            self.renderer.settings.enable_hiz_occlusion,
+                                            self.renderer.settings.enable_ssr,
+                                            self.renderer.settings.enable_contact_shadows,
+                                            self.renderer.settings.enable_postfx,
+                                            self.renderer.settings.enable_bloom,
+                                            self.renderer.settings.enable_fxaa,
+                                            self.renderer.settings.enable_motion_blur,
+                                            self.renderer.settings.pcss_softness.to_bits(),
+                                            self.renderer.settings.bloom_strength.to_bits(),
+                                            self.renderer.settings.motion_blur_strength.to_bits(),
+                                            self.renderer.settings.exposure.to_bits(),
+                                            self.renderer.settings.cull_mode,
+                                        );
+                                        draw_render_controls(ui, &mut self.renderer.settings);
+                                        let after_render = (
+                                            self.renderer.settings.enable_hiz_occlusion,
+                                            self.renderer.settings.enable_ssr,
+                                            self.renderer.settings.enable_contact_shadows,
+                                            self.renderer.settings.enable_postfx,
+                                            self.renderer.settings.enable_bloom,
+                                            self.renderer.settings.enable_fxaa,
+                                            self.renderer.settings.enable_motion_blur,
+                                            self.renderer.settings.pcss_softness.to_bits(),
+                                            self.renderer.settings.bloom_strength.to_bits(),
+                                            self.renderer.settings.motion_blur_strength.to_bits(),
+                                            self.renderer.settings.exposure.to_bits(),
+                                            self.renderer.settings.cull_mode,
+                                        );
+                                        if before_render != after_render {
+                                            self.project.dirty = true;
+                                            self.has_uncommitted_edit = true;
                                         }
-                                    }
-                                    if self.show_assets_panel {
-                                        let act = self.assets_panel.draw(
-                                                ui,
-                                                &mut self.assets,
-                                                &self.cinematic_paths,
-                                                self.active_cinematic_path_id,
-                                            );
-                                        if !matches!(act, AssetsPanelAction::None) {
-                                            self.pending_asset_action = act;
-                                        }
-                                    }
-                                });
+                                    });
+                            } else if self.show_assets_panel {
+                                let act = self.assets_panel.draw(
+                                    ui,
+                                    &mut self.assets,
+                                    &self.cinematic_paths,
+                                    self.active_cinematic_path_id,
+                                );
+                                if !matches!(act, AssetsPanelAction::None) {
+                                    self.pending_asset_action = act;
+                                }
+                            }
                         });
                 }
 
@@ -6310,12 +6554,15 @@ impl VoodooEditorApp {
                     .show(ctx, |ui| {
                         ui.set_min_size(panel_rect.size());
                         ui.set_max_size(panel_rect.size());
-                        ui.set_clip_rect(panel_rect);
-                        ui.painter().rect_filled(
-                            panel_rect,
-                            0.0,
-                            egui::Color32::from_rgb(21, 24, 31),
-                        );
+                        let panel_clip = ui.clip_rect().intersect(panel_rect);
+                        ui.set_clip_rect(panel_clip);
+                        ui.painter()
+                            .with_clip_rect(panel_clip)
+                            .rect_filled(
+                                panel_rect,
+                                0.0,
+                                egui::Color32::from_rgb(21, 24, 31),
+                            );
 
                         if self.node_canvas_fullscreen {
                             ui.horizontal(|ui| {
@@ -6780,6 +7027,21 @@ impl VoodooEditorApp {
                                     Err(e) => { ui.colored_label(egui::Color32::YELLOW, e); }
                                 }
                                 if target == PackageTarget::Web {
+                                    ui.add_enabled(
+                                        self.package_use_jolt,
+                                        egui::Checkbox::new(
+                                            &mut self.package_run_web_worker,
+                                            "Run in webworker",
+                                        ),
+                                    )
+                                    .on_hover_text(
+                                        "Runs the Web Runtime Jolt world in a dedicated browser worker. Requires Jolt Physics.",
+                                    );
+                                    if !self.package_use_jolt {
+                                        ui.small("Enable Jolt Physics to use worker-owned HTML5 physics.");
+                                    } else {
+                                        ui.small("Physics simulation runs in a dedicated worker; rendering and Visual Script remain on the main thread.");
+                                    }
                                     ui.checkbox(&mut self.package_use_jolt, "Compile Web Runtime with Jolt Physics (Emscripten)");
                                     if self.package_use_jolt {
                                         match self.package_config.validate_jolt() {
@@ -6951,6 +7213,19 @@ impl VoodooEditorApp {
                 }
             }
 
+            if self.show_render_info_popup {
+                let mut open = self.show_render_info_popup;
+                egui::Window::new("Render info")
+                    .open(&mut open)
+                    .collapsible(false)
+                    .resizable(false)
+                    .default_width(320.0)
+                    .show(ctx, |ui| {
+                        draw_render_info(ui, &self.renderer.stats);
+                    });
+                self.show_render_info_popup = open;
+            }
+
             if self.show_about_popup {
                 let mut open = self.show_about_popup;
                 let mut close_clicked = false;
@@ -6962,22 +7237,23 @@ impl VoodooEditorApp {
                 egui::Window::new("About Voodoo Rust")
                     .open(&mut open)
                     .resizable(false)
-                    .default_width(400.0)
+                    .default_width(440.0)
                     .show(ctx, |ui| {
                         if let Some(texture) = about_emblem {
                             ui.vertical_centered(|ui| {
-                                ui.add(egui::Image::new((texture, egui::vec2(360.0, 360.0))));
+                                ui.add(egui::Image::new((texture, egui::vec2(360.0, 300.0))));
                             });
                         }
-                        ui.heading("Voodoo Rust");
+                        ui.heading("Voodoo Editor");
+                        ui.label("Version 0.5.0 — Rust + WebGPU / Emdawn 3D Engine & Editor");
                         ui.label(format!("Author: {}", env!("CARGO_PKG_AUTHORS")));
-                        ui.label("Version 0.1.0 — Rust + WebGPU / Emdawn 3D Engine & Editor");
                         ui.separator();
                         ui.label("Architecture:");
                         ui.small("• Flat SoA ECS Scene, Lights & Planar Water entities");
                         ui.small("• RHI GPU-Driven Forward/Deferred Pipeline (Hi-Z, PCSS, SSR, Bloom)");
                         ui.small("• Visual Scripting Bytecode VM & WGSL Node Graph (naga)");
                         ui.small("• Custom Kinematic AABB Solver & Rigid-Body Physics");
+                        ui.small("• Web client run physics in a dedicated worker thread (Jolt WASM)");
                         ui.separator();
                         ui.label("Controls:");
                         ui.small("• Right-Drag: Orbit Camera | Scroll: Zoom");
@@ -6986,6 +7262,9 @@ impl VoodooEditorApp {
                         ui.separator();
                         ui.label("Licenses & Asset Attribution:");
                         ui.small("• Engine Source: Apache-2.0 License");
+                        ui.small("• API Docs: https://voodoo-editor.onrender.com/");
+                        ui.small("• Editor source: https://github.com/zlatnaspirala/voodoo-editor");
+                        ui.small(" ------------------------------");
                         ui.small("• Mixamo (mixamo.com): Character models & animation clips in assets/ are royalty-free assets provided by Adobe Mixamo under the Adobe General Terms of Use / Mixamo License (attribution: mixamo.com). Do not redistribute raw Mixamo source files as standalone stock assets.");
                         ui.separator();
                         if ui.button("Close").clicked() {
@@ -7034,7 +7313,8 @@ impl VoodooEditorApp {
                     .order(egui::Order::Middle)
                     .fixed_pos(viewport_rect.min)
                     .show(ctx, |ui| {
-                        ui.set_clip_rect(viewport_rect);
+                        let overlay_clip = ui.clip_rect().intersect(viewport_rect);
+                        ui.set_clip_rect(overlay_clip);
                         let (ui_event, clicked_ui_id) = self.ui_canvas.draw_overlay(
                             ui,
                             viewport_rect,

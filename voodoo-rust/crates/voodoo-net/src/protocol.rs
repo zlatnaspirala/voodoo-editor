@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-pub const PROTOCOL_VERSION: u16 = 5;
+pub const PROTOCOL_VERSION: u16 = 6;
 pub const MAX_PACKET_BYTES: usize = 64 * 1024;
 
 /// Per-entity bitmask controlling which scene channels a networked entity emits automatically.
@@ -117,6 +117,8 @@ pub enum SignalMessage {
     SpawnRejected { request_id: u64, reason: String },
     /// Request legacy ownership of a room-local scene slot.
     ClaimObject { entity_slot: u32 },
+    /// Request authority transfer for a room-local entity after local interaction.
+    RequestObjectTransfer { entity_slot: u32 },
     /// Server-issued ownership state for a room-local entity slot.
     ObjectOwner { entity_slot: u32, peer_id: String },
     /// Server notification that an entity slot no longer has an owner.

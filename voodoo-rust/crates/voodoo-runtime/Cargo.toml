@@ -1,4 +1,3 @@
-
 [package]
 name = "voodoo-runtime"
 version.workspace = true
@@ -9,6 +8,8 @@ license.workspace = true
 default = ["native-runtime"]
 native-runtime = []
 web-runtime = []
+web-physics-worker = ["web-runtime"]
+fluid-simulation = ["dep:voodoo-fluid"]
 
 [[bin]]
 name = "voodoo-runtime-web"
@@ -26,6 +27,7 @@ voodoo-rhi = { path = "../voodoo-rhi" }
 voodoo-gltf = { path = "../voodoo-gltf", default-features = false }
 voodoo-render = { path = "../voodoo-render", default-features = false }
 voodoo-physics = { path = "../voodoo-physics" }
+voodoo-fluid = { path = "../voodoo-fluid", optional = true }
 voodoo-graph = { path = "../voodoo-graph", default-features = false }
 voodoo-net = { path = "../voodoo-net" }
 voodoo-ui = { path = "../voodoo-ui" }
