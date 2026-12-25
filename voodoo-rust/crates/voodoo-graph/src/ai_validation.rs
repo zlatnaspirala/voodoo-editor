@@ -275,7 +275,7 @@ fn validate_vec3_value(
 fn abstract_value_pin_type(value: &AbstractValue) -> Option<PinType> {
     match value {
         AbstractValue::String(_) => Some(PinType::String),
-        AbstractValue::Number(value) if value.is_finite() => Some(PinType::Float),
+        AbstractValue::Number(value) if value.is_finite() && (*value as f32).is_finite() => Some(PinType::Float),
         AbstractValue::Number(_) => None,
         AbstractValue::Boolean(_) => Some(PinType::Bool),
         AbstractValue::Vec3(values) if values.iter().all(|value| value.is_finite()) => Some(PinType::Vec3),
