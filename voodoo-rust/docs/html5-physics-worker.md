@@ -1,0 +1,142 @@
+# HTML5 Physics Worker
+
+Status: **Stage 1 — architecture and implementation plan**
+
+This document tracks the staged work to move the HTML5 runtime's Jolt Physics simulation off the browser main thread. The feature must be opt-in and must not change native Windows physics or the default HTML5 runtime until the worker path is complete and tested.
+
+## Goals
+
+- Keep rendering, input, audio, UI, and the Visual Script VM on the browser main thread initially.
+- Run one authoritative Jolt physics world in a dedicated browser WebWorker.
+- Preserve the existing `PhysicsWorld` behavior and the public physics-facing API where practical.
+- Synchronize body transforms and collision events in batches.
+- Use a fixed simulation timestep and bounded catch-up work.
+- Keep the current non-worker HTML5 path as a fallback.
+- Keep native Windows Jolt builds and their existing CPU compatibility settings unchanged.
+
+## Current repository facts
+
+- `voodoo-physics` already has a Jolt C++ bridge and an Emscripten target path selected by `jolt-cpp`.
+- `web/build-jolt-wasm.ps1` builds a deterministic, non-SIMD Jolt static library for WebAssembly. It currently builds a conventional static archive; it does not create a dedicated browser-worker runtime.
+- `PhysicsWorld` owns a raw Jolt world pointer and currently steps Jolt and writes dynamic-body transforms directly into the main-thread `TransformPool`.
+- `PhysicsWorld::step_and_sync_into` already uses a 1/60 second fixed step with a maximum of four substeps per call. Worker mode must preserve this behavior or document a deliberate, tested change.
+- The current Emscripten runtime configuration is in `.cargo/config-web-runtime.toml`. It is a single runtime build configuration and does not currently enable pthreads.
+- The previous HTML5 Jolt build attempt failed because `libJolt.a` was not present at the configured location. The existing build script is the starting point for validating and producing that archive.
+
+## Architecture decision
+
+### First implementation: dedicated worker, single-threaded Jolt
+
+The first worker milestone is **one dedicated WebWorker that owns one Jolt instance**. This is distinct from enabling Emscripten pthreads:
+
+- A dedicated worker moves physics work to a separate browser execution context.
+- Emscripten pthreads enable additional threads inside a pthread-enabled WebAssembly module and require cross-origin isolation in normal browser deployments.
+- Do not enable pthreads or require SharedArrayBuffer for the first dedicated-worker milestone.
+
+The worker must be the sole owner of its Jolt world. Do not create a second authoritative world on the main thread, and do not attempt to transfer a live C++/WASM pointer between browser threads.
+
+### Thread responsibilities
+
+**Main thread**
+- Owns the scene, ECS, `TransformPool`, renderer, input, audio, and Visual Script VM.
+- Sends physics commands to the worker.
+- Applies returned transform snapshots to scene entities.
+- Dispatches returned collision events to the existing runtime/VM event path.
+- Handles worker startup failure, runtime errors, shutdown, and fallback selection.
+
+**Physics worker**
+- Loads and initializes its own Jolt WASM module and world.
+- Owns body creation/removal, character-controller operations, impulses, kinematic targets, simulation, and collision polling.
+- Advances simulation at a fixed timestep with bounded catch-up.
+- Returns compact batches of body transforms, character state, and collision events.
+- Never accesses renderer or main-thread ECS objects.
+
+## Worker protocol requirements
+
+Define and version a typed protocol before wiring runtime systems to it. At minimum it needs:
+
+- `Init`: gravity, protocol version, and initialization options.
+- `Ready` / `InitFailed`: explicit startup result and diagnostic.
+- `CreateBody` / `BodyCreated`: stable runtime entity key, shape data, motion type, mass, restitution, and initial transform.
+- `RemoveBody`: stable runtime entity key.
+- `SetKinematicTarget`: entity key, transform, and timestep.
+- `ApplyImpulse`: entity key and impulse.
+- Character create, destroy, teleport, and move commands, with a returned resolved character state.
+- `Step`: elapsed time or a bounded number of fixed ticks.
+- `Snapshot`: sequence number, body transforms, character state, and collision events.
+- `Shutdown` / `Stopped`.
+
+Protocol rules:
+
+1. Use stable runtime entity keys, not Rust pointers, ECS addresses, or transient Jolt body IDs as cross-thread identity.
+2. Preserve command ordering. A body must be acknowledged before commands that refer to it are accepted.
+3. Batch commands and snapshots; avoid one message per body or per transform.
+4. Include sequence numbers so stale snapshots can be identified.
+5. Bound payload sizes and validate shape arrays before passing them to the Jolt bridge.
+6. Define behavior for worker crashes, initialization failure, missing browser worker support, and shutdown.
+7. Do not silently run both main-thread and worker physics at once.
+
+## Stages
+
+### Stage 1 — architecture and audit (this change)
+
+- Record current physics ownership and the existing Emscripten/Jolt build path.
+- Specify worker responsibilities, protocol requirements, fallback behavior, and test gates.
+- No runtime behavior changes.
+
+### Stage 2 — worker host and protocol
+
+- Add a small, typed worker protocol and browser worker host.
+- Implement lifecycle, readiness/error reporting, message validation, sequencing, and shutdown.
+- Use a mock/test worker first where feasible; do not claim Jolt runs in the worker yet.
+
+### Stage 3 — worker-owned Jolt WebAssembly
+
+- Produce and load the Jolt WASM module from inside the worker.
+- Ensure all Jolt initialization and world ownership happen inside that worker.
+- Keep the existing single-threaded Jolt build as the first target; do not require SharedArrayBuffer.
+- Verify the Jolt archive and final worker artifacts are actually produced by the build.
+
+### Stage 4 — runtime integration
+
+- Route existing physics operations through a backend boundary.
+- Keep the main-thread backend intact.
+- Synchronize dynamic transforms and collision events in batches.
+- Integrate character-controller operations and Visual Script physics events.
+- Add the opt-in HTML5 setting **Run physics in WebWorker**. Persist it with small project/build configuration data, not large physics payloads.
+- Make worker startup failure visible and provide an explicit safe fallback.
+
+### Stage 5 — optional Jolt internal multithreading
+
+- Evaluate an Emscripten pthread-enabled Jolt build separately.
+- Require and document COOP/COEP and cross-origin isolation only for this mode.
+- Keep this separate from the dedicated-worker checkbox so users can distinguish the two capabilities.
+- Do not enable by default until browser deployment and performance tests pass.
+
+## Test gates
+
+The worker path is not complete until all of the following are tested in a real browser:
+
+- Worker initialization, missing/invalid WASM, worker crash, and clean shutdown.
+- Static ground and triangle-mesh collision.
+- Convex hull and box/sphere rigid bodies.
+- Dynamic transform synchronization without duplicate or stale updates.
+- Collision event delivery to Visual Script.
+- Player character create/move/teleport/destroy and grounded state.
+- Kinematic targets and impulses.
+- Play/Stop, scene reload, and repeated worker startup/shutdown.
+- Main-thread rendering and input remain responsive under physics load.
+- Non-worker HTML5 mode still works.
+- Native Windows Jolt build and its existing non-SIMD/old-hardware settings remain unchanged.
+
+## Non-goals for the first worker milestone
+
+- Moving the Visual Script VM, renderer, or entire runtime into a worker.
+- Sharing a live Jolt pointer or Rust `PhysicsWorld` instance across threads.
+- Requiring SharedArrayBuffer or cross-origin isolation.
+- Enabling Jolt's internal pthread-based multithreading.
+- Replacing the existing deterministic fallback backend.
+
+## Acceptance rule
+
+Do not expose or enable the worker checkbox as a working feature until the worker can initialize its own Jolt world, execute the core physics operations, return synchronized transforms and collision events, and pass the browser test gates above. Until then, the setting must not imply that physics is running in a worker.
