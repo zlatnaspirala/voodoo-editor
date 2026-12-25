@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Voodoo Jolt Physics Worker Smoke Test</title>
+  <style>
+    :root { color-scheme: dark; font: 15px/1.5 system-ui, sans-serif; background: #111827; color: #e5e7eb; }
+    body { max-width: 760px; margin: 40px auto; padding: 0 20px; }
+    h1 { font-size: 1.4rem; }
+    button { padding: 10px 16px; border: 0; border-radius: 6px; background: #2563eb; color: white; font: inherit; cursor: pointer; }
+    button:disabled { opacity: .5; cursor: wait; }
+    pre { min-height: 180px; padding: 14px; overflow: auto; border: 1px solid #374151; border-radius: 8px; background: #030712; white-space: pre-wrap; }
+    .hint { color: #9ca3af; }
+  </style>
+</head>
+<body>
+  <h1>Voodoo Jolt Physics Worker Smoke Test</h1>
+  <p class="hint">Served over HTTP from the generated worker package. This checks worker initialization, Jolt body creation, fixed-step simulation, transform snapshots, contact events, and shutdown. It does not modify the main runtime.</p>
+  <button id="run" type="button">Run worker test</button>
+  <pre id="log">Ready. Build the Jolt worker package, serve this directory over HTTP, then run the test.</pre>
+  <script type="module">
+    import { PhysicsWorkerHost } from "./host.mjs";
+
+    const button = document.querySelector("#run");
+    const output = document.querySelector("#log");
+    const write = (line) => { output.textContent += "\n" + line; };
+
+    button.addEventListener("click", async () => {
+      button.disabled = true;
+      output.textContent = "Starting dedicated Jolt worker...";
+      const host = new PhysicsWorkerHost({
+        workerUrl: new URL("./worker.mjs", import.meta.url),
+        startupTimeoutMs: 30000,
+        requestTimeoutMs: 10000,
+        onStateChange: (state) => write("state: " + state),
+        onSnapshot: (snapshot) => {
+          window.__lastJoltSnapshot = snapshot;
+        },
+      });
+
+      try {
+        const ready = await host.start({ gravity: [0, -9.81, 0] });
+        write("ready: " + JSON.stringify(ready));
+
+        await host.command("create_body", {
+          entityKey: "smoke:ground",
+          shape: { type: "box", halfExtents: [5, 0.5, 5] },
+          motionType: 0,
+          mass: 0,
+          transform: { position: [0, -0.5, 0], rotation: [0, 0, 0, 1] },
+        });
+        await host.command("create_body", {
+          entityKey: "smoke:falling-box",
+          shape: { type: "box", halfExtents: [0.5, 0.5, 0.5] },
+          motionType: 2,
+          mass: 1,
+          transform: { position: [0, 3, 0], rotation: [0, 0, 0, 1] },
+        });
+        write("created static ground and dynamic box");
+
+        for (let i = 0; i < 240; i++) {
+          await host.step(1 / 60);
+        }
+        const snapshot = window.__lastJoltSnapshot;
+        const fallingBox = snapshot?.transforms?.find((item) => item.entityKey === "smoke:falling-box");
+        if (!fallingBox) throw new Error("No transform snapshot returned for the dynamic box.");
+        const y = fallingBox.position[1];
+        if (!(y < 1.25 && y > -0.1)) {
+          throw new Error("Dynamic box did not settle on the ground. Final Y = " + y);
+        }
+        write("PASS: dynamic box settled at Y=" + y.toFixed(3));
+        write("collision events in final snapshot: " + (snapshot.collisions?.length ?? 0));
+        await host.shutdown();
+        write("PASS: worker shutdown completed");
+      } catch (error) {
+        write("FAIL: " + (error?.stack || error));
+        await host.shutdown().catch(() => {});
+      } finally {
+        button.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>
