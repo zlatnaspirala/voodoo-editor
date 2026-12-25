@@ -1345,7 +1345,7 @@ mod web {
     #[cfg(feature = "web-physics-worker")]
     fn physics_worker_eval(script: &str) {
         let Ok(script) = CString::new(script) else {
-            log::error!(" JavaScript bridge call contained an invalid NUL byte");
+            log::error!("Physics worker bridge call contained an invalid NUL byte");
             return;
         };
         unsafe { emscripten_run_script(script.as_ptr()); }
@@ -1354,7 +1354,7 @@ mod web {
     #[cfg(feature = "web-physics-worker")]
     fn physics_worker_start() {
         physics_worker_eval(
-            "globalThis.VoodooPhysicsWorkerBridgePromise?.then(bridge => bridge.start({workerUrl:'./physics-worker/worker.mjs',gravity:[0,-9.81,0]})).catch(error => console.error('', error));"
+            "globalThis.VoodooPhysicsWorkerBridgePromise?.then(bridge => bridge.start({workerUrl:'./physics-worker/worker.mjs',gravity:[0,-9.81,0]})).catch(error => console.error('Physics worker failed:', error));"
         );
     }
 
@@ -1362,14 +1362,14 @@ mod web {
     fn physics_worker_enqueue(command: &str, payload: &serde_json::Value) {
         let command = match serde_json::to_string(command) {
             Ok(value) => value,
-            Err(error) => { log::error!(" Could not encode command: {error}"); return; }
+            Err(error) => { log::error!("Physics worker command encoding failed: {error}"); return; }
         };
         let payload = match serde_json::to_string(payload) {
             Ok(value) => value,
-            Err(error) => { log::error!(" Could not encode command payload: {error}"); return; }
+            Err(error) => { log::error!("Physics worker payload encoding failed: {error}"); return; }
         };
         physics_worker_eval(&format!(
-            "globalThis.VoodooPhysicsWorkerBridgePromise?.then(bridge => bridge.enqueue({command},{payload})).catch(error => console.error('', error));"
+            "globalThis.VoodooPhysicsWorkerBridgePromise?.then(bridge => bridge.enqueue({command},{payload})).catch(error => console.error('Physics worker failed:', error));"
         ));
     }
 
@@ -1377,10 +1377,10 @@ mod web {
     fn physics_worker_enqueue_frame(commands: &[serde_json::Value], elapsed_seconds: f32) {
         let commands = match serde_json::to_string(commands) {
             Ok(value) => value,
-            Err(error) => { log::error!(" Could not encode frame batch: {error}"); return; }
+            Err(error) => { log::error!("Physics worker frame encoding failed: {error}"); return; }
         };
         physics_worker_eval(&format!(
-            "globalThis.VoodooPhysicsWorkerBridgePromise?.then(bridge => bridge.enqueueFrame({commands},{elapsed_seconds})).catch(error => console.error('', error));"
+            "globalThis.VoodooPhysicsWorkerBridgePromise?.then(bridge => bridge.enqueueFrame({commands},{elapsed_seconds})).catch(error => console.error('Physics worker failed:', error));"
         ));
     }
 
@@ -1770,7 +1770,7 @@ mod web {
             if let Some(worker_state) = physics_worker_poll() {
                 if worker_state.get("state").and_then(serde_json::Value::as_str) == Some("failed") {
                     let error = worker_state.get("error").and_then(serde_json::Value::as_str).unwrap_or("unknown worker startup/runtime error");
-                    log::error!(" Worker failed; switching to deterministic main-thread fallback: {error}");
+                    log::error!("Physics worker failed; switching to deterministic main-thread fallback: {error}");
                     physics_worker_eval("if (globalThis.document) { const status = document.getElementById('runtime-status'); if (status) status.textContent = 'VOODOO RUST RUNTIME · PHYSICS WORKER FAILED — USING FALLBACK'; }");
                     state.worker_mode = false;
                 } else {
@@ -2228,7 +2228,7 @@ mod web {
                     "halfHeight": 0.55
                 }));
             }
-            log::info!(" Starting dedicated Jolt worker with {} body registration(s)", worker_bodies.len());
+            log::info!("Jolt worker initialized with {} body registration(s)", worker_bodies.len());
         }
         let boxed = Box::new(RuntimeState {
             rhi,
