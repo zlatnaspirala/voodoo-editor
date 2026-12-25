@@ -36,6 +36,7 @@
         onStateChange: (state) => write("state: " + state),
         onSnapshot: (snapshot) => {
           window.__lastJoltSnapshot = snapshot;
+          collisionCount += snapshot.collisions?.length ?? 0;
         },
       });
 
@@ -70,7 +71,8 @@
           throw new Error("Dynamic box did not settle on the ground. Final Y = " + y);
         }
         write("PASS: dynamic box settled at Y=" + y.toFixed(3));
-        write("collision events in final snapshot: " + (snapshot.collisions?.length ?? 0));
+        if (collisionCount === 0) throw new Error("No Jolt collision event was returned.");
+        write("PASS: received " + collisionCount + " collision event(s)");
         await host.shutdown();
         write("PASS: worker shutdown completed");
       } catch (error) {
