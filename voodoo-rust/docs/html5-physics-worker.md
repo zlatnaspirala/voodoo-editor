@@ -108,7 +108,8 @@ Protocol rules:
 - Keep the main-thread backend intact.
 - Synchronize dynamic transforms and collision events in batches.
 - Integrate character-controller operations and Visual Script physics events.
-- Add the opt-in HTML5 setting **Run physics in WebWorker**. Persist it with small project/build configuration data, not large physics payloads.
+- The HTML5 package popup now displays **Run in WebWorker** as a disabled experimental option. It remains disabled until this stage routes runtime physics operations through the worker and synchronizes transforms/collision events; do not enable it before the browser test gates pass.
+- Persist the setting with small project/build configuration data once the runtime backend integration is complete, not with large physics payloads.
 - Make worker startup failure visible and provide an explicit safe fallback.
 
 ### Stage 5 — optional Jolt internal multithreading
