@@ -18,9 +18,16 @@ if (-not (Test-Path $bridgeSource -PathType Leaf)) { throw "Jolt bridge source n
 
 $env:EMSDK = $emsdkRoot
 $env:JOLT_PHYSICS_DIR = $joltRoot
-$envPath = Join-Path $emsdkRoot "emsdk_env.bat"
-if (-not (Test-Path $envPath -PathType Leaf)) { throw "emsdk_env.bat not found: $envPath" }
-$environmentLines = & $env:ComSpec /d /s /c ('call "' + $envPath + '" >nul && set')
+$env:EMSDK = $emsdkRoot
+if ($env:OS -eq "Windows_NT") {
+    $envPath = Join-Path $emsdkRoot "emsdk_env.bat"
+    if (-not (Test-Path $envPath -PathType Leaf)) { throw "emsdk_env.bat not found: $envPath" }
+    $environmentLines = & $env:ComSpec /d /s /c ('call "' + $envPath + '" >nul && set')
+} else {
+    $envPath = Join-Path $emsdkRoot "emsdk_env.sh"
+    if (-not (Test-Path $envPath -PathType Leaf)) { throw "emsdk_env.sh not found: $envPath" }
+    $environmentLines = & bash -c 'source "$1" >/dev/null && env' _ $envPath
+}
 if ($LASTEXITCODE -ne 0) { throw "Could not initialize Emscripten SDK." }
 foreach ($line in $environmentLines) {
     if ($line -match "^([^=]+)=(.*)$") {
