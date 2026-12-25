@@ -87,10 +87,21 @@ The worker uses a 1/60 second fixed timestep and at most four substeps per
 request. Step replies are accompanied by a batched snapshot of body transforms
 and collision events.
 
-## Stage boundary
+## Runtime integration (Stage 4)
 
-This worker is not yet instantiated by the runtime. The current main-thread
-physics backend remains the default and unchanged. The UI checkbox is still
-withheld until Stage 4 connects the host to runtime lifecycle, scene body
-registration, transform synchronization, and VM collision events. Real browser
-tests are still required before calling this feature complete.
+The HTML5 runtime now loads 'bridge.mjs' from its shell when built with the
+'web-physics-worker' Cargo feature. The Editor's **Run in webworker** package
+option enables this feature and requires Web Jolt. The main-thread WASM build
+keeps the deterministic fallback as a standby; it does not instantiate a
+second Jolt world. The separately linked Jolt module is owned by the worker.
+
+The runtime registers saved colliders with stable scene-slot entity keys,
+batches kinematic targets and character movement before each step, applies
+dynamic transform snapshots to the scene, and routes collision pairs through
+the existing Visual Script 'OnCollision' dispatch. Impulses and body motion
+changes are forwarded to the worker. Worker startup/runtime failure is logged
+and switches simulation back to the deterministic fallback.
+
+Protocol tests and a worker-enabled Emscripten compile-check run in CI. The
+real-browser acceptance gates in 'docs/html5-physics-worker.md' remain
+mandatory before describing the feature as production-verified.
