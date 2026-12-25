@@ -83,6 +83,7 @@ export function validatePhysicsWorkerMessage(message) {
       PhysicsWorkerCommand.REMOVE_BODY,
       PhysicsWorkerCommand.SET_KINEMATIC_TARGET,
       PhysicsWorkerCommand.APPLY_IMPULSE,
+      PhysicsWorkerCommand.SET_MOTION_TYPE,
     ]);
     if (entityCommands.has(message.payload.command)) {
       assertStableEntityKey(commandPayload.entityKey);
