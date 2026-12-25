@@ -448,6 +448,28 @@ fn capture_emscripten_environment(emsdk_root: &Path) -> Result<Vec<(String, Stri
     Ok(variables)
 }
 
+/// Native Windows builds must not inherit Emscripten compiler overrides from the
+/// shell that launched the editor. Web/WebEditor builds deliberately keep their
+/// target-specific Emscripten environment and do not call this helper.
+fn isolate_native_msvc_environment(command: &mut Command) {
+    const INHERITED_TOOLCHAIN_VARS: &[&str] = &[
+        "CC", "CXX", "AR", "RANLIB",
+        "CFLAGS", "CXXFLAGS", "CPPFLAGS", "ARFLAGS",
+        "EMCC", "EMXX", "EMAR", "EMSDK",
+        "EMCC_CFLAGS",
+        "CC_x86_64-pc-windows-msvc", "CXX_x86_64-pc-windows-msvc",
+        "AR_x86_64-pc-windows-msvc",
+        "CC_x86_64_pc_windows_msvc", "CXX_x86_64_pc_windows_msvc",
+        "AR_x86_64_pc_windows_msvc",
+        "CFLAGS_x86_64-pc-windows-msvc", "CXXFLAGS_x86_64-pc-windows-msvc",
+        "CFLAGS_x86_64_pc_windows_msvc", "CXXFLAGS_x86_64_pc_windows_msvc",
+        "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER",
+    ];
+    for name in INHERITED_TOOLCHAIN_VARS {
+        command.env_remove(name);
+    }
+}
+
 fn run_package_command(command: &mut Command, label: &str) -> Result<(), String> {
     let output = command.output().map_err(|e| format!("{label}: could not start command: {e}"))?;
     if output.status.success() {
@@ -597,6 +619,9 @@ fn run_platform_package_build(
 
     match target {
         PackageTarget::Windows => {
+            if cfg!(windows) {
+                isolate_native_msvc_environment(&mut command);
+            }
             if !cfg!(windows) {
                 return "Windows packaging currently requires running the editor on Windows (native MSVC build).".into();
             }
