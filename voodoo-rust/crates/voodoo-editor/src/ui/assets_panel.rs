@@ -562,476 +562,476 @@ impl AssetsPanelState {
             .max_height(ui.available_height().max(1.0))
             .auto_shrink([false, false])
             .show(ui, |ui| {
-            // Category Filter Chips
-            let total_all = assets.entries.len();
-            let count_models = assets
-                .entries
-                .iter()
-                .filter(|e| AssetCategoryFilter::Models.matches(e))
-                .count();
-            let count_textures = assets
-                .entries
-                .iter()
-                .filter(|e| AssetCategoryFilter::Textures.matches(e))
-                .count();
-            let count_bvh = assets
-                .entries
-                .iter()
-                .filter(|e| AssetCategoryFilter::AnimBvh.matches(e))
-                .count();
-            let count_terrains = assets
-                .entries
-                .iter()
-                .filter(|e| AssetCategoryFilter::Terrains.matches(e))
-                .count();
-            let count_fonts = assets
-                .entries
-                .iter()
-                .filter(|e| AssetCategoryFilter::Fonts.matches(e))
-                .count();
+                // Category Filter Chips
+                let total_all = assets.entries.len();
+                let count_models = assets
+                    .entries
+                    .iter()
+                    .filter(|e| AssetCategoryFilter::Models.matches(e))
+                    .count();
+                let count_textures = assets
+                    .entries
+                    .iter()
+                    .filter(|e| AssetCategoryFilter::Textures.matches(e))
+                    .count();
+                let count_bvh = assets
+                    .entries
+                    .iter()
+                    .filter(|e| AssetCategoryFilter::AnimBvh.matches(e))
+                    .count();
+                let count_terrains = assets
+                    .entries
+                    .iter()
+                    .filter(|e| AssetCategoryFilter::Terrains.matches(e))
+                    .count();
+                let count_fonts = assets
+                    .entries
+                    .iter()
+                    .filter(|e| AssetCategoryFilter::Fonts.matches(e))
+                    .count();
 
-            let categories = [
-                (AssetCategoryFilter::All, "All", total_all, Color32::from_rgb(180, 195, 215)),
-                (AssetCategoryFilter::Models, "Models", count_models, Color32::from_rgb(56, 189, 248)),
-                (AssetCategoryFilter::Textures, "Textures", count_textures, Color32::from_rgb(244, 63, 94)),
-                (AssetCategoryFilter::AnimBvh, "BVH / Mocap", count_bvh, Color32::from_rgb(34, 197, 94)),
-                (AssetCategoryFilter::Terrains, "Terrains", count_terrains, Color32::from_rgb(45, 212, 191)),
-                (AssetCategoryFilter::Fonts, "Fonts", count_fonts, Color32::from_rgb(129, 140, 248)),
-            ];
+                let categories = [
+                    (AssetCategoryFilter::All, "All", total_all, Color32::from_rgb(180, 195, 215)),
+                    (AssetCategoryFilter::Models, "Models", count_models, Color32::from_rgb(56, 189, 248)),
+                    (AssetCategoryFilter::Textures, "Textures", count_textures, Color32::from_rgb(244, 63, 94)),
+                    (AssetCategoryFilter::AnimBvh, "BVH / Mocap", count_bvh, Color32::from_rgb(34, 197, 94)),
+                    (AssetCategoryFilter::Terrains, "Terrains", count_terrains, Color32::from_rgb(45, 212, 191)),
+                    (AssetCategoryFilter::Fonts, "Fonts", count_fonts, Color32::from_rgb(129, 140, 248)),
+                ];
 
-            ui.horizontal_wrapped(|ui| {
-                for (cat, label, count, col) in categories {
-                    let is_active = self.category == cat;
-                    let btn_text = format!("{label} ({count})");
-                    let btn = if is_active {
-                        egui::Button::new(RichText::new(btn_text).color(Color32::WHITE).strong())
-                            .fill(Color32::from_rgba_unmultiplied(col.r() / 3, col.g() / 3, col.b() / 3, 255))
-                            .stroke(Stroke::new(1.5_f32, col))
-                    } else {
-                        egui::Button::new(RichText::new(btn_text).color(col))
-                            .fill(Color32::from_rgb(24, 28, 38))
-                            .stroke(Stroke::new(1.0_f32, Color32::from_rgb(45, 52, 68)))
-                    };
-                    if ui.add(btn).clicked() && self.category != cat {
-                        self.category = cat;
-                        self.subfolder_filter.clear();
-                    }
-                }
-            });
-
-            // Folder Combobox and Search Filter
-            self.folder_index_scratch.clear();
-            for (index, entry) in assets.entries.iter().enumerate() {
-                if self.category.matches(entry) && !entry.folder().is_empty() {
-                    self.folder_index_scratch.push(index);
-                }
-            }
-            self.folder_index_scratch.sort_unstable_by(|&left, &right| {
-                assets.entries[left].folder().cmp(assets.entries[right].folder())
-            });
-            self.folder_index_scratch.dedup_by(|left, right| {
-                assets.entries[*left].folder() == assets.entries[*right].folder()
-            });
-
-            ui.horizontal(|ui| {
-                ui.label("Folder:");
-                let display_folder = if self.subfolder_filter.is_empty() { "All Subfolders" } else { self.subfolder_filter.as_str() };
-                egui::ComboBox::from_id_salt("assets_subfolder_cb")
-                    .width(180.0)
-                    .selected_text(compact_asset_folder_label(display_folder))
-                    .show_ui(ui, |ui| {
-                        ui.set_width(230.0);
-                        ui.set_max_width(230.0);
-                        if ui.selectable_label(self.subfolder_filter.is_empty(), "All Subfolders").clicked() {
+                ui.horizontal_wrapped(|ui| {
+                    for (cat, label, count, col) in categories {
+                        let is_active = self.category == cat;
+                        let btn_text = format!("{label} ({count})");
+                        let btn = if is_active {
+                            egui::Button::new(RichText::new(btn_text).color(Color32::WHITE).strong())
+                                .fill(Color32::from_rgba_unmultiplied(col.r() / 3, col.g() / 3, col.b() / 3, 255))
+                                .stroke(Stroke::new(1.5_f32, col))
+                        } else {
+                            egui::Button::new(RichText::new(btn_text).color(col))
+                                .fill(Color32::from_rgb(24, 28, 38))
+                                .stroke(Stroke::new(1.0_f32, Color32::from_rgb(45, 52, 68)))
+                        };
+                        if ui.add(btn).clicked() && self.category != cat {
+                            self.category = cat;
                             self.subfolder_filter.clear();
                         }
-                        for &folder_index in &self.folder_index_scratch {
-                            let folder = assets.entries[folder_index].folder();
-                            let is_sel = self.subfolder_filter == folder;
-                            if ui.add_sized([218.0, 22.0], egui::SelectableLabel::new(is_sel, compact_asset_folder_label(folder))).on_hover_text(folder).clicked() {
-                                self.subfolder_filter.clear();
-                                self.subfolder_filter.push_str(folder);
-                            }
-                        }
-                    });
-
-                if !self.subfolder_filter.is_empty() && ui.small_button("Clear").clicked() {
-                    self.subfolder_filter.clear();
-                }
-
-                ui.separator();
-                ui.label("Search:");
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.filter)
-                        .hint_text("glb, zombie, mutant...")
-                        .desired_width(120.0),
-                );
-                if !self.filter.is_empty() && ui.small_button("×").clicked() {
-                    self.filter.clear();
-                }
-            });
-
-            ui.separator();
-
-            // Filter and collect entries
-            let needle = self.filter.trim();
-            self.matching_index_scratch.clear();
-            for (index, e) in assets.entries.iter().enumerate() {
-                if !self.category.matches(e) {
-                    continue;
-                }
-                if !self.subfolder_filter.is_empty() {
-                    let folder = e.folder();
-                    if folder != self.subfolder_filter
-                        && !folder.strip_prefix(&self.subfolder_filter).is_some_and(|rest| rest.starts_with('/'))
-                    {
-                        continue;
                     }
-                }
-                if !needle.is_empty() {
-                    let ext = Path::new(&e.rel_path).extension().and_then(|ext| ext.to_str()).unwrap_or("");
-                    if !contains_ascii_case_insensitive(&e.rel_path, needle)
-                        && !contains_ascii_case_insensitive(e.file_name(), needle)
-                        && !contains_ascii_case_insensitive(ext, needle)
-                    {
-                        continue;
-                    }
-                }
-                self.matching_index_scratch.push(index);
-            }
-
-            // Default selection if none selected
-            if self.selected_rel_path.is_none() {
-                if let Some(&first_index) = self.matching_index_scratch.first() {
-                    self.selected_rel_path = Some(assets.entries[first_index].rel_path.clone());
-                }
-            }
-
-            ui.horizontal(|ui| {
-                ui.small(format!(
-                    "Showing {} of {} assets",
-                    self.matching_index_scratch.len(),
-                    assets.entries.len()
-                ));
-                if (!self.subfolder_filter.is_empty() || !self.filter.is_empty() || self.category != AssetCategoryFilter::All)
-                    && ui.small_button("Reset Filters").clicked()
-                {
-                    self.category = AssetCategoryFilter::All;
-                    self.subfolder_filter.clear();
-                    self.filter.clear();
-                }
-            });
-
-            // Compact icon-only asset grid. Full file details remain available on hover
-            // and in the selected asset preview below.
-            // The inspector owns the vertical viewport. Keep the asset grid in that
-            // same scroll flow instead of nesting a second vertical scrollbar.
-            ui.vertical(|ui| {
-                    let available_width = ui.available_width().max(1.0);
-                    let columns = ((available_width / 96.0).floor() as usize).max(1);
-                    let item_width = ((available_width
-                        - 4.0 * columns.saturating_sub(1) as f32)
-                        / columns as f32)
-                        .max(1.0);
-                    let item_size = Vec2::new(item_width, 104.0);
-                    let icon_side = (item_width - 8.0).clamp(1.0, 48.0);
-                    let icon_size = Vec2::splat(icon_side);
-                    egui::Grid::new("assets_icon_grid")
-                        .num_columns(columns)
-                        .spacing(Vec2::splat(4.0))
-                        .show(ui, |ui| {
-                            for (item_index, &entry_index) in self.matching_index_scratch.iter().enumerate() {
-                                let entry = &assets.entries[entry_index];
-                                let is_selected =
-                                    self.selected_rel_path.as_deref() == Some(entry.rel_path.as_str());
-                                let (item_rect, item_response) =
-                                    ui.allocate_exact_size(item_size, egui::Sense::click());
-
-                                if item_response.clicked() && !is_selected {
-                                    self.selected_rel_path = Some(entry.rel_path.clone());
-                                    self.cached = None;
-                                }
-
-                                if is_selected {
-                                    ui.painter().rect_filled(
-                                        item_rect,
-                                        5.0,
-                                        Color32::from_rgb(33, 62, 102),
-                                    );
-                                    ui.painter().rect_stroke(
-                                        item_rect,
-                                        5.0,
-                                        Stroke::new(1.0_f32, Color32::from_rgb(60, 130, 230)),
-                                    );
-                                } else if item_response.hovered() {
-                                    ui.painter().rect_filled(
-                                        item_rect,
-                                        5.0,
-                                        Color32::from_rgb(30, 36, 48),
-                                    );
-                                }
-
-                                let icon_center = Pos2::new(item_rect.center().x, item_rect.min.y + 27.0);
-                                let icon_rect = Rect::from_center_size(icon_center, icon_size);
-                                let ext = entry.extension();
-                                paint_asset_icon(
-                                    ui.painter(),
-                                    icon_rect,
-                                    entry.kind,
-                                    &ext,
-                                    self.icon_textures.get(asset_icon_texture_key(entry.kind, &ext)),
-                                );
-
-                                let filename_color = if is_selected {
-                                    Color32::WHITE
-                                } else {
-                                    Color32::from_rgb(205, 211, 222)
-                                };
-                                let text_inset = (item_width * 0.04).min(4.0);
-                                let filename_clip = Rect::from_min_max(
-                                    Pos2::new(item_rect.min.x + text_inset, item_rect.min.y + 53.0),
-                                    Pos2::new(item_rect.max.x - text_inset, item_rect.max.y - 3.0),
-                                );
-                                let filename_galley = ui.painter().layout(
-                                    entry.file_name().to_owned(),
-                                    FontId::proportional(10.5),
-                                    filename_color,
-                                    filename_clip.width(),
-                                );
-                                let filename_pos = Pos2::new(
-                                    item_rect.center().x - filename_galley.size().x * 0.5,
-                                    filename_clip.min.y,
-                                );
-                                ui.painter()
-                                    .with_clip_rect(filename_clip)
-                                    .galley(filename_pos, filename_galley, filename_color);
-
-                                item_response.on_hover_ui(|ui| {
-                                    ui.strong(&entry.rel_path);
-                                    ui.small(format!(
-                                        "Format: {} | Size: {} bytes ({:.2} KB)",
-                                        entry.kind.label(),
-                                        entry.byte_len,
-                                        entry.byte_len as f32 / 1024.0
-                                    ));
-                                });
-
-                                if (item_index + 1) % columns == 0 {
-                                    ui.end_row();
-                                }
-                            }
-                        });
                 });
 
-            ui.separator();
+                // Folder Combobox and Search Filter
+                self.folder_index_scratch.clear();
+                for (index, entry) in assets.entries.iter().enumerate() {
+                    if self.category.matches(entry) && !entry.folder().is_empty() {
+                        self.folder_index_scratch.push(index);
+                    }
+                }
+                self.folder_index_scratch.sort_unstable_by(|&left, &right| {
+                    assets.entries[left].folder().cmp(assets.entries[right].folder())
+                });
+                self.folder_index_scratch.dedup_by(|left, right| {
+                    assets.entries[*left].folder() == assets.entries[*right].folder()
+                });
 
-            // Selected Asset Preview Card
-            let mut request_delete: Option<String> = None;
-            let mut request_rename: Option<String> = None;
-            if let Some(selected_path) = self.selected_rel_path.clone() {
-                let needs_refresh = self
-                    .cached
-                    .as_ref()
-                    .map(|c| c.rel_path != selected_path)
-                    .unwrap_or(true);
-                if needs_refresh {
-                    self.cached = Some(build_preview(assets, &selected_path));
+                ui.horizontal(|ui| {
+                    ui.label("Folder:");
+                    let display_folder = if self.subfolder_filter.is_empty() { "All Subfolders" } else { self.subfolder_filter.as_str() };
+                    egui::ComboBox::from_id_salt("assets_subfolder_cb")
+                        .width(180.0)
+                        .selected_text(compact_asset_folder_label(display_folder))
+                        .show_ui(ui, |ui| {
+                            ui.set_width(230.0);
+                            ui.set_max_width(230.0);
+                            if ui.selectable_label(self.subfolder_filter.is_empty(), "All Subfolders").clicked() {
+                                self.subfolder_filter.clear();
+                            }
+                            for &folder_index in &self.folder_index_scratch {
+                                let folder = assets.entries[folder_index].folder();
+                                let is_sel = self.subfolder_filter == folder;
+                                if ui.add_sized([218.0, 22.0], egui::SelectableLabel::new(is_sel, compact_asset_folder_label(folder))).on_hover_text(folder).clicked() {
+                                    self.subfolder_filter.clear();
+                                    self.subfolder_filter.push_str(folder);
+                                }
+                            }
+                        });
+
+                    if !self.subfolder_filter.is_empty() && ui.small_button("Clear").clicked() {
+                        self.subfolder_filter.clear();
+                    }
+
+                    ui.separator();
+                    ui.label("Search:");
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.filter)
+                            .hint_text("glb, zombie, mutant...")
+                            .desired_width(120.0),
+                    );
+                    if !self.filter.is_empty() && ui.small_button("×").clicked() {
+                        self.filter.clear();
+                    }
+                });
+
+                ui.separator();
+
+                // Filter and collect entries
+                let needle = self.filter.trim();
+                self.matching_index_scratch.clear();
+                for (index, e) in assets.entries.iter().enumerate() {
+                    if !self.category.matches(e) {
+                        continue;
+                    }
+                    if !self.subfolder_filter.is_empty() {
+                        let folder = e.folder();
+                        if folder != self.subfolder_filter
+                            && !folder.strip_prefix(&self.subfolder_filter).is_some_and(|rest| rest.starts_with('/'))
+                        {
+                            continue;
+                        }
+                    }
+                    if !needle.is_empty() {
+                        let ext = Path::new(&e.rel_path).extension().and_then(|ext| ext.to_str()).unwrap_or("");
+                        if !contains_ascii_case_insensitive(&e.rel_path, needle)
+                            && !contains_ascii_case_insensitive(e.file_name(), needle)
+                            && !contains_ascii_case_insensitive(ext, needle)
+                        {
+                            continue;
+                        }
+                    }
+                    self.matching_index_scratch.push(index);
                 }
 
-                if let Some(preview) = &self.cached {
-                    egui::Frame::group(ui.style())
-                        .fill(Color32::from_rgb(26, 30, 40))
-                        .stroke(Stroke::new(1.0_f32, Color32::from_rgb(60, 72, 95)))
-                        .show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                let (preview_icon_rect, _) = ui.allocate_exact_size(
-                                    Vec2::new(24.0, 24.0),
-                                    egui::Sense::hover(),
-                                );
-                                let ext = Path::new(&preview.rel_path)
-                                    .extension()
-                                    .and_then(|e| e.to_str())
-                                    .map(|s| s.to_ascii_lowercase())
-                                    .unwrap_or_default();
-                                paint_asset_icon(ui.painter(), preview_icon_rect, preview.kind, &ext, self.icon_textures.get(asset_icon_texture_key(preview.kind, &ext)));
+                // Default selection if none selected
+                if self.selected_rel_path.is_none() {
+                    if let Some(&first_index) = self.matching_index_scratch.first() {
+                        self.selected_rel_path = Some(assets.entries[first_index].rel_path.clone());
+                    }
+                }
 
-                                let kind_col = kind_color(preview.kind);
-                                ui.colored_label(
-                                    kind_col,
-                                    RichText::new(format!("[{}]", preview.kind.label())).strong(),
-                                );
-                                ui.strong(&preview.rel_path);
-                            });
-                            ui.small(format!(
-                                "Size: {} bytes ({:.2} KB)",
-                                preview.byte_len,
-                                preview.byte_len as f32 / 1024.0
-                            ));
+                ui.horizontal(|ui| {
+                    ui.small(format!(
+                        "Showing {} of {} assets",
+                        self.matching_index_scratch.len(),
+                        assets.entries.len()
+                    ));
+                    if (!self.subfolder_filter.is_empty() || !self.filter.is_empty() || self.category != AssetCategoryFilter::All)
+                        && ui.small_button("Reset Filters").clicked()
+                    {
+                        self.category = AssetCategoryFilter::All;
+                        self.subfolder_filter.clear();
+                        self.filter.clear();
+                    }
+                });
 
-                            if let Some(err) = &preview.error {
-                                ui.colored_label(Color32::from_rgb(240, 95, 95), err);
-                            } else {
-                                for line in &preview.summary_lines {
-                                    ui.label(line);
-                                }
-                                if !preview.materials.is_empty() {
-                                    ui.separator();
-                                    ui.small("Materials:");
-                                    for (name, rgba, met, rough) in preview.materials.iter().take(4) {
-                                        ui.horizontal(|ui| {
-                                            let col = Color32::from_rgba_unmultiplied(
-                                                (rgba[0].clamp(0.0, 1.0) * 255.0) as u8,
-                                                (rgba[1].clamp(0.0, 1.0) * 255.0) as u8,
-                                                (rgba[2].clamp(0.0, 1.0) * 255.0) as u8,
-                                                255,
-                                            );
-                                            let (rect, _) = ui.allocate_exact_size(
-                                                egui::vec2(12.0, 12.0),
-                                                egui::Sense::hover(),
-                                            );
-                                            ui.painter().rect_filled(rect, 2.0, col);
-                                            ui.small(format!("{name} (M:{met:.2} R:{rough:.2})"));
-                                        });
+                // Compact icon-only asset grid. Full file details remain available on hover
+                // and in the selected asset preview below.
+                // The inspector owns the vertical viewport. Keep the asset grid in that
+                // same scroll flow instead of nesting a second vertical scrollbar.
+                ui.vertical(|ui| {
+                        let available_width = ui.available_width().max(1.0);
+                        let columns = ((available_width / 96.0).floor() as usize).max(1);
+                        let item_width = ((available_width
+                            - 4.0 * columns.saturating_sub(1) as f32)
+                            / columns as f32)
+                            .max(1.0);
+                        let item_size = Vec2::new(item_width, 104.0);
+                        let icon_side = (item_width - 8.0).clamp(1.0, 48.0);
+                        let icon_size = Vec2::splat(icon_side);
+                        egui::Grid::new("assets_icon_grid")
+                            .num_columns(columns)
+                            .spacing(Vec2::splat(4.0))
+                            .show(ui, |ui| {
+                                for (item_index, &entry_index) in self.matching_index_scratch.iter().enumerate() {
+                                    let entry = &assets.entries[entry_index];
+                                    let is_selected =
+                                        self.selected_rel_path.as_deref() == Some(entry.rel_path.as_str());
+                                    let (item_rect, item_response) =
+                                        ui.allocate_exact_size(item_size, egui::Sense::click());
+
+                                    if item_response.clicked() && !is_selected {
+                                        self.selected_rel_path = Some(entry.rel_path.clone());
+                                        self.cached = None;
+                                    }
+
+                                    if is_selected {
+                                        ui.painter().rect_filled(
+                                            item_rect,
+                                            5.0,
+                                            Color32::from_rgb(33, 62, 102),
+                                        );
+                                        ui.painter().rect_stroke(
+                                            item_rect,
+                                            5.0,
+                                            Stroke::new(1.0_f32, Color32::from_rgb(60, 130, 230)),
+                                        );
+                                    } else if item_response.hovered() {
+                                        ui.painter().rect_filled(
+                                            item_rect,
+                                            5.0,
+                                            Color32::from_rgb(30, 36, 48),
+                                        );
+                                    }
+
+                                    let icon_center = Pos2::new(item_rect.center().x, item_rect.min.y + 27.0);
+                                    let icon_rect = Rect::from_center_size(icon_center, icon_size);
+                                    let ext = entry.extension();
+                                    paint_asset_icon(
+                                        ui.painter(),
+                                        icon_rect,
+                                        entry.kind,
+                                        &ext,
+                                        self.icon_textures.get(asset_icon_texture_key(entry.kind, &ext)),
+                                    );
+
+                                    let filename_color = if is_selected {
+                                        Color32::WHITE
+                                    } else {
+                                        Color32::from_rgb(205, 211, 222)
+                                    };
+                                    let text_inset = (item_width * 0.04).min(4.0);
+                                    let filename_clip = Rect::from_min_max(
+                                        Pos2::new(item_rect.min.x + text_inset, item_rect.min.y + 53.0),
+                                        Pos2::new(item_rect.max.x - text_inset, item_rect.max.y - 3.0),
+                                    );
+                                    let filename_galley = ui.painter().layout(
+                                        entry.file_name().to_owned(),
+                                        FontId::proportional(10.5),
+                                        filename_color,
+                                        filename_clip.width(),
+                                    );
+                                    let filename_pos = Pos2::new(
+                                        item_rect.center().x - filename_galley.size().x * 0.5,
+                                        filename_clip.min.y,
+                                    );
+                                    ui.painter()
+                                        .with_clip_rect(filename_clip)
+                                        .galley(filename_pos, filename_galley, filename_color);
+
+                                    item_response.on_hover_ui(|ui| {
+                                        ui.strong(&entry.rel_path);
+                                        ui.small(format!(
+                                            "Format: {} | Size: {} bytes ({:.2} KB)",
+                                            entry.kind.label(),
+                                            entry.byte_len,
+                                            entry.byte_len as f32 / 1024.0
+                                        ));
+                                    });
+
+                                    if (item_index + 1) % columns == 0 {
+                                        ui.end_row();
                                     }
                                 }
-                            }
+                            });
+                    });
 
-                            let can_spawn = matches!(
-                                preview.kind,
-                                AssetKind::ModelGlb | AssetKind::ModelObj | AssetKind::TerrainJson
-                            );
-                            let can_node = matches!(
-                                preview.kind,
-                                AssetKind::ModelGlb
-                                    | AssetKind::ModelObj
-                                    | AssetKind::ModelPly
-                                    | AssetKind::TerrainJson
-                                    | AssetKind::AnimBvh
-                                    | AssetKind::Texture
-                            );
+                ui.separator();
 
-                            ui.separator();
-                            ui.horizontal_wrapped(|ui| {
-                                if can_spawn && ui.button("Spawn in Scene").clicked() {
-                                    action = AssetsPanelAction::SpawnAsset(preview.rel_path.clone());
-                                }
-                                if can_node && ui.button("+ Asset Node").clicked() {
-                                    action = AssetsPanelAction::AddScriptNode(
-                                        preview.rel_path.clone(),
-                                        preview.kind,
+                // Selected Asset Preview Card
+                let mut request_delete: Option<String> = None;
+                let mut request_rename: Option<String> = None;
+                if let Some(selected_path) = self.selected_rel_path.clone() {
+                    let needs_refresh = self
+                        .cached
+                        .as_ref()
+                        .map(|c| c.rel_path != selected_path)
+                        .unwrap_or(true);
+                    if needs_refresh {
+                        self.cached = Some(build_preview(assets, &selected_path));
+                    }
+
+                    if let Some(preview) = &self.cached {
+                        egui::Frame::group(ui.style())
+                            .fill(Color32::from_rgb(26, 30, 40))
+                            .stroke(Stroke::new(1.0_f32, Color32::from_rgb(60, 72, 95)))
+                            .show(ui, |ui| {
+                                ui.horizontal(|ui| {
+                                    let (preview_icon_rect, _) = ui.allocate_exact_size(
+                                        Vec2::new(24.0, 24.0),
+                                        egui::Sense::hover(),
                                     );
+                                    let ext = Path::new(&preview.rel_path)
+                                        .extension()
+                                        .and_then(|e| e.to_str())
+                                        .map(|s| s.to_ascii_lowercase())
+                                        .unwrap_or_default();
+                                    paint_asset_icon(ui.painter(), preview_icon_rect, preview.kind, &ext, self.icon_textures.get(asset_icon_texture_key(preview.kind, &ext)));
+
+                                    let kind_col = kind_color(preview.kind);
+                                    ui.colored_label(
+                                        kind_col,
+                                        RichText::new(format!("[{}]", preview.kind.label())).strong(),
+                                    );
+                                    ui.strong(&preview.rel_path);
+                                });
+                                ui.small(format!(
+                                    "Size: {} bytes ({:.2} KB)",
+                                    preview.byte_len,
+                                    preview.byte_len as f32 / 1024.0
+                                ));
+
+                                if let Some(err) = &preview.error {
+                                    ui.colored_label(Color32::from_rgb(240, 95, 95), err);
+                                } else {
+                                    for line in &preview.summary_lines {
+                                        ui.label(line);
+                                    }
+                                    if !preview.materials.is_empty() {
+                                        ui.separator();
+                                        ui.small("Materials:");
+                                        for (name, rgba, met, rough) in preview.materials.iter().take(4) {
+                                            ui.horizontal(|ui| {
+                                                let col = Color32::from_rgba_unmultiplied(
+                                                    (rgba[0].clamp(0.0, 1.0) * 255.0) as u8,
+                                                    (rgba[1].clamp(0.0, 1.0) * 255.0) as u8,
+                                                    (rgba[2].clamp(0.0, 1.0) * 255.0) as u8,
+                                                    255,
+                                                );
+                                                let (rect, _) = ui.allocate_exact_size(
+                                                    egui::vec2(12.0, 12.0),
+                                                    egui::Sense::hover(),
+                                                );
+                                                ui.painter().rect_filled(rect, 2.0, col);
+                                                ui.small(format!("{name} (M:{met:.2} R:{rough:.2})"));
+                                            });
+                                        }
+                                    }
                                 }
-                                let is_bundled = assets.is_bundled_asset(&preview.rel_path);
-                                if preview.kind == AssetKind::Material
-                                    && ui.add_enabled(!is_bundled, egui::Button::new("Rename")).clicked()
-                                {
-                                    self.rename_name = Path::new(&preview.rel_path)
-                                        .file_stem()
-                                        .and_then(|stem| stem.to_str())
-                                        .unwrap_or("Material")
-                                        .to_string();
-                                    request_rename = Some(preview.rel_path.clone());
+
+                                let can_spawn = matches!(
+                                    preview.kind,
+                                    AssetKind::ModelGlb | AssetKind::ModelObj | AssetKind::TerrainJson
+                                );
+                                let can_node = matches!(
+                                    preview.kind,
+                                    AssetKind::ModelGlb
+                                        | AssetKind::ModelObj
+                                        | AssetKind::ModelPly
+                                        | AssetKind::TerrainJson
+                                        | AssetKind::AnimBvh
+                                        | AssetKind::Texture
+                                );
+
+                                ui.separator();
+                                ui.horizontal_wrapped(|ui| {
+                                    if can_spawn && ui.button("Spawn in Scene").clicked() {
+                                        action = AssetsPanelAction::SpawnAsset(preview.rel_path.clone());
+                                    }
+                                    if can_node && ui.button("+ Asset Node").clicked() {
+                                        action = AssetsPanelAction::AddScriptNode(
+                                            preview.rel_path.clone(),
+                                            preview.kind,
+                                        );
+                                    }
+                                    let is_bundled = assets.is_bundled_asset(&preview.rel_path);
+                                    if preview.kind == AssetKind::Material
+                                        && ui.add_enabled(!is_bundled, egui::Button::new("Rename")).clicked()
+                                    {
+                                        self.rename_name = Path::new(&preview.rel_path)
+                                            .file_stem()
+                                            .and_then(|stem| stem.to_str())
+                                            .unwrap_or("Material")
+                                            .to_string();
+                                        request_rename = Some(preview.rel_path.clone());
+                                    }
+                                    if ui.add_enabled(!is_bundled, egui::Button::new("Delete"))
+                                        .on_hover_text(if is_bundled {
+                                            "Bundled engine assets cannot be deleted"
+                                        } else {
+                                            "Delete only this selected asset"
+                                        })
+                                        .clicked()
+                                    {
+                                        request_delete = Some(preview.rel_path.clone());
+                                    }
+                                });
+                            });
+                    }
+                } else {
+                    ui.label("No assets found matching current filters.");
+                }
+
+                if let Some(path) = request_rename {
+                    self.rename_target = Some(path);
+                }
+                if let Some(path) = self.rename_target.clone() {
+                    let mut open = true;
+                    let mut confirm_rename = false;
+                    let mut cancel_rename = false;
+                    egui::Window::new("Rename material asset")
+                        .collapsible(false)
+                        .resizable(false)
+                        .open(&mut open)
+                        .show(ui.ctx(), |ui| {
+                            ui.label(format!("Rename assets/{path}"));
+                            ui.horizontal(|ui| {
+                                ui.label("Name:");
+                                ui.add(egui::TextEdit::singleline(&mut self.rename_name).desired_width(190.0));
+                                ui.label(".material");
+                            });
+                            ui.horizontal(|ui| {
+                                if ui.button("Rename").clicked() {
+                                    confirm_rename = true;
                                 }
-                                if ui.add_enabled(!is_bundled, egui::Button::new("Delete"))
-                                    .on_hover_text(if is_bundled {
-                                        "Bundled engine assets cannot be deleted"
-                                    } else {
-                                        "Delete only this selected asset"
-                                    })
-                                    .clicked()
-                                {
-                                    request_delete = Some(preview.rel_path.clone());
+                                if ui.button("Cancel").clicked() {
+                                    cancel_rename = true;
                                 }
                             });
                         });
-                }
-            } else {
-                ui.label("No assets found matching current filters.");
-            }
-
-            if let Some(path) = request_rename {
-                self.rename_target = Some(path);
-            }
-            if let Some(path) = self.rename_target.clone() {
-                let mut open = true;
-                let mut confirm_rename = false;
-                let mut cancel_rename = false;
-                egui::Window::new("Rename material asset")
-                    .collapsible(false)
-                    .resizable(false)
-                    .open(&mut open)
-                    .show(ui.ctx(), |ui| {
-                        ui.label(format!("Rename assets/{path}"));
-                        ui.horizontal(|ui| {
-                            ui.label("Name:");
-                            ui.add(egui::TextEdit::singleline(&mut self.rename_name).desired_width(190.0));
-                            ui.label(".material");
-                        });
-                        ui.horizontal(|ui| {
-                            if ui.button("Rename").clicked() {
-                                confirm_rename = true;
+                    if confirm_rename {
+                        match assets.rename_material_asset(&path, &self.rename_name) {
+                            Ok(new_path) => {
+                                self.selected_rel_path = Some(new_path.clone());
+                                self.cached = None;
+                                self.status_message = Some(format!("Renamed material to {new_path}"));
                             }
-                            if ui.button("Cancel").clicked() {
-                                cancel_rename = true;
-                            }
-                        });
-                    });
-                if confirm_rename {
-                    match assets.rename_material_asset(&path, &self.rename_name) {
-                        Ok(new_path) => {
-                            self.selected_rel_path = Some(new_path.clone());
-                            self.cached = None;
-                            self.status_message = Some(format!("Renamed material to {new_path}"));
+                            Err(error) => self.status_message = Some(error),
                         }
-                        Err(error) => self.status_message = Some(error),
+                        self.rename_target = None;
+                    } else if cancel_rename || !open {
+                        self.rename_target = None;
                     }
-                    self.rename_target = None;
-                } else if cancel_rename || !open {
-                    self.rename_target = None;
                 }
-            }
 
-            if let Some(path) = request_delete {
-                self.delete_confirmation = Some(path);
-            }
+                if let Some(path) = request_delete {
+                    self.delete_confirmation = Some(path);
+                }
 
-            if let Some(path) = self.delete_confirmation.clone() {
-                let mut open = true;
-                let mut confirm_delete = false;
-                let mut cancel_delete = false;
-                egui::Window::new("Delete selected asset?")
-                    .collapsible(false)
-                    .resizable(false)
-                    .open(&mut open)
-                    .show(ui.ctx(), |ui| {
-                        ui.label(format!("Delete assets/{path}?"));
-                        ui.label(RichText::new("This removes the file from the project assets folder.").weak());
-                        ui.horizontal(|ui| {
-                            if ui.button(RichText::new("Delete").color(Color32::from_rgb(255, 120, 120))).clicked() {
-                                confirm_delete = true;
-                            }
-                            if ui.button("Cancel").clicked() {
-                                cancel_delete = true;
-                            }
+                if let Some(path) = self.delete_confirmation.clone() {
+                    let mut open = true;
+                    let mut confirm_delete = false;
+                    let mut cancel_delete = false;
+                    egui::Window::new("Delete selected asset?")
+                        .collapsible(false)
+                        .resizable(false)
+                        .open(&mut open)
+                        .show(ui.ctx(), |ui| {
+                            ui.label(format!("Delete assets/{path}?"));
+                            ui.label(RichText::new("This removes the file from the project assets folder.").weak());
+                            ui.horizontal(|ui| {
+                                if ui.button(RichText::new("Delete").color(Color32::from_rgb(255, 120, 120))).clicked() {
+                                    confirm_delete = true;
+                                }
+                                if ui.button("Cancel").clicked() {
+                                    cancel_delete = true;
+                                }
+                            });
                         });
-                    });
-                if confirm_delete {
-                    match assets.delete_asset(&path) {
-                        Ok(()) => {
-                            self.selected_rel_path = None;
-                            self.cached = None;
-                            self.status_message = Some(format!("Deleted {path}"));
+                    if confirm_delete {
+                        match assets.delete_asset(&path) {
+                            Ok(()) => {
+                                self.selected_rel_path = None;
+                                self.cached = None;
+                                self.status_message = Some(format!("Deleted {path}"));
+                            }
+                            Err(error) => self.status_message = Some(error),
                         }
-                        Err(error) => self.status_message = Some(error),
+                        self.delete_confirmation = None;
+                    } else if cancel_delete || !open {
+                        self.delete_confirmation = None;
                     }
-                    self.delete_confirmation = None;
-                } else if cancel_delete || !open {
-                    self.delete_confirmation = None;
                 }
-            }
-            if let Some(message) = &self.status_message {
-                ui.label(RichText::new(message).color(Color32::from_rgb(145, 210, 170)));
-            }
+                if let Some(message) = &self.status_message {
+                    ui.label(RichText::new(message).color(Color32::from_rgb(145, 210, 170)));
+                }
             });
 
         action
