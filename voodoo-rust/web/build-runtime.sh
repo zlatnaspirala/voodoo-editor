@@ -29,6 +29,7 @@ if [[ "${VOODOO_WEB_PHYSICS_WORKER:-0}" == "1" ]]; then
   fi
   web/build-physics-worker.sh
   cp web/physics-worker/worker.mjs "$stage/physics-worker/"
+  cp web/physics-worker/smoke-test.html "$stage/physics-worker/"
   cp web/physics-worker/jolt-physics-worker.mjs "$stage/physics-worker/"
   cp web/physics-worker/jolt-physics-worker.wasm "$stage/physics-worker/"
 fi
