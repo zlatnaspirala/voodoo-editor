@@ -219,6 +219,46 @@ function executeCommand(command, payload) {
   switch (command) {
     case PhysicsWorkerCommand.CREATE_BODY:
       return createBody(payload);
+    case PhysicsWorkerCommand.REPLACE_BODY: {
+      const bodyId = requiredBody(payload.entityKey);
+      let linear = [0, 0, 0];
+      let angular = [0, 0, 0];
+      let linearPtr = 0;
+      let angularPtr = 0;
+      try {
+        if (payload.motionType === 2) {
+          linearPtr = moduleInstance._malloc(12);
+          angularPtr = moduleInstance._malloc(12);
+          if (!linearPtr || !angularPtr) throw new Error("Could not allocate worker velocity buffers.");
+          moduleInstance._voodoo_jolt_get_body_velocities(world, bodyId, linearPtr, angularPtr);
+          linear = Array.from(moduleInstance.HEAPF32.subarray(linearPtr >> 2, (linearPtr >> 2) + 3));
+          angular = Array.from(moduleInstance.HEAPF32.subarray(angularPtr >> 2, (angularPtr >> 2) + 3));
+        }
+      } finally {
+        if (linearPtr) moduleInstance._free(linearPtr);
+        if (angularPtr) moduleInstance._free(angularPtr);
+      }
+      executeCommand(PhysicsWorkerCommand.REMOVE_BODY, { entityKey: payload.entityKey });
+      const created = executeCommand(PhysicsWorkerCommand.CREATE_BODY, payload);
+      if (payload.motionType === 2) {
+        linearPtr = moduleInstance._malloc(12);
+        angularPtr = moduleInstance._malloc(12);
+        if (!linearPtr || !angularPtr) {
+          if (linearPtr) moduleInstance._free(linearPtr);
+          if (angularPtr) moduleInstance._free(angularPtr);
+          throw new Error("Could not allocate replacement velocity buffers.");
+        }
+        try {
+          moduleInstance.HEAPF32.set(linear, linearPtr >> 2);
+          moduleInstance.HEAPF32.set(angular, angularPtr >> 2);
+          moduleInstance._voodoo_jolt_set_body_velocities(world, requiredBody(payload.entityKey), linearPtr, angularPtr);
+        } finally {
+          moduleInstance._free(linearPtr);
+          moduleInstance._free(angularPtr);
+        }
+      }
+      return { ...created, replaced: true };
+    }
     case PhysicsWorkerCommand.REMOVE_BODY: {
       const bodyId = requiredBody(payload.entityKey);
       moduleInstance._voodoo_jolt_remove_body(world, bodyId);
