@@ -13,7 +13,7 @@ use crate::ui::gizmo::{GizmoMode, GizmoState};
 use crate::ui::hierarchy::{HierarchyUiState, PendingSpawnKind};
 use crate::ui::node_canvas::{GraphEditorTab, NodeCanvasState};
 use crate::ui::subscript_window::SubScriptWindowState;
-use crate::ui::viewport::draw_render_debugger;
+use crate::ui::viewport::{draw_render_controls, draw_render_info};
 use glam::{EulerRot, Mat4, Quat, Vec2, Vec3};
 use voodoo_runtime::{
     core as voodoo_core, gltf as voodoo_gltf, graph as voodoo_graph, net as voodoo_net,
@@ -3510,6 +3510,7 @@ pub struct VoodooEditorApp {
     output_search: String,
     output_level: log::LevelFilter,
     pub show_about_popup: bool,
+    show_render_info_popup: bool,
     pub show_package_popup: bool,
     show_customize_editor_popup: bool,
     editor_theme: String,
@@ -4436,6 +4437,7 @@ impl VoodooEditorApp {
             output_search: String::new(),
             output_level: log::LevelFilter::Trace,
             show_about_popup: false,
+            show_render_info_popup: false,
             show_package_popup: false,
             show_customize_editor_popup: false,
             editor_theme: appearance.theme.clone(),
@@ -5846,6 +5848,10 @@ impl VoodooEditorApp {
                             self.output_panel_open = !self.output_panel_open;
                             ui.close_menu();
                         }
+                        if ui.button("Render info").clicked() {
+                            self.show_render_info_popup = true;
+                            ui.close_menu();
+                        }
                         ui.separator();
                         ui.checkbox(&mut self.show_panels, "Master Editor Panels");
                         ui.separator();
@@ -5904,6 +5910,22 @@ impl VoodooEditorApp {
                         self.show_about_popup = !self.show_about_popup;
                     }
 
+                    ui.separator();
+                    let play_button = egui::Button::new(
+                        if self.node_canvas.script_running { "■ STOP" } else { "▶ PLAY" }
+                    )
+                    .fill(if self.node_canvas.script_running {
+                        egui::Color32::from_rgb(150, 55, 55)
+                    } else {
+                        egui::Color32::from_rgb(45, 125, 75)
+                    });
+                    if ui.add_sized([78.0, 24.0], play_button).clicked() {
+                        if self.node_canvas.script_running {
+                            self.node_canvas.stop_requested = true;
+                        } else {
+                            self.node_canvas.play_requested = true;
+                        }
+                    }
                     ui.separator();
                     ui.label("Gizmo:");
                     ui.selectable_value(&mut self.gizmo.mode, GizmoMode::Translate, "Move");
@@ -6406,11 +6428,7 @@ impl VoodooEditorApp {
                                             self.renderer.settings.exposure.to_bits(),
                                             self.renderer.settings.cull_mode,
                                         );
-                                        draw_render_debugger(
-                                            ui,
-                                            &mut self.renderer.settings,
-                                            &self.renderer.stats,
-                                        );
+                                        draw_render_controls(ui, &mut self.renderer.settings);
                                         let after_render = (
                                             self.renderer.settings.enable_hiz_occlusion,
                                             self.renderer.settings.enable_ssr,
@@ -6460,11 +6478,7 @@ impl VoodooEditorApp {
                                             self.renderer.settings.exposure.to_bits(),
                                             self.renderer.settings.cull_mode,
                                         );
-                                        draw_render_debugger(
-                                            ui,
-                                            &mut self.renderer.settings,
-                                            &self.renderer.stats,
-                                        );
+                                        draw_render_controls(ui, &mut self.renderer.settings);
                                         let after_render = (
                                             self.renderer.settings.enable_hiz_occlusion,
                                             self.renderer.settings.enable_ssr,
@@ -7197,6 +7211,19 @@ impl VoodooEditorApp {
                         accent_rgb: self.editor_accent_rgb,
                     });
                 }
+            }
+
+            if self.show_render_info_popup {
+                let mut open = self.show_render_info_popup;
+                egui::Window::new("Render info")
+                    .open(&mut open)
+                    .collapsible(false)
+                    .resizable(false)
+                    .default_width(320.0)
+                    .show(ctx, |ui| {
+                        draw_render_info(ui, &self.renderer.stats);
+                    });
+                self.show_render_info_popup = open;
             }
 
             if self.show_about_popup {
