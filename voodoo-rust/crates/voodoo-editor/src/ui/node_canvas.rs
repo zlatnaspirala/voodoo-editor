@@ -588,7 +588,6 @@ impl NodeCanvasState {
 
     fn draw_script_variables_panel(&mut self, ui: &mut egui::Ui) {
         ui.set_clip_rect(ui.max_rect().intersect(ui.clip_rect()));
-        ui.set_min_width(238.0);
         ui.heading("Variables");
         ui.label("Project-level Visual Script data");
         if ui.button("+ Add Variable").clicked() {
@@ -624,10 +623,10 @@ impl NodeCanvasState {
                 }
                 for variable in variables.iter_mut() {
                     ui.group(|ui| {
-                        ui.horizontal(|ui| {
+                        ui.horizontal_wrapped(|ui| {
                             if ui.add(
                                 egui::TextEdit::singleline(&mut variable.name)
-                                    .desired_width(78.0)
+                                    .desired_width(ui.available_width().min(78.0))
                                     .hint_text("Variable name"),
                             ).changed() {
                                 changed = true;
@@ -640,7 +639,7 @@ impl NodeCanvasState {
                             };
                             egui::ComboBox::from_id_salt(("script_variable_type", variable.id))
                                 .selected_text(type_label)
-                                .width(68.0)
+                                .width(ui.available_width().min(68.0))
                                 .show_ui(ui, |ui| {
                                     for (ty, label) in [
                                         (ScriptVariableType::Number, "Number"),
@@ -679,7 +678,7 @@ impl NodeCanvasState {
                             }
                             ScriptValue::String(value) => {
                                 ui.label("Default");
-                                if ui.add(egui::TextEdit::singleline(value).desired_width(210.0)).changed() {
+                                if ui.add(egui::TextEdit::singleline(value).desired_width(ui.available_width().min(210.0))).changed() {
                                     changed = true;
                                 }
                             }
@@ -690,7 +689,7 @@ impl NodeCanvasState {
                                 });
                                 let response = ui.add(
                                     egui::TextEdit::multiline(draft)
-                                        .desired_width(218.0)
+                                        .desired_width(ui.available_width().min(218.0))
                                         .desired_rows(4)
                                         .font(egui::TextStyle::Monospace),
                                 );
@@ -936,8 +935,9 @@ impl NodeCanvasState {
                 egui::Layout::left_to_right(egui::Align::Min),
                 |ui| {
                     let panel_height = ui.available_height();
+                    let variables_width = (ui.available_width() * 0.32).min(246.0).max(0.0);
                     ui.allocate_ui_with_layout(
-                        Vec2::new(246.0, panel_height),
+                        Vec2::new(variables_width, panel_height),
                         egui::Layout::top_down(egui::Align::Min),
                         |ui| self.draw_script_variables_panel(ui),
                     );

@@ -114,7 +114,8 @@ impl AiNodeWindowState {
                     egui::Layout::left_to_right(egui::Align::Min),
                     |workspace_ui| {
                         workspace_ui.set_min_size(workspace);
-                        let panel_width = 350.0_f32.min((workspace_ui.available_width() * 0.38).max(290.0));
+                        let available_width = workspace_ui.available_width().max(0.0);
+                        let panel_width = (available_width * 0.38).min(350.0);
                         workspace_ui.allocate_ui_with_layout(
                             Vec2::new(panel_width, workspace_ui.available_height()),
                             egui::Layout::top_down(egui::Align::Min),

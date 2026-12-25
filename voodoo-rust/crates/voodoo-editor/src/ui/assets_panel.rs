@@ -717,15 +717,18 @@ impl AssetsPanelState {
 
         // Compact icon-only asset grid. Full file details remain available on hover
         // and in the selected asset preview below.
-        egui::ScrollArea::vertical()
-            .id_salt("assets_list_scroll")
-            .max_height(ui.available_height().min(220.0).max(72.0))
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                let icon_size = Vec2::splat(48.0);
-                let item_size = Vec2::new(96.0, 104.0);
-                let available_width = ui.available_width().max(item_size.x);
-                let columns = ((available_width / item_size.x).floor() as usize).max(1);
+        // The inspector owns the vertical viewport. Keep the asset grid in that
+        // same scroll flow instead of nesting a second vertical scrollbar.
+        ui.vertical(|ui| {
+                let available_width = ui.available_width().max(1.0);
+                let columns = ((available_width / 96.0).floor() as usize).max(1);
+                let item_width = ((available_width
+                    - 4.0 * columns.saturating_sub(1) as f32)
+                    / columns as f32)
+                    .max(1.0);
+                let item_size = Vec2::new(item_width, 104.0);
+                let icon_side = (item_width - 8.0).clamp(1.0, 48.0);
+                let icon_size = Vec2::splat(icon_side);
                 egui::Grid::new("assets_icon_grid")
                     .num_columns(columns)
                     .spacing(Vec2::splat(4.0))
@@ -777,9 +780,10 @@ impl AssetsPanelState {
                             } else {
                                 Color32::from_rgb(205, 211, 222)
                             };
+                            let text_inset = (item_width * 0.04).min(4.0);
                             let filename_clip = Rect::from_min_max(
-                                Pos2::new(item_rect.min.x + 4.0, item_rect.min.y + 53.0),
-                                Pos2::new(item_rect.max.x - 4.0, item_rect.max.y - 3.0),
+                                Pos2::new(item_rect.min.x + text_inset, item_rect.min.y + 53.0),
+                                Pos2::new(item_rect.max.x - text_inset, item_rect.max.y - 3.0),
                             );
                             let filename_galley = ui.painter().layout(
                                 entry.file_name().to_owned(),

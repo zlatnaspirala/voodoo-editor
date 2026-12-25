@@ -5985,9 +5985,14 @@ impl VoodooEditorApp {
             let mut node_viewport_rect = None;
             if self.show_panels && !self.node_canvas_fullscreen {
                 if self.show_hierarchy {
+                    let screen_width = ctx.screen_rect().width().max(1.0);
+                    let left_min_width = (screen_width * 0.22).min(300.0);
+                    let left_max_width = (screen_width * 0.38).min(520.0).max(left_min_width);
+                    let left_default_width =
+                        (screen_width * 0.27).clamp(left_min_width, left_max_width);
                     egui::SidePanel::left("hierarchy_panel")
-                        .default_width(360.0)
-                        .width_range(300.0..=520.0)
+                        .default_width(left_default_width)
+                        .width_range(left_min_width..=left_max_width)
                         .resizable(true)
                         .show(ctx, |ui| {
                             let panel_clip = ui.max_rect().intersect(ui.clip_rect());
@@ -5997,8 +6002,6 @@ impl VoodooEditorApp {
                                 .max_height(ui.available_height())
                                 .auto_shrink([false, false])
                                 .show(ui, |ui| {
-                                    // Keep nested panel scrollbars clear of the outer panel scrollbar.
-                                    ui.set_width((ui.available_width() - 30.0).max(0.0));
                                     self.hierarchy.draw(
                                         ui,
                                         &mut self.scene,
@@ -6211,8 +6214,15 @@ impl VoodooEditorApp {
                 }
 
                 if self.show_render_panel || self.show_assets_panel {
+                    let remaining_width = ctx.available_rect().width().max(1.0);
+                    let right_min_width = (remaining_width * 0.18).min(220.0);
+                    let right_max_width =
+                        (remaining_width * 0.38).min(420.0).max(right_min_width);
+                    let right_default_width =
+                        (remaining_width * 0.28).clamp(right_min_width, right_max_width);
                     egui::SidePanel::right("right_inspector_panel")
-                        .default_width(290.0)
+                        .default_width(right_default_width)
+                        .width_range(right_min_width..=right_max_width)
                         .show(ctx, |ui| {
                             let panel_clip = ui.max_rect().intersect(ui.clip_rect());
                             ui.set_clip_rect(panel_clip);
@@ -6320,12 +6330,15 @@ impl VoodooEditorApp {
                     .show(ctx, |ui| {
                         ui.set_min_size(panel_rect.size());
                         ui.set_max_size(panel_rect.size());
-                        ui.set_clip_rect(panel_rect);
-                        ui.painter().rect_filled(
-                            panel_rect,
-                            0.0,
-                            egui::Color32::from_rgb(21, 24, 31),
-                        );
+                        let panel_clip = ui.clip_rect().intersect(panel_rect);
+                        ui.set_clip_rect(panel_clip);
+                        ui.painter()
+                            .with_clip_rect(panel_clip)
+                            .rect_filled(
+                                panel_rect,
+                                0.0,
+                                egui::Color32::from_rgb(21, 24, 31),
+                            );
 
                         if self.node_canvas_fullscreen {
                             ui.horizontal(|ui| {
@@ -7044,7 +7057,8 @@ impl VoodooEditorApp {
                     .order(egui::Order::Middle)
                     .fixed_pos(viewport_rect.min)
                     .show(ctx, |ui| {
-                        ui.set_clip_rect(viewport_rect);
+                        let overlay_clip = ui.clip_rect().intersect(viewport_rect);
+                        ui.set_clip_rect(overlay_clip);
                         let (ui_event, clicked_ui_id) = self.ui_canvas.draw_overlay(
                             ui,
                             viewport_rect,

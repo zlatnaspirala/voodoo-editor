@@ -266,10 +266,9 @@ impl HierarchyUiState {
         ));
         ui.separator();
 
-        egui::ScrollArea::vertical()
-            .id_salt("scene_hierarchy_entities")
-            .max_height(190.0)
-            .show(ui, |ui| {
+        // The hierarchy dock owns vertical scrolling; this list participates
+        // in the parent viewport rather than creating a nested vertical bar.
+        ui.vertical(|ui| {
             for (id, meta) in &scene.entities {
                 if hidden_entities.contains(&id) {
                     continue;
@@ -347,10 +346,8 @@ impl HierarchyUiState {
         });
 
         // Dedicated UI Canvas Tree Container
-        egui::ScrollArea::vertical()
-            .id_salt("app_game_ui_tree")
-            .max_height(110.0)
-            .show(ui, |ui| {
+        // Keep the UI tree inside the same hierarchy viewport.
+        ui.vertical(|ui| {
             let canvas_selected = self.selected_ui_element == Some(0);
             let canvas_row = ui.add_sized(
                 [ui.available_width(), 23.0],

@@ -224,8 +224,8 @@ impl SubScriptWindowState {
             let window_title = format!("💎 Standalone Sub-Scene & Script Studio — [{root_name}]");
             let screen_size = screen.size();
             let default_size = Vec2::new(
-                (screen_size.x * 0.94).clamp(900.0, 1800.0),
-                (screen_size.y * 0.90).clamp(620.0, 1100.0),
+                (screen_size.x * 0.94).clamp(320.0, 1800.0).min(screen_size.x),
+                (screen_size.y * 0.90).clamp(240.0, 1100.0).min(screen_size.y),
             );
             let default_pos = screen.center() - default_size * 0.5;
             egui::Window::new(window_title)
@@ -234,7 +234,7 @@ impl SubScriptWindowState {
                 .resizable(true)
                 .default_pos(default_pos)
                 .default_size(default_size)
-                .min_size(Vec2::new(900.0, 600.0))
+                .min_size(Vec2::new(screen_size.x.min(900.0), screen_size.y.min(600.0)))
                 .frame(
                     egui::Frame::window(&ctx.style())
                         .fill(Color32::from_rgb(16, 20, 28))
@@ -286,7 +286,7 @@ impl SubScriptWindowState {
                 workspace.set_min_size(workspace_size);
                 let panel_height = workspace.available_height().max(0.0);
                 workspace.horizontal(|row| {
-                    let left_width = 280.0_f32.min((row.available_width() - 320.0).max(220.0));
+                    let left_width = (row.available_width().max(0.0) * 0.32).min(280.0);
                     row.allocate_ui_with_layout(
                         Vec2::new(left_width, panel_height),
                         egui::Layout::top_down(egui::Align::LEFT),
@@ -464,7 +464,8 @@ impl SubScriptWindowState {
 
         let children = scene.children_of(root_eid);
 
-        egui::ScrollArea::vertical().max_height(140.0).show(ui, |ui| {
+        // The left hierarchy viewport owns scrolling; keep the child list in it.
+        ui.vertical(|ui| {
             // Parent Root Item
             let is_root_sel = self.selected_child == Some(root_eid);
             let phys_tag = if physics.has_body(root_eid) { " ⚡" } else { "" };
