@@ -21,4 +21,5 @@ Copy-Item "web/shell-runtime.html" (Join-Path $stage "shell.html") -Force
 Copy-Item "web/.htaccess" (Join-Path $stage ".htaccess") -Force
 $workerStage = Join-Path $stage "physics-worker"
 New-Item -ItemType Directory -Force -Path $workerStage | Out-Null
-Copy-Item "web/physics-worker/*" $workerStage -Recurse -Force
+Copy-Item "web/physics-worker/protocol.mjs" $workerStage -Force
+Copy-Item "web/physics-worker/host.mjs" $workerStage -Force
