@@ -870,6 +870,7 @@ impl NetworkSession {
         self.local_peer_id = None;
         self.entity_owners.clear();
         self.requested_ownership.clear();
+        self.requested_transfers.clear();
         log::info!("[RuntimeNet] Disconnect requested");
         #[cfg(target_os = "emscripten")]
         unsafe { voodoo_rtc_disconnect(); }
@@ -887,6 +888,7 @@ impl NetTransport for NetworkSession {
         self.local_peer_id = None;
         self.entity_owners.clear();
         self.requested_ownership.clear();
+        self.requested_transfers.clear();
         #[cfg(target_os = "emscripten")]
         if let (Ok(u), Ok(r)) = (
             std::ffi::CString::new(signaling_url),
