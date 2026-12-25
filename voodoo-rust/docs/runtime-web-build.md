@@ -14,7 +14,13 @@ Each target has its own Cargo configuration and Emscripten shell:
 
 Run web/build-runtime.ps1 or web/build-runtime.sh for the game runtime.
 Run web/build-editor.ps1 or web/build-editor.sh for the editor.
-The Emscripten SDK must be activated before running either script.
+
+The Windows PowerShell scripts initialize EMSDK automatically. They prefer
+Emscripten 6.x native launchers (emcc.exe / em++.exe / emar.exe), then fall
+back to legacy .bat or extensionless launchers. They also set the compiler
+environment used by Cargo build scripts such as meshopt. The scripts read
+EMSDK and Jolt paths from voodoo.package.config.json when explicit parameters
+or environment variables are not supplied.
 
 ## Browser physics backend
 
