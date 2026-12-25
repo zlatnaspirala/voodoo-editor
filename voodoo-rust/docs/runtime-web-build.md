@@ -25,19 +25,22 @@ or environment variables are not supplied.
 ## Browser physics backend
 
 The Web Runtime defaults to the deterministic fallback. To use full Jolt physics
-in the browser, first build a target-compatible Jolt static library for
-Emscripten as described in `web-runtime-networking.md`, then set:
+in the browser, enter a valid Jolt source root in Editor → Package Configuration
+→ Jolt Physics. The Editor's Web Runtime package button builds the Emscripten
+Jolt archive from that saved path before building the runtime.
+
+The standalone PowerShell script reads the same saved `jolt_physics_path`
+from `voodoo.package.config.json`, or accepts an explicit `-JoltPath`:
 
 ```powershell
-$env:JOLT_PHYSICS_DIR = "F:\path\to\JoltPhysics"
 $env:VOODOO_WEB_JOLT = "1"
+.\\web\\build-runtime.ps1 -EmsdkPath "G:\\emsdk" -JoltPath "F:\\JoltPhysics"
 ```
 
-Run `web/build-jolt-wasm.ps1` first, then `web/build-runtime.ps1` in that same terminal. The build script enables
-`voodoo-physics/jolt-cpp` only when `VOODOO_WEB_JOLT=1`; this prevents a
-native Windows Jolt library from being accidentally selected for a browser
-build. The physics build script links the Emscripten `libJolt.a` from the
-Jolt checkout's `Build/WASM_*` output, or from `JOLT_WASM_LIBRARY_DIR`.
+When `VOODOO_WEB_JOLT=1`, the script validates the Jolt source root and
+automatically builds `Build/WASM_Distribution/**/libJolt.a` if it is missing.
+It enables `voodoo-physics/jolt-cpp` only for the Web Runtime target, so a
+native Windows Jolt library is never selected for a browser build.
 
 Unset `VOODOO_WEB_JOLT` to build the fallback variant again. The browser
 console reports the backend and its actual capabilities at startup.
