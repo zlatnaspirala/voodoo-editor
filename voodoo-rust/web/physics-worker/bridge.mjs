@@ -190,7 +190,9 @@ function takeState() {
   // Keep it available across polls so the Rust frame loop cannot miss a
   // worker response between asynchronous batch completion and polling.
   latestSnapshot = null;
-  return JSON.stringify(value);
+  // Return the plain object. The Rust Emscripten poll wrapper owns the single
+  // JSON.stringify call before crossing the JS/WASM boundary.
+  return value;
 }
 
 async function shutdown() {
