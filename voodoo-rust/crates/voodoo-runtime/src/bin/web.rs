@@ -1910,6 +1910,8 @@ mod web {
                 cinematic_paths: &state.cinematic_paths,
                 cinematic_playback: &mut state.cinematic_playback,
                 active_script_entity: None,
+                worker_mode: state.worker_mode,
+                worker_body_keys: &state.worker_body_keys,
                 dt,
             };
             execute_sub_script_frame(
