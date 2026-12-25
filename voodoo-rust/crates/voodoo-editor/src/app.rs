@@ -6885,7 +6885,7 @@ impl VoodooEditorApp {
                                         false,
                                         egui::Checkbox::new(
                                             &mut self.package_run_web_worker,
-                                            "Run in WebWorker",
+                                            "Run in webworker",
                                         ),
                                     )
                                     .on_hover_text(
