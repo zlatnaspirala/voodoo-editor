@@ -5,6 +5,7 @@ use crate::project::{
     ProjectState, SavedAnimationClip, SavedEntity, SavedMaterial, SavedPhysics, SavedPrimitiveKind, SavedProjectFile,
     SavedRenderSettings, SavedMeshGeometry, SavedMeshMaterial, SavedMeshSlot, SavedGeometryRef, SavedCinematicPath, SavedNetworkSettings, SubScriptData,
 };
+use crate::ui::ai_node_window::AiNodeWindowState;
 use crate::ui::assets_panel::{AssetsPanelAction, AssetsPanelState};
 use crate::ui::game_ui::UiCanvasEditorExt;
 use voodoo_runtime::ui::{UiCanvas, UiElementKind, UiInteractionEvent};
@@ -3348,6 +3349,7 @@ pub struct VoodooEditorApp {
     show_controller_editor: bool,
     controller_editor_kind: ControllerKind,
     show_cinematic_path_popup: bool,
+    ai_node_window: AiNodeWindowState,
     cinematic_preview_previous_controller: Option<ControllerKind>,
     pub show_panels: bool,
     pub show_hierarchy: bool,
@@ -4271,6 +4273,7 @@ impl VoodooEditorApp {
             show_controller_editor: false,
             controller_editor_kind: ControllerKind::Orbit,
             show_cinematic_path_popup: false,
+            ai_node_window: AiNodeWindowState::default(),
             cinematic_preview_previous_controller: None,
             show_panels: true,
             show_hierarchy: true,
@@ -5467,6 +5470,11 @@ impl VoodooEditorApp {
                     });
 
                     ui.menu_button("Tools", |ui| {
+                        if ui.button("Voodoo AI Node…").clicked() {
+                            self.ai_node_window.open = true;
+                            ui.close_menu();
+                        }
+                        ui.separator();
                         if ui.button("Cinematic Camera Path…").clicked() {
                             self.show_cinematic_path_popup = true;
                             ui.close_menu();
@@ -5971,6 +5979,8 @@ impl VoodooEditorApp {
                     }
                 }
             }
+
+            self.ai_node_window.show(ctx);
 
             let mut node_viewport_rect = None;
             if self.show_panels && !self.node_canvas_fullscreen {
