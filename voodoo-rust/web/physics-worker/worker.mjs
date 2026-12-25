@@ -20,6 +20,7 @@ let accumulator = 0;
 let bodyByEntity = new Map();
 let entityByBody = new Map();
 let messageQueue = Promise.resolve();
+let characterMoveDiagnosticCount = 0;
 
 function send(type, payload = {}, requestId = null) {
   self.postMessage(createPhysicsWorkerMessage(type, sequence++, payload, requestId));
@@ -307,6 +308,8 @@ function executeCommand(command, payload) {
       const halfHeight = finiteNumber(payload.halfHeight ?? 0.9, "halfHeight");
       const created = moduleInstance._voodoo_jolt_character_create(world, radius, halfHeight, ...position) !== 0;
       if (!created) throw new Error("Jolt character controller creation failed.");
+      console.info("[RuntimePhysicsWorker] character_controller_created",
+        JSON.stringify({ position, radius, halfHeight }));
       return { created: true, position };
     }
     case PhysicsWorkerCommand.CHARACTER_DESTROY:
@@ -322,6 +325,12 @@ function executeCommand(command, payload) {
       const velocity = vector(payload.velocity, 3, "velocity");
       const dt = finiteNumber(payload.elapsedSeconds, "elapsedSeconds");
       if (dt < 0 || dt > 0.1) throw new RangeError("elapsedSeconds must be between 0 and 0.1.");
+      characterMoveDiagnosticCount++;
+      const logCharacterMove = characterMoveDiagnosticCount === 1 || characterMoveDiagnosticCount % 60 === 0;
+      if (logCharacterMove) {
+        console.info("[RuntimePhysicsWorker] character_move_received",
+          JSON.stringify({ count: characterMoveDiagnosticCount, velocity, elapsedSeconds: dt }));
+      }
       const positionPointer = moduleInstance._malloc(12);
       const velocityPointer = moduleInstance._malloc(12);
       const groundedPointer = moduleInstance._malloc(1);
@@ -339,6 +348,10 @@ function executeCommand(command, payload) {
         const position = Array.from(moduleInstance.HEAPF32.subarray(positionPointer >>> 2, (positionPointer >>> 2) + 3));
         const resolvedVelocity = Array.from(moduleInstance.HEAPF32.subarray(velocityPointer >>> 2, (velocityPointer >>> 2) + 3));
         const grounded = moduleInstance.HEAPU8[groundedPointer] !== 0;
+        if (logCharacterMove) {
+          console.info("[RuntimePhysicsWorker] character_move_result",
+            JSON.stringify({ count: characterMoveDiagnosticCount, position, velocity: resolvedVelocity, grounded }));
+        }
         return { position, velocity: resolvedVelocity, grounded };
       } finally {
         moduleInstance._free(positionPointer);
