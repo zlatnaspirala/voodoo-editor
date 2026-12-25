@@ -555,6 +555,13 @@ impl AssetsPanelState {
         }
         ui.separator();
 
+        // Imported file assets have their own vertical viewport. The
+        // Cinematic Paths strip remains outside it and scrolls horizontally.
+        egui::ScrollArea::vertical()
+            .id_salt("assets_imported_items_scroll")
+            .max_height(ui.available_height().max(1.0))
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
         // Category Filter Chips
         let total_all = assets.entries.len();
         let count_models = assets
@@ -1025,6 +1032,7 @@ impl AssetsPanelState {
         if let Some(message) = &self.status_message {
             ui.label(RichText::new(message).color(Color32::from_rgb(145, 210, 170)));
         }
+            });
 
         action
     }
