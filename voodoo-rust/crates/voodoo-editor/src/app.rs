@@ -5985,9 +5985,14 @@ impl VoodooEditorApp {
             let mut node_viewport_rect = None;
             if self.show_panels && !self.node_canvas_fullscreen {
                 if self.show_hierarchy {
+                    let screen_width = ctx.screen_rect().width().max(1.0);
+                    let left_min_width = (screen_width * 0.22).min(300.0);
+                    let left_max_width = (screen_width * 0.38).min(520.0).max(left_min_width);
+                    let left_default_width =
+                        (screen_width * 0.27).clamp(left_min_width, left_max_width);
                     egui::SidePanel::left("hierarchy_panel")
-                        .default_width(360.0)
-                        .width_range(300.0..=520.0)
+                        .default_width(left_default_width)
+                        .width_range(left_min_width..=left_max_width)
                         .resizable(true)
                         .show(ctx, |ui| {
                             let panel_clip = ui.max_rect().intersect(ui.clip_rect());
@@ -6209,8 +6214,15 @@ impl VoodooEditorApp {
                 }
 
                 if self.show_render_panel || self.show_assets_panel {
+                    let remaining_width = ctx.available_rect().width().max(1.0);
+                    let right_min_width = (remaining_width * 0.18).min(220.0);
+                    let right_max_width =
+                        (remaining_width * 0.38).min(420.0).max(right_min_width);
+                    let right_default_width =
+                        (remaining_width * 0.28).clamp(right_min_width, right_max_width);
                     egui::SidePanel::right("right_inspector_panel")
-                        .default_width(290.0)
+                        .default_width(right_default_width)
+                        .width_range(right_min_width..=right_max_width)
                         .show(ctx, |ui| {
                             let panel_clip = ui.max_rect().intersect(ui.clip_rect());
                             ui.set_clip_rect(panel_clip);
