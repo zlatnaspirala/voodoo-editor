@@ -28,6 +28,8 @@
 
     button.addEventListener("click", async () => {
       button.disabled = true;
+      collisionCount = 0;
+      window.__lastJoltSnapshot = null;
       output.textContent = "Starting dedicated Jolt worker...";
       const host = new PhysicsWorkerHost({
         workerUrl: new URL("./worker.mjs", import.meta.url),
