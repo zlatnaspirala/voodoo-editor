@@ -18,6 +18,7 @@ export const PhysicsWorkerMessage = Object.freeze({
 
 export const PhysicsWorkerCommand = Object.freeze({
   CREATE_BODY: "create_body",
+  REPLACE_BODY: "replace_body",
   REMOVE_BODY: "remove_body",
   SET_KINEMATIC_TARGET: "set_kinematic_target",
   APPLY_IMPULSE: "apply_impulse",
@@ -80,6 +81,7 @@ export function validatePhysicsWorkerMessage(message) {
     }
     const entityCommands = new Set([
       PhysicsWorkerCommand.CREATE_BODY,
+      PhysicsWorkerCommand.REPLACE_BODY,
       PhysicsWorkerCommand.REMOVE_BODY,
       PhysicsWorkerCommand.SET_KINEMATIC_TARGET,
       PhysicsWorkerCommand.APPLY_IMPULSE,
