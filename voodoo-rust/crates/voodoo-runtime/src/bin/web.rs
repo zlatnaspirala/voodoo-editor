@@ -643,29 +643,7 @@ mod web {
             {
                 let entity_key = format!("scene-entity-{}-{:?}", scene.transforms.slot_of(entity).unwrap_or(0), entity);
                 let scaled_shape = voodoo_runtime::physics::scaled_body_shape(&shape, world_scale);
-                let shape_payload = match scaled_shape {
-                    BodyShape::Box { half_extents } => serde_json::json!({
-                        "type": "box", "halfExtents": half_extents.to_array()
-                    }),
-                    BodyShape::Sphere { radius } => serde_json::json!({
-                        "type": "sphere", "radius": radius
-                    }),
-                    BodyShape::ConvexHull { points, max_convex_radius } => serde_json::json!({
-                        "type": "convex_hull", "points": points, "maxConvexRadius": max_convex_radius
-                    }),
-                    BodyShape::TriangleMesh { vertices, indices } => serde_json::json!({
-                        "type": "triangle_mesh", "vertices": vertices, "indices": indices
-                    }),
-                    BodyShape::Plane { half_extents } => {
-                        let hx = half_extents.x;
-                        let hz = half_extents.y;
-                        serde_json::json!({
-                            "type": "triangle_mesh",
-                            "vertices": [[-hx,0.0,-hz],[hx,0.0,-hz],[hx,0.0,hz],[-hx,0.0,hz]],
-                            "indices": [0,2,1,0,3,2]
-                        })
-                    }
-                };
+                let shape_payload = worker_shape_payload(&scaled_shape);
                 let worker_motion = if matches!(shape, BodyShape::Plane { .. } | BodyShape::TriangleMesh { .. }) {
                     MotionType::Static
                 } else { motion };
@@ -1323,6 +1301,33 @@ mod web {
         }
     }
 
+
+    #[cfg(feature = "web-physics-worker")]
+    fn worker_shape_payload(shape: &BodyShape) -> serde_json::Value {
+        match shape {
+            BodyShape::Box { half_extents } => serde_json::json!({
+                "type": "box", "halfExtents": half_extents.to_array()
+            }),
+            BodyShape::Sphere { radius } => serde_json::json!({
+                "type": "sphere", "radius": radius
+            }),
+            BodyShape::ConvexHull { points, max_convex_radius } => serde_json::json!({
+                "type": "convex_hull", "points": points, "maxConvexRadius": max_convex_radius
+            }),
+            BodyShape::TriangleMesh { vertices, indices } => serde_json::json!({
+                "type": "triangle_mesh", "vertices": vertices, "indices": indices
+            }),
+            BodyShape::Plane { half_extents } => {
+                let hx = half_extents.x;
+                let hz = half_extents.y;
+                serde_json::json!({
+                    "type": "triangle_mesh",
+                    "vertices": [[-hx,0.0,-hz],[hx,0.0,-hz],[hx,0.0,hz],[-hx,0.0,hz]],
+                    "indices": [0,2,1,0,3,2]
+                })
+            }
+        }
+    }
 
     #[cfg(feature = "web-physics-worker")]
     fn physics_worker_eval(script: &str) {
