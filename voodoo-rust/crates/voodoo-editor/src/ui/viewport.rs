@@ -1,22 +1,10 @@
 use voodoo_render::{CullModeKind, RenderSettings, RenderStats};
 
-pub fn draw_render_debugger(
+pub fn draw_render_controls(
     ui: &mut egui::Ui,
     settings: &mut RenderSettings,
-    stats: &RenderStats,
 ) {
-    ui.heading("Info");
-    ui.label(format!("Backend:   {}", stats.backend));
-    ui.label(format!("Execution: {}", stats.tier));
-    ui.label(format!(
-        "Subgroups: {} | MDI: {}",
-        stats.subgroups_active, stats.mdi_active
-    ));
-    ui.label(format!(
-        "Instances: {} | Splats: {} | Lights: {} | Passes: {}",
-        stats.total_instances, stats.splat_count, stats.light_count, stats.pass_count
-    ));
-    ui.separator();
+    ui.heading("Post processing");
 
     ui.checkbox(&mut settings.enable_hiz_occlusion, "Hi-Z Occlusion Culling");
     ui.checkbox(&mut settings.enable_contact_shadows, "Screen-Space Contact Shadows");
@@ -39,4 +27,19 @@ pub fn draw_render_debugger(
         ui.selectable_value(&mut settings.cull_mode, CullModeKind::LodBuckets, "LOD0..3");
         ui.selectable_value(&mut settings.cull_mode, CullModeKind::Meshlet64, "Meshlet64");
     });
+}
+
+
+pub fn draw_render_info(ui: &mut egui::Ui, stats: &RenderStats) {
+    ui.heading("Render info");
+    ui.label(format!("Backend:   {}", stats.backend));
+    ui.label(format!("Execution: {}", stats.tier));
+    ui.label(format!(
+        "Subgroups: {} | MDI: {}",
+        stats.subgroups_active, stats.mdi_active
+    ));
+    ui.label(format!(
+        "Instances: {} | Splats: {} | Lights: {} | Passes: {}",
+        stats.total_instances, stats.splat_count, stats.light_count, stats.pass_count
+    ));
 }
