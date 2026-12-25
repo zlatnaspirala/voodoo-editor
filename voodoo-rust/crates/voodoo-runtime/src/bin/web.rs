@@ -2080,6 +2080,12 @@ mod web {
                 0.0
             };
             state.scene.camera.position = state.fps_feet + Vec3::Y * (1.72 + bob);
+            if log_frame_diagnostics && state.worker_mode {
+                log::info!(
+                    "[RuntimePhysicsWorker] camera_follow feet={:?} camera_position={:?}",
+                    state.fps_feet, state.scene.camera.position
+                );
+            }
             state.scene.camera.forward = Vec3::new(
                 state.camera_pitch.cos() * state.camera_yaw.sin(),
                 state.camera_pitch.sin(),
