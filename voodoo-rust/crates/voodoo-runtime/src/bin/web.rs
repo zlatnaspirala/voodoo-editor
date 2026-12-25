@@ -1722,6 +1722,18 @@ mod web {
                     {
                         continue;
                     }
+                    if log_frame_diagnostics {
+                        match &packet {
+                            ReplicationPacket::TransformSnapshot { pos, .. }
+                            | ReplicationPacket::PositionSync { pos, .. } => {
+                                log::info!(
+                                    "[RuntimeNet] Received owner transform slot={} from={} position={:?}",
+                                    slot, peer_id, pos
+                                );
+                            }
+                            _ => {}
+                        }
+                    }
                     incoming_net.push(packet);
                     state.net_received_packets = state.net_received_packets.saturating_add(1);
                     has_net_events = true;
