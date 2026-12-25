@@ -1607,7 +1607,9 @@ mod web {
         physics: PhysicsWorld,
         worker_mode: bool,
         worker_body_keys: HashMap<EntityId, String>,
+        #[cfg(feature = "web-physics-worker")]
         worker_body_order: Vec<EntityId>,
+        #[cfg(feature = "web-physics-worker")]
         worker_entity_keys: HashMap<String, EntityId>,
         physics_collisions: Vec<CollisionEvent>,
         collision_entities_scratch: Vec<EntityId>,
@@ -2222,7 +2224,9 @@ mod web {
         #[cfg(not(feature = "web-physics-worker"))]
         let worker_mode = false;
         let mut worker_body_keys = HashMap::with_capacity(worker_bodies.len());
+        #[cfg(feature = "web-physics-worker")]
         let worker_body_order: Vec<EntityId> = worker_bodies.iter().map(|(entity, _, _)| *entity).collect();
+        #[cfg(feature = "web-physics-worker")]
         let mut worker_entity_keys = HashMap::with_capacity(worker_bodies.len());
         #[cfg(feature = "web-physics-worker")]
         if worker_mode {
@@ -2261,7 +2265,9 @@ mod web {
             physics,
             worker_mode,
             worker_body_keys,
+            #[cfg(feature = "web-physics-worker")]
             worker_body_order,
+            #[cfg(feature = "web-physics-worker")]
             worker_entity_keys,
             physics_collisions: Vec::with_capacity(64),
             collision_entities_scratch: Vec::with_capacity(64),
