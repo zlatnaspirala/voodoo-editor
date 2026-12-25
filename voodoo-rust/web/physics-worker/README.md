@@ -38,6 +38,16 @@ A successful worker build produces:
 
 The generated module and WASM are build outputs and should not be committed. When packaged, open `packages/web/physics-worker/smoke-test.html` through the same local HTTP server as the runtime to exercise worker startup, a falling dynamic box, transform snapshots, collision events, and shutdown before runtime integration.
 
+## Tests
+
+Run the protocol/host unit tests from the repository root:
+
+```sh
+node --test web/physics-worker/protocol.test.mjs
+```
+
+For the Jolt integration smoke test, build and package with both worker/Jolt flags, serve `packages/web` over HTTP, then open `/physics-worker/smoke-test.html`. It must report successful initialization, a dynamic box settling on the static ground, at least one collision event, and clean shutdown. The smoke test requires the generated WASM files and cannot run from a plain file:// URL.
+
 ## Worker ownership and command payloads
 
 The worker imports the generated module, creates one Jolt world after receiving
