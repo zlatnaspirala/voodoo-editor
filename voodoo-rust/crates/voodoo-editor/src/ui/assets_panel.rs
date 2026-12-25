@@ -102,11 +102,17 @@ const UNKNOWN_ICON: &[u8] = include_bytes!("../../../../assets/icons/assets-icon
 const TEXTURE_ICON: &[u8] = include_bytes!("../../../../assets/icons/assets-icons/file-icon-texture.png");
 
 fn asset_icon_texture_key(kind: AssetKind, ext: &str) -> &str {
-    match kind {
-        AssetKind::Texture => "texture",
-        AssetKind::Font => "font",
-        AssetKind::Other => "unknown",
-        _ => ext,
+    // Audio/video formats are classified as generic files by the asset registry,
+    // but still have dedicated format icons in the Assets browser.
+    match ext {
+        "mp3" => "mp3",
+        "mp4" => "mp4",
+        _ => match kind {
+            AssetKind::Texture => "texture",
+            AssetKind::Font => "font",
+            AssetKind::Other => "unknown",
+            _ => ext,
+        },
     }
 }
 
