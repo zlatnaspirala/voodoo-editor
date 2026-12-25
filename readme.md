@@ -74,10 +74,11 @@ See **[Platform Testing & Contributors](test-contributors.md)** for the current 
 > - Html5 builds comes with web worker support.
 > - AI top level tool for node gen (experimental)
 
+## Api docs
+ - https://voodoo-editor.onrender.com/#general
 
 
 ## Screenshots
-
 >
 > <img src="./screenshots/package-toolchain-configuration.png" alt="Windows" width="300"/>
 >

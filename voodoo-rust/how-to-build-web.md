@@ -33,10 +33,19 @@ packages/web
 
 ```
 $env:VOODOO_WEB_JOLT = "1"
+$env:VOODOO_WEB_PHYSICS_WORKER = "1"
 $env:JOLT_PHYSICS_DIR = "F:\ path to JoltPhysics"
 $env:JOLT_WASM_LIBRARY_DIR = " path to \JoltPhysics\Build\WASM_Distribution"
 
 .\web\build-runtime.ps1
+```
+
+Windows case for my computer:
+```
+$env:JOLT_PHYSICS_DIR = "F:\htdocs\PRIVATE_SERVER\jolt\JoltPhysics"             
+$env:VOODOO_WEB_PHYSICS_WORKER = "1"
+$env:VOODOO_WEB_JOLT = "1"  
+web/build-runtime.ps1 
 ```
 
 
