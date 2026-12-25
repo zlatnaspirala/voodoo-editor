@@ -2,7 +2,15 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 cargo_features=()
-if [[ "${VOODOO_WEB_JOLT:-0}" == "1" ]]; then
+worker_enabled="${VOODOO_WEB_PHYSICS_WORKER:-0}"
+if [[ "$worker_enabled" == "1" && "${VOODOO_WEB_JOLT:-0}" != "1" ]]; then
+  echo "VOODOO_WEB_PHYSICS_WORKER=1 requires VOODOO_WEB_JOLT=1." >&2
+  exit 1
+fi
+if [[ "$worker_enabled" == "1" ]]; then
+  cargo_features+=(--features web-runtime,web-physics-worker)
+  echo "[WebPhysics] Building with worker-owned Jolt physics."
+elif [[ "${VOODOO_WEB_JOLT:-0}" == "1" ]]; then
   : "${JOLT_PHYSICS_DIR:?VOODOO_WEB_JOLT=1 requires JOLT_PHYSICS_DIR to point to the JoltPhysics source root}"
   cargo_features+=(--features voodoo-physics/jolt-cpp)
   echo "[WebPhysics] Building with Jolt WebAssembly backend."
@@ -22,7 +30,8 @@ cp web/.htaccess "$stage/.htaccess"
 mkdir -p "$stage/physics-worker"
 cp web/physics-worker/protocol.mjs "$stage/physics-worker/"
 cp web/physics-worker/host.mjs "$stage/physics-worker/"
-if [[ "${VOODOO_WEB_PHYSICS_WORKER:-0}" == "1" ]]; then
+cp web/physics-worker/bridge.mjs "$stage/physics-worker/"
+if [[ "$worker_enabled" == "1" ]]; then
   if [[ "${VOODOO_WEB_JOLT:-0}" != "1" ]]; then
     echo "VOODOO_WEB_PHYSICS_WORKER=1 requires VOODOO_WEB_JOLT=1." >&2
     exit 1
