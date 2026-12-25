@@ -126,8 +126,8 @@ function start(options = {}) {
   latestCharacterState = null;
   host = new PhysicsWorkerHost({
     workerUrl: options.workerUrl || "./physics-worker/worker.mjs",
-    startupTimeoutMs: options.startupTimeoutMs || 15000,
-    requestTimeoutMs: options.requestTimeoutMs || 10000,
+    startupTimeoutMs: options.startupTimeoutMs || 30000,
+    requestTimeoutMs: options.requestTimeoutMs || 30000,
     onSnapshot(snapshot) { latestSnapshot = snapshot; },
     onStateChange(next) {
       state = next;
