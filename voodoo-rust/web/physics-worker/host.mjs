@@ -141,11 +141,6 @@ export class PhysicsWorkerHost {
       return;
     }
 
-    if (message.sequence < this.sequence - 1) {
-      // Older responses are ignored; command results are still matched by requestId.
-      if (message.type === PhysicsWorkerMessage.SNAPSHOT) return;
-    }
-
     switch (message.type) {
       case PhysicsWorkerMessage.READY:
         if (this.state !== "starting") return;
