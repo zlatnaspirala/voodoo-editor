@@ -641,7 +641,7 @@ mod web {
             physics.add_body(entity, transform, BodyDesc { shape: shape.clone(), motion, mass: saved_physics.mass.max(0.001), restitution: saved_physics.restitution.clamp(0.0, 1.0) });
             #[cfg(feature = "web-physics-worker")]
             {
-                let entity_key = format!("scene-entity-{}", scene.transforms.slot_of(entity).unwrap_or(0));
+                let entity_key = format!("scene-entity-{}-{:?}", scene.transforms.slot_of(entity).unwrap_or(0), entity);
                 let scaled_shape = voodoo_runtime::physics::scaled_body_shape(&shape, world_scale);
                 let shape_payload = match scaled_shape {
                     BodyShape::Box { half_extents } => serde_json::json!({
