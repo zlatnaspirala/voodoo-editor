@@ -1,6 +1,6 @@
 # HTML5 Physics Worker
 
-Status: **Stage 1 — architecture and implementation plan**
+Status: **Stage 2 complete — transport protocol and worker host scaffold**
 
 This document tracks the staged work to move the HTML5 runtime's Jolt Physics simulation off the browser main thread. The feature must be opt-in and must not change native Windows physics or the default HTML5 runtime until the worker path is complete and tested.
 
@@ -84,11 +84,14 @@ Protocol rules:
 - Specify worker responsibilities, protocol requirements, fallback behavior, and test gates.
 - No runtime behavior changes.
 
-### Stage 2 — worker host and protocol
+### Stage 2 — worker host and protocol (implemented)
 
-- Add a small, typed worker protocol and browser worker host.
-- Implement lifecycle, readiness/error reporting, message validation, sequencing, and shutdown.
-- Use a mock/test worker first where feasible; do not claim Jolt runs in the worker yet.
+- Added `web/physics-worker/protocol.mjs` with protocol version 1, allow-listed message/command types, envelope validation, request IDs, and stable string entity keys.
+- Added `web/physics-worker/host.mjs` with worker startup/readiness timeout, command request correlation and timeout, snapshot sequence filtering, worker error handling, and graceful shutdown.
+- Added Node.js mock-worker tests in `web/physics-worker/protocol.test.mjs`.
+- Added `web/physics-worker/README.md` documenting the contract and test command.
+- Both HTML5 runtime build scripts copy the transport module into `packages/web/physics-worker/`.
+- The host is not yet instantiated by the runtime. No Jolt module is loaded, no physics is simulated in the worker, and no UI checkbox is exposed. The current main-thread physics path remains unchanged.
 
 ### Stage 3 — worker-owned Jolt WebAssembly
 
