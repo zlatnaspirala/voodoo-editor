@@ -6423,21 +6423,15 @@ impl VoodooEditorApp {
                                         }
                                     });
                                 ui.separator();
-                                egui::ScrollArea::vertical()
-                                    .id_salt("right_assets_panel_scroll")
-                                    .max_height((ui.available_height()).max(1.0))
-                                    .auto_shrink([false, false])
-                                    .show(ui, |ui| {
-                                        let act = self.assets_panel.draw(
-                                            ui,
-                                            &mut self.assets,
-                                            &self.cinematic_paths,
-                                            self.active_cinematic_path_id,
-                                        );
-                                        if !matches!(act, AssetsPanelAction::None) {
-                                            self.pending_asset_action = act;
-                                        }
-                                    });
+                                let act = self.assets_panel.draw(
+                                    ui,
+                                    &mut self.assets,
+                                    &self.cinematic_paths,
+                                    self.active_cinematic_path_id,
+                                );
+                                if !matches!(act, AssetsPanelAction::None) {
+                                    self.pending_asset_action = act;
+                                }
                             } else if self.show_render_panel {
                                 egui::ScrollArea::vertical()
                                     .id_salt("right_render_panel_scroll")
@@ -6483,21 +6477,15 @@ impl VoodooEditorApp {
                                         }
                                     });
                             } else if self.show_assets_panel {
-                                egui::ScrollArea::vertical()
-                                    .id_salt("right_assets_panel_scroll")
-                                    .max_height(panel_height)
-                                    .auto_shrink([false, false])
-                                    .show(ui, |ui| {
-                                        let act = self.assets_panel.draw(
-                                            ui,
-                                            &mut self.assets,
-                                            &self.cinematic_paths,
-                                            self.active_cinematic_path_id,
-                                        );
-                                        if !matches!(act, AssetsPanelAction::None) {
-                                            self.pending_asset_action = act;
-                                        }
-                                    });
+                                let act = self.assets_panel.draw(
+                                    ui,
+                                    &mut self.assets,
+                                    &self.cinematic_paths,
+                                    self.active_cinematic_path_id,
+                                );
+                                if !matches!(act, AssetsPanelAction::None) {
+                                    self.pending_asset_action = act;
+                                }
                             }
                         });
                 }
