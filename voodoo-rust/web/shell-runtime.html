@@ -22,7 +22,7 @@
       .catch((error) => {
         globalThis.VoodooPhysicsWorkerBridgeLoadError = String(error);
         console.error('[RuntimePhysicsWorker] Could not load bridge:', error);
-        throw error;
+        return null;
       });
   </script>
   <script>
