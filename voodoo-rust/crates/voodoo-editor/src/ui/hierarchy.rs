@@ -266,9 +266,13 @@ impl HierarchyUiState {
         ));
         ui.separator();
 
-        // The hierarchy dock owns vertical scrolling; this list participates
-        // in the parent viewport rather than creating a nested vertical bar.
-        ui.vertical(|ui| {
+        // Keep the entity list in its own bounded viewport. Seven rows remain
+        // visible at once; additional entities scroll here independently.
+        egui::ScrollArea::vertical()
+            .id_salt("hierarchy_entity_list_scroll")
+            .max_height(7.0 * 23.0 + ui.spacing().item_spacing.y * 6.0)
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
             for (id, meta) in &scene.entities {
                 if hidden_entities.contains(&id) {
                     continue;
