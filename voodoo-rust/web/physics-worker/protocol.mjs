@@ -72,6 +72,24 @@ export function validatePhysicsWorkerMessage(message) {
     if (!message.requestId) {
       throw new Error("Physics worker commands require a requestId.");
     }
+    const commandPayload = message.payload.payload ?? {};
+    if (!commandPayload || typeof commandPayload !== "object" || Array.isArray(commandPayload)) {
+      throw new TypeError("Physics worker command payload must be an object.");
+    }
+    const entityCommands = new Set([
+      PhysicsWorkerCommand.CREATE_BODY,
+      PhysicsWorkerCommand.REMOVE_BODY,
+      PhysicsWorkerCommand.SET_KINEMATIC_TARGET,
+      PhysicsWorkerCommand.APPLY_IMPULSE,
+    ]);
+    if (entityCommands.has(message.payload.command)) {
+      assertStableEntityKey(commandPayload.entityKey);
+    }
+    if (message.payload.command === PhysicsWorkerCommand.STEP &&
+        (!Number.isFinite(commandPayload.elapsedSeconds) ||
+         commandPayload.elapsedSeconds < 0 || commandPayload.elapsedSeconds > 0.1)) {
+      throw new RangeError("Physics worker step elapsedSeconds must be between 0 and 0.1.");
+    }
   }
   return message;
 }
