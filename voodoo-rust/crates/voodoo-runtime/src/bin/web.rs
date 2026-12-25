@@ -1831,6 +1831,9 @@ mod web {
                             for item in collisions {
                                 let Some(a) = item.get("entityA").and_then(serde_json::Value::as_str).and_then(|key| state.worker_entity_keys.get(key)).copied() else { continue };
                                 let Some(b) = item.get("entityB").and_then(serde_json::Value::as_str).and_then(|key| state.worker_entity_keys.get(key)).copied() else { continue };
+                                if state.scene.transforms.local(a).is_none() || state.scene.transforms.local(b).is_none() {
+                                    continue;
+                                }
                                 let impulse = item.get("impulse").and_then(serde_json::Value::as_f64).unwrap_or(0.0) as f32;
                                 state.physics_collisions.push(CollisionEvent { entity_a: a, entity_b: b, impulse });
                             }
