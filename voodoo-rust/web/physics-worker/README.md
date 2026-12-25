@@ -28,7 +28,7 @@ archive is not under `JOLT_PHYSICS_DIR/Build/WASM_Distribution`.
 To package the worker artifacts as part of the HTML5 runtime build, set
 `VOODOO_WEB_JOLT=1` and `VOODOO_WEB_PHYSICS_WORKER=1` before running
 `web/build-runtime.ps1` or `web/build-runtime.sh`. Worker packaging requires
-the Jolt-enabled build and does not activate the worker in the runtime.
+the Jolt-enabled build and enables the worker backend in the standalone runtime.
 
 A successful worker build produces:
 
@@ -77,6 +77,8 @@ Other commands use `entityKey` plus their corresponding vectors:
 - `remove_body`: `{ entityKey }`
 - `set_kinematic_target`: `{ entityKey, position, rotation, elapsedSeconds }`
 - `apply_impulse`: `{ entityKey, impulse }`
+- `set_motion_type`: `{ entityKey, motionType }`
+- `replace_body`: the full `create_body` payload; replaces an existing collider and preserves dynamic linear/angular velocity
 - `character_create`: `{ position, radius, halfHeight }`
 - `character_teleport`: `{ position }`
 - `character_move`: `{ velocity, elapsedSeconds }`
@@ -84,13 +86,26 @@ Other commands use `entityKey` plus their corresponding vectors:
 - `step`: `{ elapsedSeconds }`
 
 The worker uses a 1/60 second fixed timestep and at most four substeps per
-request. Step replies are accompanied by a batched snapshot of body transforms
-and collision events.
+request. The `batch` command preserves operation order and accepts at most 256
+subcommands; frame batches place kinematic targets and character movement
+before the step. Step replies are accompanied by a batched snapshot of body
+transforms and collision events.
 
-## Stage boundary
+## Runtime integration (Stage 4)
 
-This worker is not yet instantiated by the runtime. The current main-thread
-physics backend remains the default and unchanged. The UI checkbox is still
-withheld until Stage 4 connects the host to runtime lifecycle, scene body
-registration, transform synchronization, and VM collision events. Real browser
-tests are still required before calling this feature complete.
+The HTML5 runtime now loads 'bridge.mjs' from its shell when built with the
+'web-physics-worker' Cargo feature. The Editor's **Run in webworker** package
+option enables this feature and requires Web Jolt. The main-thread WASM build
+keeps the deterministic fallback as a standby; it does not instantiate a
+second Jolt world. The separately linked Jolt module is owned by the worker.
+
+The runtime registers saved colliders with stable scene-slot entity keys,
+batches kinematic targets and character movement before each step, applies
+dynamic transform snapshots to the scene, and routes collision pairs through
+the existing Visual Script 'OnCollision' dispatch. Impulses, body motion changes, and scale-triggered collider replacement (with velocity preservation) are forwarded to the worker. Worker startup/runtime failure is logged
+and switches simulation back to the deterministic fallback.
+
+CI runs protocol/host tests, compiles the worker-enabled Emscripten runtime,
+and runs the direct-host and batched-bridge smoke test in headless Chromium.
+The full packaged-scene acceptance gates in 'docs/html5-physics-worker.md'
+remain mandatory before describing the feature as production-verified.

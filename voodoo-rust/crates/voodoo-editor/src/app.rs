@@ -290,6 +290,7 @@ struct PackageBuildOptions {
     windows_project_json: Option<String>,
     windows_app_name: String,
     use_jolt: bool,
+    run_web_worker: bool,
     android_arm64: bool,
     android_armv7: bool,
     android_x86_64: bool,
@@ -448,6 +449,28 @@ fn capture_emscripten_environment(emsdk_root: &Path) -> Result<Vec<(String, Stri
     Ok(variables)
 }
 
+/// Native Windows builds must not inherit Emscripten compiler overrides from the
+/// shell that launched the editor. Web/WebEditor builds deliberately keep their
+/// target-specific Emscripten environment and do not call this helper.
+fn isolate_native_msvc_environment(command: &mut Command) {
+    const INHERITED_TOOLCHAIN_VARS: &[&str] = &[
+        "CC", "CXX", "AR", "RANLIB",
+        "CFLAGS", "CXXFLAGS", "CPPFLAGS", "ARFLAGS",
+        "EMCC", "EMXX", "EMAR", "EMSDK",
+        "EMCC_CFLAGS",
+        "CC_x86_64-pc-windows-msvc", "CXX_x86_64-pc-windows-msvc",
+        "AR_x86_64-pc-windows-msvc",
+        "CC_x86_64_pc_windows_msvc", "CXX_x86_64_pc_windows_msvc",
+        "AR_x86_64_pc_windows_msvc",
+        "CFLAGS_x86_64-pc-windows-msvc", "CXXFLAGS_x86_64-pc-windows-msvc",
+        "CFLAGS_x86_64_pc_windows_msvc", "CXXFLAGS_x86_64_pc_windows_msvc",
+        "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER",
+    ];
+    for name in INHERITED_TOOLCHAIN_VARS {
+        command.env_remove(name);
+    }
+}
+
 fn run_package_command(command: &mut Command, label: &str) -> Result<(), String> {
     let output = command.output().map_err(|e| format!("{label}: could not start command: {e}"))?;
     if output.status.success() {
@@ -597,6 +620,9 @@ fn run_platform_package_build(
 
     match target {
         PackageTarget::Windows => {
+            if cfg!(windows) {
+                isolate_native_msvc_environment(&mut command);
+            }
             if !cfg!(windows) {
                 return "Windows packaging currently requires running the editor on Windows (native MSVC build).".into();
             }
@@ -916,7 +942,12 @@ fn run_platform_package_build(
             // Keep this feature enabled for every standalone Web build, and add
             // the Jolt bridge only when the Editor's Web Runtime Jolt option is set.
             if target == PackageTarget::Web {
-                let features = if options.use_jolt {
+                if options.run_web_worker && !options.use_jolt {
+                    return "Run in WebWorker requires Compile Web Runtime with Jolt Physics.".into();
+                }
+                let features = if options.run_web_worker {
+                    "web-runtime,web-physics-worker"
+                } else if options.use_jolt {
                     "web-runtime,voodoo-physics/jolt-cpp"
                 } else {
                     "web-runtime"
@@ -965,6 +996,22 @@ fn run_platform_package_build(
                     return format!("Jolt archive has no parent directory: {}", jolt_archive.display());
                 };
                 command.env("JOLT_WASM_LIBRARY_DIR", jolt_library_dir);
+                if options.run_web_worker {
+                    let worker_helper = workspace.join("web").join("build-physics-worker.ps1");
+                    if !worker_helper.is_file() {
+                        return format!("Physics worker build helper is missing: {}", worker_helper.display());
+                    }
+                    let mut worker_build = Command::new(if cfg!(windows) { "powershell.exe" } else { "pwsh" });
+                    worker_build.current_dir(&workspace)
+                        .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
+                        .arg(&worker_helper)
+                        .arg("-EmsdkPath").arg(&emsdk)
+                        .arg("-JoltPath").arg(&jolt_root)
+                        .arg("-JoltLibraryDir").arg(jolt_library_dir);
+                    if let Err(error) = run_package_command(&mut worker_build, "Jolt physics worker build") {
+                        return error;
+                    }
+                }
             }
             if let Err(e) = run_package_command(&mut command, build_label) {
                 return e;
@@ -1030,6 +1077,23 @@ fn run_platform_package_build(
             // Apache hosting needs the WASM MIME type. Keep this alongside the
             // standalone HTML5 runtime package, not the full WebEditor package.
             if target == PackageTarget::Web {
+                let worker_source = workspace.join("web").join("physics-worker");
+                let worker_output = output_dir.join("physics-worker");
+                if let Err(error) = std::fs::create_dir_all(&worker_output) {
+                    return format!("Could not create physics worker package directory: {error}");
+                }
+                for file in ["protocol.mjs", "host.mjs", "bridge.mjs"] {
+                    if let Err(error) = std::fs::copy(worker_source.join(file), worker_output.join(file)) {
+                        return format!("Could not stage physics worker transport {file}: {error}");
+                    }
+                }
+                if options.run_web_worker {
+                    for file in ["worker.mjs", "smoke-test.html", "jolt-physics-worker.mjs", "jolt-physics-worker.wasm"] {
+                        if let Err(error) = std::fs::copy(worker_source.join(file), worker_output.join(file)) {
+                            return format!("Could not stage physics worker artifact {file}: {error}");
+                        }
+                    }
+                }
                 let htaccess_source = workspace.join("web").join(".htaccess");
                 if let Err(error) = std::fs::copy(&htaccess_source, output_dir.join(".htaccess")) {
                     return format!(
@@ -3993,6 +4057,7 @@ impl VoodooEditorApp {
                 PackageTarget::RaspberryPi => self.package_raspberry_pi_output.clone(),
             },
             use_jolt: self.package_use_jolt,
+            run_web_worker: target == PackageTarget::Web && self.package_use_jolt && self.package_run_web_worker,
             android_arm64: self.package_android_arm64,
             android_armv7: self.package_android_armv7,
             android_x86_64: self.package_android_x86_64,
@@ -6358,21 +6423,15 @@ impl VoodooEditorApp {
                                         }
                                     });
                                 ui.separator();
-                                egui::ScrollArea::vertical()
-                                    .id_salt("right_assets_panel_scroll")
-                                    .max_height((ui.available_height()).max(1.0))
-                                    .auto_shrink([false, false])
-                                    .show(ui, |ui| {
-                                        let act = self.assets_panel.draw(
-                                            ui,
-                                            &mut self.assets,
-                                            &self.cinematic_paths,
-                                            self.active_cinematic_path_id,
-                                        );
-                                        if !matches!(act, AssetsPanelAction::None) {
-                                            self.pending_asset_action = act;
-                                        }
-                                    });
+                                let act = self.assets_panel.draw(
+                                    ui,
+                                    &mut self.assets,
+                                    &self.cinematic_paths,
+                                    self.active_cinematic_path_id,
+                                );
+                                if !matches!(act, AssetsPanelAction::None) {
+                                    self.pending_asset_action = act;
+                                }
                             } else if self.show_render_panel {
                                 egui::ScrollArea::vertical()
                                     .id_salt("right_render_panel_scroll")
@@ -6418,21 +6477,15 @@ impl VoodooEditorApp {
                                         }
                                     });
                             } else if self.show_assets_panel {
-                                egui::ScrollArea::vertical()
-                                    .id_salt("right_assets_panel_scroll")
-                                    .max_height(panel_height)
-                                    .auto_shrink([false, false])
-                                    .show(ui, |ui| {
-                                        let act = self.assets_panel.draw(
-                                            ui,
-                                            &mut self.assets,
-                                            &self.cinematic_paths,
-                                            self.active_cinematic_path_id,
-                                        );
-                                        if !matches!(act, AssetsPanelAction::None) {
-                                            self.pending_asset_action = act;
-                                        }
-                                    });
+                                let act = self.assets_panel.draw(
+                                    ui,
+                                    &mut self.assets,
+                                    &self.cinematic_paths,
+                                    self.active_cinematic_path_id,
+                                );
+                                if !matches!(act, AssetsPanelAction::None) {
+                                    self.pending_asset_action = act;
+                                }
                             }
                         });
                 }
@@ -6953,16 +7006,20 @@ impl VoodooEditorApp {
                                 }
                                 if target == PackageTarget::Web {
                                     ui.add_enabled(
-                                        false,
+                                        self.package_use_jolt,
                                         egui::Checkbox::new(
                                             &mut self.package_run_web_worker,
                                             "Run in webworker",
                                         ),
                                     )
                                     .on_hover_text(
-                                        "Experimental: the worker and protocol are available, but runtime physics-backend integration and browser verification are not complete yet.",
+                                        "Runs the Web Runtime Jolt world in a dedicated browser worker. Requires Jolt Physics.",
                                     );
-                                    ui.small("WebWorker execution will be enabled after runtime physics synchronization and collision-event integration are complete.");
+                                    if !self.package_use_jolt {
+                                        ui.small("Enable Jolt Physics to use worker-owned HTML5 physics.");
+                                    } else {
+                                        ui.small("Physics simulation runs in a dedicated worker; rendering and Visual Script remain on the main thread.");
+                                    }
                                     ui.checkbox(&mut self.package_use_jolt, "Compile Web Runtime with Jolt Physics (Emscripten)");
                                     if self.package_use_jolt {
                                         match self.package_config.validate_jolt() {

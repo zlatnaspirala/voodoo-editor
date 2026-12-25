@@ -65,6 +65,36 @@ test("validates protocol version, envelope and command names", () => {
   }), /between 0 and 0.1/);
 });
 
+test("validates ordered worker batches and motion changes", () => {
+  const batch = createPhysicsWorkerMessage(
+    PhysicsWorkerMessage.COMMAND, 4,
+    { command: PhysicsWorkerCommand.BATCH, payload: { commands: [
+      { command: PhysicsWorkerCommand.SET_MOTION_TYPE, payload: { entityKey: "scene:body:1", motionType: 1 } },
+      { command: PhysicsWorkerCommand.STEP, payload: { elapsedSeconds: 1 / 60 } },
+    ] } },
+    "batch-1",
+  );
+  assert.equal(validatePhysicsWorkerMessage(batch), batch);
+  assert.throws(() => validatePhysicsWorkerMessage({
+    ...batch,
+    payload: { command: PhysicsWorkerCommand.BATCH, payload: { commands: [
+      { command: "execute_arbitrary_code", payload: {} },
+    ] } },
+  }), /unsupported command/);
+  assert.throws(() => validatePhysicsWorkerMessage({
+    ...batch,
+    payload: { command: PhysicsWorkerCommand.BATCH, payload: { commands: [
+      { command: PhysicsWorkerCommand.SET_MOTION_TYPE, payload: { motionType: 2 } },
+    ] } },
+  }), /entity keys/);
+  assert.throws(() => validatePhysicsWorkerMessage({
+    ...batch,
+    payload: { command: PhysicsWorkerCommand.BATCH, payload: { commands: Array(257).fill({
+      command: PhysicsWorkerCommand.STEP, payload: { elapsedSeconds: 1 / 60 },
+    }) } },
+  }), /at most 256/);
+});
+
 test("host starts, sends commands, and shuts down cleanly", async () => {
   let worker;
   const host = new PhysicsWorkerHost({

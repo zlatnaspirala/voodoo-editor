@@ -9,6 +9,8 @@ license.workspace = true
 default = ["native-runtime"]
 native-runtime = []
 web-runtime = []
+# Uses a dedicated worker-owned Jolt WASM world; does not enable main-thread Jolt.
+web-physics-worker = ["web-runtime"]
 
 [[bin]]
 name = "voodoo-runtime-web"

@@ -219,6 +219,46 @@ function executeCommand(command, payload) {
   switch (command) {
     case PhysicsWorkerCommand.CREATE_BODY:
       return createBody(payload);
+    case PhysicsWorkerCommand.REPLACE_BODY: {
+      const bodyId = requiredBody(payload.entityKey);
+      let linear = [0, 0, 0];
+      let angular = [0, 0, 0];
+      let linearPtr = 0;
+      let angularPtr = 0;
+      try {
+        if (payload.motionType === 2) {
+          linearPtr = moduleInstance._malloc(12);
+          angularPtr = moduleInstance._malloc(12);
+          if (!linearPtr || !angularPtr) throw new Error("Could not allocate worker velocity buffers.");
+          moduleInstance._voodoo_jolt_get_body_velocities(world, bodyId, linearPtr, angularPtr);
+          linear = Array.from(moduleInstance.HEAPF32.subarray(linearPtr >> 2, (linearPtr >> 2) + 3));
+          angular = Array.from(moduleInstance.HEAPF32.subarray(angularPtr >> 2, (angularPtr >> 2) + 3));
+        }
+      } finally {
+        if (linearPtr) moduleInstance._free(linearPtr);
+        if (angularPtr) moduleInstance._free(angularPtr);
+      }
+      executeCommand(PhysicsWorkerCommand.REMOVE_BODY, { entityKey: payload.entityKey });
+      const created = executeCommand(PhysicsWorkerCommand.CREATE_BODY, payload);
+      if (payload.motionType === 2) {
+        linearPtr = moduleInstance._malloc(12);
+        angularPtr = moduleInstance._malloc(12);
+        if (!linearPtr || !angularPtr) {
+          if (linearPtr) moduleInstance._free(linearPtr);
+          if (angularPtr) moduleInstance._free(angularPtr);
+          throw new Error("Could not allocate replacement velocity buffers.");
+        }
+        try {
+          moduleInstance.HEAPF32.set(linear, linearPtr >> 2);
+          moduleInstance.HEAPF32.set(angular, angularPtr >> 2);
+          moduleInstance._voodoo_jolt_set_body_velocities(world, requiredBody(payload.entityKey), linearPtr, angularPtr);
+        } finally {
+          moduleInstance._free(linearPtr);
+          moduleInstance._free(angularPtr);
+        }
+      }
+      return { ...created, replaced: true };
+    }
     case PhysicsWorkerCommand.REMOVE_BODY: {
       const bodyId = requiredBody(payload.entityKey);
       moduleInstance._voodoo_jolt_remove_body(world, bodyId);
@@ -240,6 +280,26 @@ function executeCommand(command, payload) {
       const impulse = vector(payload.impulse, 3, "impulse");
       moduleInstance._voodoo_jolt_apply_impulse(world, bodyId, ...impulse);
       return { entityKey: payload.entityKey, applied: true };
+    }
+    case PhysicsWorkerCommand.SET_MOTION_TYPE: {
+      const bodyId = requiredBody(payload.entityKey);
+      const motionType = payload.motionType;
+      if (![0, 1, 2].includes(motionType)) throw new RangeError("motionType must be 0, 1, or 2.");
+      moduleInstance._voodoo_jolt_set_motion_type(world, bodyId, motionType);
+      return { entityKey: payload.entityKey, motionType, updated: true };
+    }
+    case PhysicsWorkerCommand.BATCH: {
+      if (!Array.isArray(payload.commands) || payload.commands.length > 256) {
+        throw new RangeError("Physics worker batch must contain at most 256 commands.");
+      }
+      const results = [];
+      for (const entry of payload.commands) {
+        if (!entry || !entry.command || entry.command === PhysicsWorkerCommand.BATCH) {
+          throw new TypeError("Invalid nested physics worker batch command.");
+        }
+        results.push(executeCommand(entry.command, entry.payload ?? {}));
+      }
+      return { results };
     }
     case PhysicsWorkerCommand.CHARACTER_CREATE: {
       const position = vector(payload.position, 3, "position", [0, 0, 0]);

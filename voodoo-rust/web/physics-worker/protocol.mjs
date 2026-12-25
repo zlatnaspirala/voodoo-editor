@@ -18,6 +18,7 @@ export const PhysicsWorkerMessage = Object.freeze({
 
 export const PhysicsWorkerCommand = Object.freeze({
   CREATE_BODY: "create_body",
+  REPLACE_BODY: "replace_body",
   REMOVE_BODY: "remove_body",
   SET_KINEMATIC_TARGET: "set_kinematic_target",
   APPLY_IMPULSE: "apply_impulse",
@@ -26,6 +27,8 @@ export const PhysicsWorkerCommand = Object.freeze({
   CHARACTER_TELEPORT: "character_teleport",
   CHARACTER_MOVE: "character_move",
   STEP: "step",
+  BATCH: "batch",
+  SET_MOTION_TYPE: "set_motion_type",
 });
 
 const MESSAGE_TYPES = new Set(Object.values(PhysicsWorkerMessage));
@@ -78,12 +81,30 @@ export function validatePhysicsWorkerMessage(message) {
     }
     const entityCommands = new Set([
       PhysicsWorkerCommand.CREATE_BODY,
+      PhysicsWorkerCommand.REPLACE_BODY,
       PhysicsWorkerCommand.REMOVE_BODY,
       PhysicsWorkerCommand.SET_KINEMATIC_TARGET,
       PhysicsWorkerCommand.APPLY_IMPULSE,
+      PhysicsWorkerCommand.SET_MOTION_TYPE,
     ]);
     if (entityCommands.has(message.payload.command)) {
       assertStableEntityKey(commandPayload.entityKey);
+    }
+    if (message.payload.command === PhysicsWorkerCommand.BATCH) {
+      if (!Array.isArray(commandPayload.commands) || commandPayload.commands.length > 256) {
+        throw new RangeError("Physics worker batches must contain at most 256 commands.");
+      }
+      for (const entry of commandPayload.commands) {
+        if (!entry || !COMMAND_TYPES.has(entry.command) || entry.command === PhysicsWorkerCommand.BATCH) {
+          throw new Error("Physics worker batch contains an unsupported command.");
+        }
+        if (!entry.payload || typeof entry.payload !== "object" || Array.isArray(entry.payload)) {
+          throw new TypeError("Physics worker batch command payload must be an object.");
+        }
+        if (entityCommands.has(entry.command) || entry.command === PhysicsWorkerCommand.SET_MOTION_TYPE) {
+          assertStableEntityKey(entry.payload.entityKey);
+        }
+      }
     }
     if (message.payload.command === PhysicsWorkerCommand.STEP &&
         (!Number.isFinite(commandPayload.elapsedSeconds) ||

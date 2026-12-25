@@ -18,9 +18,16 @@ if (-not (Test-Path $bridgeSource -PathType Leaf)) { throw "Jolt bridge source n
 
 $env:EMSDK = $emsdkRoot
 $env:JOLT_PHYSICS_DIR = $joltRoot
-$envPath = Join-Path $emsdkRoot "emsdk_env.bat"
-if (-not (Test-Path $envPath -PathType Leaf)) { throw "emsdk_env.bat not found: $envPath" }
-$environmentLines = & $env:ComSpec /d /s /c ('call "' + $envPath + '" >nul && set')
+$env:EMSDK = $emsdkRoot
+if ($env:OS -eq "Windows_NT") {
+    $envPath = Join-Path $emsdkRoot "emsdk_env.bat"
+    if (-not (Test-Path $envPath -PathType Leaf)) { throw "emsdk_env.bat not found: $envPath" }
+    $environmentLines = & $env:ComSpec /d /s /c ('call "' + $envPath + '" >nul && set')
+} else {
+    $envPath = Join-Path $emsdkRoot "emsdk_env.sh"
+    if (-not (Test-Path $envPath -PathType Leaf)) { throw "emsdk_env.sh not found: $envPath" }
+    $environmentLines = & bash -c 'source "$1" >/dev/null && env' _ $envPath
+}
 if ($LASTEXITCODE -ne 0) { throw "Could not initialize Emscripten SDK." }
 foreach ($line in $environmentLines) {
     if ($line -match "^([^=]+)=(.*)$") {
@@ -51,7 +58,7 @@ $exports = @(
     "_voodoo_jolt_character_set_position", "_voodoo_jolt_character_move",
     "_voodoo_jolt_remove_body", "_voodoo_jolt_add_box", "_voodoo_jolt_add_sphere",
     "_voodoo_jolt_add_convex_hull", "_voodoo_jolt_add_mesh",
-    "_voodoo_jolt_apply_impulse", "_voodoo_jolt_move_kinematic",
+    "_voodoo_jolt_apply_impulse", "_voodoo_jolt_move_kinematic", "_voodoo_jolt_set_motion_type", "_voodoo_jolt_get_body_velocities", "_voodoo_jolt_set_body_velocities",
     "_voodoo_jolt_step", "_voodoo_jolt_read_transforms", "_voodoo_jolt_poll_collisions"
 ) -join ","
 $exportedFunctions = "['" + ($exports -replace ",", "','") + "']"

@@ -41,10 +41,16 @@ see [`visual-scripting.md`](visual-scripting.md).
 
 ## Examples (`examples/`)
 
-Run editor with physics jolt:
-```bash
-cargo run -p voodoo-editor --release  --features voodoo-physics/jolt-cpp
-```
+Run editor with physics Jolt:
+
+- **Windows:** use the native launcher so Emscripten's compiler variables cannot leak into MSVC build scripts:
+  ```powershell
+  scripts\\run_editor.bat --release --features voodoo-physics/jolt-cpp
+  ```
+- **Linux/macOS:**
+  ```bash
+  cargo run -p voodoo-editor --release --features voodoo-physics/jolt-cpp
+  ```
 
 Run any single-source demo natively or compile it to `wasm32-unknown-emscripten`:
 ```bash
@@ -141,8 +147,9 @@ cargo run -p voodoo-signaling --release   # Multiplayer server on ws://0.0.0.0:9
 1. Install **Visual Studio Build Tools 2022** with the **Desktop development with C++** workload (MSVC + Windows 10/11 SDK).
 2. Run in PowerShell or Command Prompt:
    ```powershell
-   cargo run -p voodoo-editor --release
+   scripts\\run_editor.bat --release
    ```
+   The launcher creates an isolated native MSVC build environment, so a previously activated Emscripten SDK cannot make native C/C++ build scripts (such as `ring`) invoke `emcc.exe`. Web builds continue to use the dedicated `scripts\\build_web.bat` wrapper.
    DX12 or Vulkan is selected automatically via `wgpu` (`Backends::PRIMARY`).
 
 ---

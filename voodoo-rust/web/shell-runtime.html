@@ -15,6 +15,17 @@
   <canvas id="canvas" oncontextmenu="event.preventDefault()" tabindex="0"></canvas>
   <div id="runtime-status">VOODOO RUST RUNTIME</div>
   <script>
+    // Publish the promise synchronously before Emscripten starts. Dynamic import
+    // resolves asynchronously, and Rust queues startup/commands through it.
+    globalThis.VoodooPhysicsWorkerBridgePromise = import('./physics-worker/bridge.mjs')
+      .then(() => globalThis.VoodooPhysicsWorkerBridge)
+      .catch((error) => {
+        globalThis.VoodooPhysicsWorkerBridgeLoadError = String(error);
+        console.error('[RuntimePhysicsWorker] Could not load bridge:', error);
+        return null;
+      });
+  </script>
+  <script>
     var canvasEl = document.getElementById('canvas');
     canvasEl.addEventListener('pointerdown', function (ev) {
       canvasEl.focus({ preventScroll: true });
