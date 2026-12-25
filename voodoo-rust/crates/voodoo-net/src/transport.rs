@@ -109,6 +109,7 @@ pub struct NetworkSession {
     local_peer_id: Option<String>,
     entity_owners: HashMap<u32, String>,
     requested_ownership: std::collections::HashSet<u32>,
+    requested_transfers: std::collections::HashSet<u32>,
     next_spawn_request_id: u64,
     outbox: Vec<ReplicationPacket>,
     #[cfg(target_os = "emscripten")]
@@ -221,6 +222,7 @@ impl NetworkSession {
             local_peer_id: None,
             entity_owners: HashMap::new(),
             requested_ownership: std::collections::HashSet::new(),
+            requested_transfers: std::collections::HashSet::new(),
             next_spawn_request_id: 1,
             outbox: Vec::new(),
             #[cfg(target_os = "emscripten")]
@@ -253,6 +255,25 @@ impl NetworkSession {
             unsafe { voodoo_rtc_send_signal(json.as_ptr(), json.len() as u32); }
         }
     }
+    /// Request a cooperative authority handoff after the local character contacts a remote-owned body.
+    pub fn request_ownership_transfer(&mut self, slot: u32) {
+        if !self.is_connected()
+            || self.owns_entity(slot)
+            || !self.requested_transfers.insert(slot)
+        {
+            return;
+        }
+        log::info!("[RuntimeNet] Requesting physics ownership transfer: entity_slot={slot}");
+        if let Ok(json) = serde_json::to_string(&SignalMessage::RequestObjectTransfer { entity_slot: slot }) {
+            #[cfg(not(target_os = "emscripten"))]
+            if let Some(tx) = &self.native_outbound {
+                let _ = tx.try_send(json);
+            }
+            #[cfg(target_os = "emscripten")]
+            unsafe { voodoo_rtc_send_signal(json.as_ptr(), json.len() as u32); }
+        }
+    }
+
     /// Ask the signaling server to allocate a stable network ID and spawn a prefab
     /// for every peer in the current room. The request ID only correlates the response.
     pub fn request_spawn(
@@ -308,8 +329,8 @@ impl NetworkSession {
         for event in &events {
             match event {
                 NetworkEvent::Connected { peer_id } => self.local_peer_id = Some(peer_id.clone()),
-                NetworkEvent::ObjectOwner { entity_slot, peer_id } => { self.entity_owners.insert(*entity_slot, peer_id.clone()); self.requested_ownership.remove(entity_slot); }
-                NetworkEvent::ObjectOwnerReleased { entity_slot, peer_id } => { if self.entity_owners.get(entity_slot).is_some_and(|owner| owner == peer_id) { self.entity_owners.remove(entity_slot); } self.requested_ownership.remove(entity_slot); }
+                NetworkEvent::ObjectOwner { entity_slot, peer_id } => { self.entity_owners.insert(*entity_slot, peer_id.clone()); self.requested_ownership.remove(entity_slot); self.requested_transfers.remove(entity_slot); }
+                NetworkEvent::ObjectOwnerReleased { entity_slot, peer_id } => { if self.entity_owners.get(entity_slot).is_some_and(|owner| owner == peer_id) { self.entity_owners.remove(entity_slot); } self.requested_ownership.remove(entity_slot); self.requested_transfers.remove(entity_slot); }
                 NetworkEvent::Packet { .. }
                 | NetworkEvent::EntitySpawned { .. }
                 | NetworkEvent::EntityDespawned { .. }
@@ -804,6 +825,7 @@ impl NetworkSession {
         self.local_peer_id = None;
         self.entity_owners.clear();
         self.requested_ownership.clear();
+        self.requested_transfers.clear();
         #[cfg(target_os = "emscripten")]
         if let (Ok(url), Ok(q), Ok(r)) = (
             std::ffi::CString::new(server_url),
