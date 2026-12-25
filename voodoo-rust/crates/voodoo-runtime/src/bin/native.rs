@@ -1319,6 +1319,10 @@ fn frame(s:&mut RuntimeState,dt:f32){
     NetworkEvent::SpawnRejected { request_id, reason } => {
      log::warn!("[RuntimeNet] Entity spawn rejected: request_id={request_id}, reason={reason}");
     }
+    NetworkEvent::PeerJoined { peer_id } => {
+     log::info!("[RuntimeNet] Peer joined '{}'; sending current authoritative scene snapshot", peer_id);
+     s.net.force_emit_owned_snapshots();
+    }
     NetworkEvent::ObjectOwnerReleased { .. } | NetworkEvent::Connected { .. } => {}
    }
   }
