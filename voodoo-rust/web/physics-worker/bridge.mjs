@@ -34,6 +34,10 @@ function mergeFrameCommands(target, incoming) {
         item.command === entry.command && item.payload?.entityKey === key);
       if (existing >= 0) target.commands[existing] = entry;
       else target.commands.push(entry);
+    } else if (entry.command === PhysicsWorkerCommand.CHARACTER_MOVE) {
+      const existing = target.commands.findIndex((item) => item.command === entry.command);
+      if (existing >= 0) target.commands[existing] = entry;
+      else target.commands.push(entry);
     } else {
       target.commands.push(entry);
     }
