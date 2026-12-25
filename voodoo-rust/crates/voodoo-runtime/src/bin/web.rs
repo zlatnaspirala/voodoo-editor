@@ -1695,6 +1695,11 @@ mod web {
                     has_net_events = true;
                     log::info!("[RuntimeNet] Connected and joined room '{}'; local_peer_id={peer_id}", state.net.room());
                 }
+                NetworkEvent::PeerJoined { peer_id } => {
+                    has_net_events = true;
+                    log::info!("[RuntimeNet] Peer joined '{}'; sending current authoritative scene snapshot", peer_id);
+                    state.net.force_emit_owned_snapshots();
+                }
                 NetworkEvent::Packet { peer_id, packet } => {
                     let slot = match &packet {
                         ReplicationPacket::TransformSnapshot { entity_slot, .. }
