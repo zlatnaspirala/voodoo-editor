@@ -1,6 +1,6 @@
 # HTML5 Physics Worker
 
-Status: **Stage 3 implementation added — worker-owned Jolt WASM; browser verification pending**
+Status: **Stage 4 runtime integration implemented — browser acceptance tests pending**
 
 This document tracks the staged work to move the HTML5 runtime's Jolt Physics simulation off the browser main thread. The feature must be opt-in and must not change native Windows physics or the default HTML5 runtime until the worker path is complete and tested.
 
@@ -102,15 +102,17 @@ Protocol rules:
 - `build-runtime.ps1` and `build-runtime.sh` can package these files when both `VOODOO_WEB_JOLT=1` and `VOODOO_WEB_PHYSICS_WORKER=1` are set. This does not activate the worker in the runtime.
 - Browser verification is pending. The connected GitHub environment has not executed the Emscripten build or browser tests; do not call the worker path production-ready yet.
 
-### Stage 4 — runtime integration
+### Stage 4 — runtime integration (implemented; browser acceptance pending)
 
-- Route existing physics operations through a backend boundary.
-- Keep the main-thread backend intact.
-- Synchronize dynamic transforms and collision events in batches.
-- Integrate character-controller operations and Visual Script physics events.
-- The HTML5 package popup now displays **Run in WebWorker** as a disabled experimental option. It remains disabled until this stage routes runtime physics operations through the worker and synchronizes transforms/collision events; do not enable it before the browser test gates pass.
-- Persist the setting with small project/build configuration data once the runtime backend integration is complete, not with large physics payloads.
-- Make worker startup failure visible and provide an explicit safe fallback.
+- Added the 'web-physics-worker' Cargo feature. It deliberately does **not** enable 'voodoo-physics/jolt-cpp' in the main-thread WASM module; the worker owns the separately linked Jolt WASM module.
+- The Web Runtime collects saved collider descriptors and registers bodies in the worker using stable scene-slot keys. Box, sphere, convex hull, triangle mesh, and plane colliders are mapped to the worker's supported Jolt shapes, with entity/world scale applied before transfer.
+- Added an Emscripten-to-JavaScript bridge. The runtime queues setup and frame commands without blocking the render loop; setup commands are batched, kinematic targets and character movement are ordered before each worker step, and frame backpressure is coalesced.
+- Worker snapshots apply dynamic transforms to the scene and convert collision pairs back to 'EntityId' values. The existing main and entity-attached Visual Script 'OnCollision' dispatch path receives those events.
+- Character create/move, body removal, motion-type changes, kinematic targets, Visual Script impulses, and replicated impulse RPCs are routed to the worker.
+- The existing deterministic 'PhysicsWorld' remains a standby fallback. It is not stepped while the worker is active. Worker startup/runtime failure switches back to the fallback and logs the reason; native builds are unchanged.
+- **Run in webworker** is now enabled in the HTML5 package popup only when Web Jolt is selected. The Editor builds the worker module and stages the bridge, worker bootstrap, generated JS module, and WASM alongside the runtime package.
+- 'web/build-runtime.ps1' and 'web/build-runtime.sh' support 'VOODOO_WEB_JOLT=1' plus 'VOODOO_WEB_PHYSICS_WORKER=1'. The worker mode uses 'web-runtime,web-physics-worker' for the main WASM runtime; the separately compiled worker module links Jolt.
+- CI now runs protocol/host tests and compile-checks the worker-enabled Emscripten runtime. Real-browser physics acceptance remains a required release gate.
 
 ### Stage 5 — optional Jolt internal multithreading
 
@@ -123,7 +125,7 @@ Protocol rules:
 
 The worker path is not complete until all of the following are tested in a real browser:
 
-- Worker initialization, missing/invalid WASM, worker crash, and clean shutdown.
+- Worker initialization, missing/invalid WASM, worker crash, and clean shutdown (browser acceptance still required; CI currently covers protocol and Rust compile).
 - Static ground and triangle-mesh collision.
 - Convex hull and box/sphere rigid bodies.
 - Dynamic transform synchronization without duplicate or stale updates.
