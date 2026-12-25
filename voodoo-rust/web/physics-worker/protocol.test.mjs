@@ -57,6 +57,12 @@ test("validates protocol version, envelope and command names", () => {
   assert.throws(() => validatePhysicsWorkerMessage({
     ...valid, payload: { command: "execute_arbitrary_code" },
   }), /Unknown physics worker command/);
+  assert.throws(() => validatePhysicsWorkerMessage({
+    ...valid, payload: { command: PhysicsWorkerCommand.REMOVE_BODY, payload: {} },
+  }), /entity keys/);
+  assert.throws(() => validatePhysicsWorkerMessage({
+    ...valid, payload: { command: PhysicsWorkerCommand.STEP, payload: { elapsedSeconds: 0.2 } },
+  }), /between 0 and 0.1/);
 });
 
 test("host starts, sends commands, and shuts down cleanly", async () => {
