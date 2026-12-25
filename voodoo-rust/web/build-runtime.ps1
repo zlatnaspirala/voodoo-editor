@@ -23,3 +23,13 @@ $workerStage = Join-Path $stage "physics-worker"
 New-Item -ItemType Directory -Force -Path $workerStage | Out-Null
 Copy-Item "web/physics-worker/protocol.mjs" $workerStage -Force
 Copy-Item "web/physics-worker/host.mjs" $workerStage -Force
+if ($env:VOODOO_WEB_PHYSICS_WORKER -eq "1") {
+    if ($env:VOODOO_WEB_JOLT -ne "1") {
+        throw "VOODOO_WEB_PHYSICS_WORKER=1 requires VOODOO_WEB_JOLT=1."
+    }
+    & web/build-physics-worker.ps1
+    if ($LASTEXITCODE -ne 0) { throw "Dedicated Jolt physics worker build failed." }
+    Copy-Item "web/physics-worker/worker.mjs" $workerStage -Force
+    Copy-Item "web/physics-worker/jolt-physics-worker.mjs" $workerStage -Force
+    Copy-Item "web/physics-worker/jolt-physics-worker.wasm" $workerStage -Force
+}
