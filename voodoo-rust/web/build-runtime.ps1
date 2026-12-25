@@ -1,19 +1,72 @@
 $ErrorActionPreference = "Stop"
 Set-Location (Join-Path $PSScriptRoot "..")
+
+param(
+    [string]$EmsdkPath = $env:EMSDK,
+    [string]$JoltPath = $env:JOLT_PHYSICS_DIR
+)
+
+. (Join-Path $PSScriptRoot "emscripten-env.ps1")
+
+# The Editor persists Package Configuration beside the workspace. Standalone
+# script builds use those same saved paths when explicit arguments are absent.
+$packageConfigPath = Join-Path (Get-Location) "voodoo.package.config.json"
+$packageConfig = $null
+if (Test-Path $packageConfigPath -PathType Leaf) {
+    try {
+        $packageConfig = Get-Content $packageConfigPath -Raw | ConvertFrom-Json
+    } catch {
+        throw "Could not read package configuration $packageConfigPath : $_"
+    }
+}
+if ([string]::IsNullOrWhiteSpace($EmsdkPath) -and $packageConfig) {
+    $EmsdkPath = [string]$packageConfig.emsdk_path
+}
+if ([string]::IsNullOrWhiteSpace($JoltPath) -and $packageConfig) {
+    $JoltPath = [string]$packageConfig.jolt_physics_path
+}
+
+$emscripten = Initialize-VoodooEmscriptenEnvironment -EmsdkPath $EmsdkPath
 $cargoFeatures = @("--features", "web-runtime")
 
 if ($env:VOODOO_WEB_JOLT -eq "1") {
-    if ([string]::IsNullOrWhiteSpace($env:JOLT_PHYSICS_DIR)) {
-        throw "VOODOO_WEB_JOLT=1 requires JOLT_PHYSICS_DIR to point to the JoltPhysics source root."
+    if ([string]::IsNullOrWhiteSpace($JoltPath)) {
+        throw "Web Jolt is enabled, but no Jolt path is configured. Enter a valid Jolt root in Editor > Package Configuration or pass -JoltPath."
+    }
+    $joltRoot = (Resolve-Path $JoltPath -ErrorAction Stop).Path
+    if (-not (Test-Path (Join-Path $joltRoot "Build/CMakeLists.txt") -PathType Leaf) -or
+        -not (Test-Path (Join-Path $joltRoot "Jolt/Jolt.h") -PathType Leaf)) {
+        throw "Invalid Jolt root: $joltRoot (expected Build/CMakeLists.txt and Jolt/Jolt.h)."
     }
 
+    $env:JOLT_PHYSICS_DIR = $joltRoot
+    $joltBuildDir = Join-Path $joltRoot "Build/WASM_Distribution"
+    $joltArchive = Get-ChildItem -Path $joltBuildDir -Filter "libJolt.a" -File -Recurse -ErrorAction SilentlyContinue |
+        Sort-Object FullName | Select-Object -First 1
+    if (-not $joltArchive) {
+        Write-Host "[WebPhysics] Jolt WebAssembly archive is missing; building it from the configured Jolt source..."
+        & (Join-Path $PSScriptRoot "build-jolt-wasm.ps1") -EmsdkPath $emscripten.SdkRoot -JoltPath $joltRoot
+        if ($LASTEXITCODE -ne 0) {
+            throw "Jolt WebAssembly build failed with exit code $LASTEXITCODE"
+        }
+        $joltArchive = Get-ChildItem -Path $joltBuildDir -Filter "libJolt.a" -File -Recurse -ErrorAction SilentlyContinue |
+            Sort-Object FullName | Select-Object -First 1
+    }
+    if (-not $joltArchive) {
+        throw "Jolt build completed but libJolt.a was not found under $joltBuildDir."
+    }
+
+    $env:JOLT_WASM_LIBRARY_DIR = $joltArchive.DirectoryName
     $cargoFeatures = @("--features", "web-runtime,voodoo-physics/jolt-cpp")
-    Write-Host "[WebPhysics] Building with Jolt WebAssembly backend."
+    Write-Host "[WebPhysics] Jolt source: $joltRoot"
+    Write-Host "[WebPhysics] Jolt archive: $($joltArchive.FullName)"
 } else {
     Write-Host "[WebPhysics] Building with deterministic fallback. Set VOODOO_WEB_JOLT=1 to enable Jolt."
 }
+
 cargo build -p voodoo-runtime --bin voodoo-runtime-web --profile wasm-release --target wasm32-unknown-emscripten --target-dir target/web-runtime --config .cargo/config-web-runtime.toml @cargoFeatures
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
 $stage = "packages/web"
 New-Item -ItemType Directory -Force -Path $stage | Out-Null
 Get-ChildItem "target/web-runtime/wasm32-unknown-emscripten/wasm-release" -File | Where-Object { $_.Name -in @("voodoo-runtime-web.js", "voodoo_runtime_web.wasm", "voodoo_runtime_web.data") } | Copy-Item -Destination $stage -Force
