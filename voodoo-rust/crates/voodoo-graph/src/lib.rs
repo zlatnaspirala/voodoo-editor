@@ -1,4 +1,5 @@
 pub mod ai_catalog;
+pub mod ai_materialize;
 pub mod ai_operations;
 pub mod ai_validation;
 pub mod node;
@@ -15,6 +16,7 @@ pub use ai_operations::{
     AbstractAction, AbstractValue, InputBinding, LoweredNode, LoweredOperation,
     OperationDescriptor, OperationError, OperationRegistry, OutputReference,
 };
+pub use ai_materialize::{AiMaterializeError, MaterializedAiGraph, materialize_ai_graph};
 pub use ai_validation::{
     AiValidationIssue, AiValidationReport, MAX_AI_VALIDATION_ISSUES,
     validate_abstract_actions, validate_lowered_operations,
