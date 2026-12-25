@@ -752,6 +752,8 @@ mod web {
         cinematic_paths: &'a [SavedCinematicPath],
         cinematic_playback: &'a mut RuntimeCinematicPlayback,
         active_script_entity: Option<EntityId>,
+        worker_mode: bool,
+        worker_body_keys: &'a HashMap<EntityId, String>,
         dt: f32,
     }
 
@@ -1146,10 +1148,22 @@ mod web {
             }
         }
 
-        fn apply_impulse(&mut self, _slot: usize, _impulse: Vec3) {
-            log::warn!(
-                "[VisualScript] Physics impulses are not available in the standalone web runtime"
-            );
+        fn apply_impulse(&mut self, slot: usize, impulse: Vec3) {
+            if self.worker_mode {
+                if let Some(entity) = self.slot_entity(slot) {
+                    if let Some(entity_key) = self.worker_body_keys.get(&entity) {
+                        #[cfg(feature = "web-physics-worker")]
+                        physics_worker_enqueue("apply_impulse", &serde_json::json!({
+                            "entityKey": entity_key,
+                            "impulse": impulse.to_array()
+                        }));
+                        return;
+                    }
+                }
+                log::warn!("[VisualScript] Apply Impulse target has no registered physics body (slot={slot})");
+            } else {
+                log::warn!("[VisualScript] Physics impulses require Jolt Physics or Run in WebWorker");
+            }
         }
 
         fn add_mesh(
@@ -1571,6 +1585,9 @@ mod web {
         net_diag_elapsed: f32,
         net_received_packets: u32,
         physics: PhysicsWorld,
+        worker_mode: bool,
+        worker_body_keys: HashMap<EntityId, String>,
+        worker_entity_keys: HashMap<String, EntityId>,
         physics_collisions: Vec<CollisionEvent>,
         collision_entities_scratch: Vec<EntityId>,
         soft_bodies: SoftBodyRuntimeSystem,
@@ -1971,7 +1988,7 @@ mod web {
             EmdawnRhiDevice::new("#canvas", 1280, 720).expect("initialize Voodoo Emscripten RHI");
         let (width, height) = rhi.surface_size();
         let mut renderer = VoodooRenderer::new(&mut rhi);
-        let (scene, camera_mode, script, entity_sub_scripts, mut physics, soft_bodies, orbit, animations, cinematic_paths, network_settings) = match load_project(&mut rhi, &mut renderer) {
+        let (scene, camera_mode, script, entity_sub_scripts, mut physics, soft_bodies, orbit, animations, cinematic_paths, network_settings, worker_bodies) = match load_project(&mut rhi, &mut renderer) {
             Ok(project) => project,
             Err(error) => {
                 panic!("Voodoo Runtime project startup failed: {error}");
@@ -1992,6 +2009,29 @@ mod web {
         } else {
             false
         };
+        #[cfg(feature = "web-physics-worker")]
+        let worker_mode = true;
+        #[cfg(not(feature = "web-physics-worker"))]
+        let worker_mode = false;
+        let mut worker_body_keys = HashMap::with_capacity(worker_bodies.len());
+        let mut worker_entity_keys = HashMap::with_capacity(worker_bodies.len());
+        #[cfg(feature = "web-physics-worker")]
+        if worker_mode {
+            physics_worker_start();
+            for (entity, entity_key, payload) in &worker_bodies {
+                worker_body_keys.insert(*entity, entity_key.clone());
+                worker_entity_keys.insert(entity_key.clone(), *entity);
+                physics_worker_enqueue("create_body", payload);
+            }
+            if camera_mode == 1 {
+                physics_worker_enqueue("character_create", &serde_json::json!({
+                    "position": fps_feet.to_array(),
+                    "radius": 0.35,
+                    "halfHeight": 0.55
+                }));
+            }
+            log::info!("[RuntimePhysicsWorker] Starting dedicated Jolt worker with {} body registration(s)", worker_bodies.len());
+        }
         let boxed = Box::new(RuntimeState {
             rhi,
             renderer,
@@ -2010,6 +2050,9 @@ mod web {
             net_diag_elapsed: 0.0,
             net_received_packets: 0,
             physics,
+            worker_mode,
+            worker_body_keys,
+            worker_entity_keys,
             physics_collisions: Vec::with_capacity(64),
             collision_entities_scratch: Vec::with_capacity(64),
             soft_bodies,
