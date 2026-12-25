@@ -6318,12 +6318,15 @@ impl VoodooEditorApp {
                     .show(ctx, |ui| {
                         ui.set_min_size(panel_rect.size());
                         ui.set_max_size(panel_rect.size());
-                        ui.set_clip_rect(panel_rect);
-                        ui.painter().rect_filled(
-                            panel_rect,
-                            0.0,
-                            egui::Color32::from_rgb(21, 24, 31),
-                        );
+                        let panel_clip = ui.clip_rect().intersect(panel_rect);
+                        ui.set_clip_rect(panel_clip);
+                        ui.painter()
+                            .with_clip_rect(panel_clip)
+                            .rect_filled(
+                                panel_rect,
+                                0.0,
+                                egui::Color32::from_rgb(21, 24, 31),
+                            );
 
                         if self.node_canvas_fullscreen {
                             ui.horizontal(|ui| {
@@ -7042,7 +7045,8 @@ impl VoodooEditorApp {
                     .order(egui::Order::Middle)
                     .fixed_pos(viewport_rect.min)
                     .show(ctx, |ui| {
-                        ui.set_clip_rect(viewport_rect);
+                        let overlay_clip = ui.clip_rect().intersect(viewport_rect);
+                        ui.set_clip_rect(overlay_clip);
                         let (ui_event, clicked_ui_id) = self.ui_canvas.draw_overlay(
                             ui,
                             viewport_rect,
