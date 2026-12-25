@@ -28,14 +28,13 @@ if ([string]::IsNullOrWhiteSpace($JoltPath) -and $packageConfig) {
 $emscripten = Initialize-VoodooEmscriptenEnvironment -EmsdkPath $EmsdkPath
 $cargoFeatures = @("--features", "web-runtime")
 $workerEnabled = $env:VOODOO_WEB_PHYSICS_WORKER -eq "1"
+$joltEnabled = $env:VOODOO_WEB_JOLT -eq "1"
 
-if ($workerEnabled -and $env:VOODOO_WEB_JOLT -ne "1") {
+if ($workerEnabled -and -not $joltEnabled) {
     throw "VOODOO_WEB_PHYSICS_WORKER=1 requires VOODOO_WEB_JOLT=1."
 }
 
-if ($workerEnabled) {
-    $cargoFeatures = @("--features", "web-runtime,web-physics-worker")
-} elseif ($env:VOODOO_WEB_JOLT -eq "1") {
+if ($joltEnabled) {
     if ([string]::IsNullOrWhiteSpace($JoltPath)) {
         throw "Web Jolt is enabled, but no Jolt path is configured. Enter a valid Jolt root in Editor > Package Configuration or pass -JoltPath."
     }
@@ -63,13 +62,18 @@ if ($workerEnabled) {
     }
 
     $env:JOLT_WASM_LIBRARY_DIR = $joltArchive.DirectoryName
-    $cargoFeatures = @("--features", "web-runtime,voodoo-physics/jolt-cpp")
+    if ($workerEnabled) {
+        $cargoFeatures = @("--features", "web-runtime,web-physics-worker")
+        Write-Host "[WebPhysics] Building with worker-owned Jolt physics."
+    } else {
+        $cargoFeatures = @("--features", "web-runtime,voodoo-physics/jolt-cpp")
+        Write-Host "[WebPhysics] Building with main-thread Jolt WebAssembly backend."
+    }
     Write-Host "[WebPhysics] Jolt source: $joltRoot"
     Write-Host "[WebPhysics] Jolt archive: $($joltArchive.FullName)"
 } else {
     Write-Host "[WebPhysics] Building with deterministic fallback. Set VOODOO_WEB_JOLT=1 to enable Jolt."
 }
-
 cargo build -p voodoo-runtime --bin voodoo-runtime-web --profile wasm-release --target wasm32-unknown-emscripten --target-dir target/web-runtime --config .cargo/config-web-runtime.toml @cargoFeatures
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
