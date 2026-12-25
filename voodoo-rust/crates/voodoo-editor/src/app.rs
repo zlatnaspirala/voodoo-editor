@@ -403,12 +403,20 @@ fn capture_emscripten_environment(emsdk_root: &Path) -> Result<Vec<(String, Stri
                 emsdk_root.display()
             ));
         }
-        let command = format!("call \"{}\" >nul && set", activation_script.display());
+        use std::os::windows::process::CommandExt;
+
+        // cmd.exe applies special quote stripping to /c. Passing this through
+        // Command::arg() escapes nested quotes and can make CMD execute a
+        // literal escaped path. Supply the complete /c command line verbatim.
+        let command = format!(
+            r#""call "{}" >nul && set""#,
+            activation_script.display()
+        );
         Command::new("cmd.exe")
             .args(["/d", "/c"])
-            .arg(command)
+            .raw_arg(command)
             .output()
-            .map_err(|error| format!("Could not activate Emscripten SDK: {error}"))?
+            .map_err(|error| format!("Could not activate Emscripten SDK: {error}"))?;
     };
 
     #[cfg(not(windows))]
