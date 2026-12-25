@@ -1856,6 +1856,11 @@ mod web {
                                     if state.scene.transforms.entity_at_slot(slot) == entity
                                         && !state.net.owns_entity(slot as u32)
                                     {
+                                        log::info!(
+                                            "[RuntimeNet] Character contacted remote dynamic body; requesting authority transfer slot={} owner={:?}",
+                                            slot,
+                                            state.net.entity_owner(slot as u32)
+                                        );
                                         state.net.request_ownership_transfer(slot as u32);
                                         break;
                                     }
@@ -2020,6 +2025,15 @@ mod web {
             let anim = instance.map(|i| (i.vertex_anim.mode as u32, i.vertex_anim.speed, i.vertex_anim.amplitude, i.vertex_anim.frequency, i.vertex_anim.morph_weight));
             let sprite = instance.map(|i| (i.sprite.enabled, i.sprite.start_frame, i.sprite.frame_count, i.sprite.fps, i.sprite.flip_x));
             let material = instance.and_then(|i| state.renderer.material_snapshot(i.material));
+            if log_frame_diagnostics {
+                log::info!(
+                    "[RuntimeNet] Local owner transform slot={} motion={:?} worker_mode={} position={:?}",
+                    slot_u32,
+                    state.physics.motion_type(entity),
+                    state.worker_mode,
+                    transform.translation
+                );
+            }
             state.net.emit_tracked_deltas(slot_u32, dt, transform.translation.to_array(), transform.rotation.to_array(), transform.scale.to_array(), anim, sprite, material);
         }
 
