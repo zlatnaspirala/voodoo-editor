@@ -6301,15 +6301,23 @@ impl VoodooEditorApp {
                     egui::SidePanel::right("right_inspector_panel")
                         .default_width(right_default_width)
                         .width_range(right_min_width..=right_max_width)
+                        .resizable(true)
                         .show(ctx, |ui| {
                             let panel_clip = ui.max_rect().intersect(ui.clip_rect());
                             ui.set_clip_rect(panel_clip);
-                            egui::ScrollArea::vertical()
-                                .id_salt("right_panel_scroll")
-                                .max_height(ui.available_height())
-                                .auto_shrink([false, false])
-                                .show(ui, |ui| {
-                                    if self.show_render_panel {
+                            let panel_height = ui.available_height().max(1.0);
+
+                            // Render controls and Assets are separate dock regions.
+                            // Each owns its own bounded vertical scroll viewport so
+                            // the wheel never has to scroll one combined inspector.
+                            if self.show_render_panel && self.show_assets_panel {
+                                let render_height = (panel_height * 0.36)
+                                    .clamp(140.0, (panel_height - 120.0).max(140.0));
+                                egui::ScrollArea::vertical()
+                                    .id_salt("right_render_panel_scroll")
+                                    .max_height(render_height)
+                                    .auto_shrink([false, false])
+                                    .show(ui, |ui| {
                                         let before_render = (
                                             self.renderer.settings.enable_hiz_occlusion,
                                             self.renderer.settings.enable_ssr,
@@ -6347,22 +6355,84 @@ impl VoodooEditorApp {
                                             self.project.dirty = true;
                                             self.has_uncommitted_edit = true;
                                         }
-                                        if self.show_assets_panel {
-                                            ui.separator();
-                                        }
-                                    }
-                                    if self.show_assets_panel {
+                                    });
+                                ui.separator();
+                                egui::ScrollArea::vertical()
+                                    .id_salt("right_assets_panel_scroll")
+                                    .max_height((ui.available_height()).max(1.0))
+                                    .auto_shrink([false, false])
+                                    .show(ui, |ui| {
                                         let act = self.assets_panel.draw(
-                                                ui,
-                                                &mut self.assets,
-                                                &self.cinematic_paths,
-                                                self.active_cinematic_path_id,
-                                            );
+                                            ui,
+                                            &mut self.assets,
+                                            &self.cinematic_paths,
+                                            self.active_cinematic_path_id,
+                                        );
                                         if !matches!(act, AssetsPanelAction::None) {
                                             self.pending_asset_action = act;
                                         }
-                                    }
-                                });
+                                    });
+                            } else if self.show_render_panel {
+                                egui::ScrollArea::vertical()
+                                    .id_salt("right_render_panel_scroll")
+                                    .max_height(panel_height)
+                                    .auto_shrink([false, false])
+                                    .show(ui, |ui| {
+                                        let before_render = (
+                                            self.renderer.settings.enable_hiz_occlusion,
+                                            self.renderer.settings.enable_ssr,
+                                            self.renderer.settings.enable_contact_shadows,
+                                            self.renderer.settings.enable_postfx,
+                                            self.renderer.settings.enable_bloom,
+                                            self.renderer.settings.enable_fxaa,
+                                            self.renderer.settings.enable_motion_blur,
+                                            self.renderer.settings.pcss_softness.to_bits(),
+                                            self.renderer.settings.bloom_strength.to_bits(),
+                                            self.renderer.settings.motion_blur_strength.to_bits(),
+                                            self.renderer.settings.exposure.to_bits(),
+                                            self.renderer.settings.cull_mode,
+                                        );
+                                        draw_render_debugger(
+                                            ui,
+                                            &mut self.renderer.settings,
+                                            &self.renderer.stats,
+                                        );
+                                        let after_render = (
+                                            self.renderer.settings.enable_hiz_occlusion,
+                                            self.renderer.settings.enable_ssr,
+                                            self.renderer.settings.enable_contact_shadows,
+                                            self.renderer.settings.enable_postfx,
+                                            self.renderer.settings.enable_bloom,
+                                            self.renderer.settings.enable_fxaa,
+                                            self.renderer.settings.enable_motion_blur,
+                                            self.renderer.settings.pcss_softness.to_bits(),
+                                            self.renderer.settings.bloom_strength.to_bits(),
+                                            self.renderer.settings.motion_blur_strength.to_bits(),
+                                            self.renderer.settings.exposure.to_bits(),
+                                            self.renderer.settings.cull_mode,
+                                        );
+                                        if before_render != after_render {
+                                            self.project.dirty = true;
+                                            self.has_uncommitted_edit = true;
+                                        }
+                                    });
+                            } else if self.show_assets_panel {
+                                egui::ScrollArea::vertical()
+                                    .id_salt("right_assets_panel_scroll")
+                                    .max_height(panel_height)
+                                    .auto_shrink([false, false])
+                                    .show(ui, |ui| {
+                                        let act = self.assets_panel.draw(
+                                            ui,
+                                            &mut self.assets,
+                                            &self.cinematic_paths,
+                                            self.active_cinematic_path_id,
+                                        );
+                                        if !matches!(act, AssetsPanelAction::None) {
+                                            self.pending_asset_action = act;
+                                        }
+                                    });
+                            }
                         });
                 }
 
