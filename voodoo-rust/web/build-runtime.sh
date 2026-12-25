@@ -8,8 +8,16 @@ if [[ "$worker_enabled" == "1" && "${VOODOO_WEB_JOLT:-0}" != "1" ]]; then
   exit 1
 fi
 if [[ "$worker_enabled" == "1" ]]; then
+  : "${JOLT_PHYSICS_DIR:?VOODOO_WEB_PHYSICS_WORKER=1 requires JOLT_PHYSICS_DIR}"
+  archive_root="${JOLT_WASM_LIBRARY_DIR:-$JOLT_PHYSICS_DIR/Build/WASM_Distribution}"
+  jolt_archive="$(find "$archive_root" -type f -name libJolt.a -print -quit 2>/dev/null || true)"
+  if [[ -z "$jolt_archive" ]]; then
+    echo "Jolt WebAssembly libJolt.a was not found under $archive_root. Build it with web/build-jolt-wasm.ps1 first." >&2
+    exit 1
+  fi
+  export JOLT_WASM_LIBRARY_DIR="$(dirname "$jolt_archive")"
   cargo_features=(--features web-runtime,web-physics-worker)
-  echo "[WebPhysics] Building with worker-owned Jolt physics."
+  echo "[WebPhysics] Building with worker-owned Jolt physics from $jolt_archive."
 elif [[ "${VOODOO_WEB_JOLT:-0}" == "1" ]]; then
   : "${JOLT_PHYSICS_DIR:?VOODOO_WEB_JOLT=1 requires JOLT_PHYSICS_DIR to point to the JoltPhysics source root}"
   cargo_features=(--features web-runtime,voodoo-physics/jolt-cpp)
