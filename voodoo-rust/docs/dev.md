@@ -162,3 +162,42 @@ Rules:
 - Texture restoration implementation commit: `3af79b3d8e1d3b3197092e38f733a9d1d4a1db39`.
 - The implementation reuses the existing renderer atlas API and the Emscripten-preloaded `/assets` filesystem.
 - GitHub Actions run `50105330592` was queued at the time of this update. No build or browser result is confirmed yet.
+
+
+## Active task card: Video Material + VM/editor video assets
+
+**Status:** scoped; implementation in progress. The video source registry, browser bridge, and reusable GPU texture foundation exist on `dev`; renderer material binding, asset authoring, VM nodes, and end-to-end validation are not complete.
+
+**Problem and baseline:** the engine has static PBR material textures through a shared atlas, but no material can sample a live video source. Browser media is not yet connected end-to-end to the Rust runtime or renderer. Preserve existing static PBR materials, Web runtime, physics, and networking.
+
+**Scope:** shared runtime video-source lifecycle; browser provider bridge; reusable GPU frame upload; renderer/material integration; serializable Video Material asset; VM nodes for source lifecycle/material assignment; Editor Assets pane support; runtime loading; tests. No scene-camera render targets in this milestone. Do not add editor dependencies to runtime.
+
+**Architecture decisions:**
+- Video Material is a first-class project asset with a stable source reference and playback/source settings; do not encode live source IDs as fake filesystem texture paths.
+- A video source may feed multiple materials/meshes. Consumers must not share a destructive frame-consumption cursor.
+- Keep GPU allocations and sampling bindings stable during frame updates. Recreate texture storage only when dimensions change; do not rebuild bind groups per frame.
+- Browser permission requests occur only from an explicit user action. Stop tracks and release DOM/GPU resources when a source is stopped or removed.
+- Keep ordinary image/PBR maps working and provide a safe fallback when video is unavailable or permission is denied.
+
+**Hypothesis:** the existing renderer's shared material atlas and texture-region upload API may support dynamic video regions without per-frame bind-group recreation. Verify backend support (especially Emscripten/WebGL2) before committing to that design; otherwise add a dedicated persistent video binding path shared by the render passes. Do not assume the current `VideoTexture` API compiles until verified against the actual RHI interfaces.
+
+**Implementation steps:**
+1. Verify and test the current RHI texture API and VideoTexture foundation; fix source fan-out so every consumer can observe the latest frame independently.
+2. Select and implement a renderer integration that works on WebGPU and WebGL2 and preserves stable bind groups. Add a Video Material data model and mesh-slot assignment.
+3. Connect the browser bridge to runtime source lifecycle and frame uploads, with explicit permission/error/stop handling.
+4. Add VM nodes for creating/starting/stopping/selecting video sources and assigning Video Materials to entities/mesh slots.
+5. Add Video Material asset creation/editing/import/reference support in the Editor Assets pane and project save/load.
+6. Add automated lifecycle/material/serialization tests and run available native + Web build checks; provide a browser test checklist for webcam permission, playback, multiple consumers, resize, stop/release, and static-material regression.
+
+**Acceptance checks:**
+- A Video Material asset can be created, saved, reloaded, and assigned to a mesh slot.
+- A VM graph can start/stop its source and assign/select the material without editor-only runtime dependencies.
+- A browser webcam stream appears on the assigned mesh after explicit permission.
+- Two or more meshes/material consumers can sample the same source without starving each other.
+- Frame updates reuse GPU resources and do not recreate render bind groups each frame.
+- Permission denied, unsupported browser, stopped source, and source removal fail gracefully and release tracks/resources.
+- Static PBR texture maps and existing material factors remain unchanged.
+
+**Regression checks:** WebGPU and WebGL2 runtime startup; static PBR atlas; editor material workflow; physics and networking; project save/load; runtime package dependency boundary. Record compiled, automated-test, and user-verified states separately.
+
+**Result:** initial foundations are present in earlier commits `aae2fc3` and `037201d`. No renderer integration, VM/editor asset implementation, full build, or end-to-end webcam test is claimed complete yet.
