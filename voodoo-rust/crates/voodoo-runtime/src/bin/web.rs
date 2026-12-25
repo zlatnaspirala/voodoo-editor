@@ -7,7 +7,7 @@
 mod web {
     use std::collections::{BTreeSet, HashMap, HashSet};
     use std::ffi::{CStr, CString, c_char, c_int, c_void};
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
     use glam::{EulerRot, Mat4, Quat, Vec3};
     use voodoo_core::{EntityId, ProjectionMode, Scene, Transform};
@@ -1512,10 +1512,12 @@ mod web {
             "Space" => Some(7),
             _ => None,
         };
+        log::info!("[RuntimeInput] key_code={} pressed={} mapped_index={:?}", code, pressed, index);
         if let Some(index) = index {
             state.keys[index] = pressed;
             1
         } else {
+            log::debug!("[RuntimeInput] Ignored unmapped key code={}", code);
             0
         }
     }
@@ -1665,6 +1667,8 @@ mod web {
     }
 
     extern "C" fn frame(arg: *mut c_void) {
+        static FRAME_DIAGNOSTIC_TICKS: AtomicU32 = AtomicU32::new(0);
+        let log_frame_diagnostics = FRAME_DIAGNOSTIC_TICKS.fetch_add(1, Ordering::Relaxed) % 120 == 0;
         let state = unsafe { state_from_arg(arg) };
         let now = unsafe { emscripten_get_now() };
         let dt = (((now - state.last_ms) * 0.001) as f32).clamp(0.001, 0.1);
@@ -1800,15 +1804,13 @@ mod web {
                 let owned_entities = tracked_entities.iter()
                     .filter(|(slot, _)| state.net.owns_entity(*slot))
                     .count();
-                if state.net_received_packets > 0 || owned_entities > 0 {
-                    // log::info!(
-                    //     "[RuntimeNet] Replication: received_packets={}, tracked_entities={}, locally_owned_entities={}, peers={}",
-                    //     state.net_received_packets,
-                    //     tracked_entities.len(),
-                    //     owned_entities,
-                    //     state.net.connected_peers()
-                    // );
-                }
+                log::info!(
+                    "[RuntimeNet] Replication diagnostics: received_packets={} tracked_entities={} locally_owned_entities={} peers={}",
+                    state.net_received_packets,
+                    tracked_entities.len(),
+                    owned_entities,
+                    state.net.connected_peers()
+                );
             }
             state.net_received_packets = 0;
             state.net_diag_elapsed = 0.0;
@@ -1864,6 +1866,9 @@ mod web {
                             state.fps_feet = Vec3::from_array(position);
                             state.fps_velocity = Vec3::from_array(velocity);
                             state.fps_grounded = grounded;
+                            if log_frame_diagnostics {
+                                log::info!("[RuntimePhysicsWorker] character_state position={:?} velocity={:?} grounded={}", state.fps_feet, state.fps_velocity, state.fps_grounded);
+                            }
                             // Keep the standby character near the active worker controller.
                             state.physics.teleport_character(state.fps_feet);
                         }
@@ -2022,6 +2027,11 @@ mod web {
             let blend = (acceleration * dt).clamp(0.0, 1.0);
             state.fps_velocity.x += (target_velocity.x - state.fps_velocity.x) * blend;
             state.fps_velocity.z += (target_velocity.z - state.fps_velocity.z) * blend;
+            if log_frame_diagnostics {
+                log::info!("[RuntimeInput] fps camera_mode={} keys=[W:{} S:{} A:{} D:{} Shift:{} Space:{}] wish_dir={:?} target_velocity={:?} fps_velocity={:?} grounded={} worker_mode={} character_controller={}",
+                    state.camera_mode, state.keys[0], state.keys[1], state.keys[2], state.keys[3], state.keys[6], state.keys[7],
+                    wish_dir, target_velocity, state.fps_velocity, state.fps_grounded, state.worker_mode, state.fps_character_controller);
+            }
 
             if state.fps_character_controller {
                 if state.fps_grounded {
@@ -2233,6 +2243,7 @@ mod web {
         } else {
             false
         };
+        log::info!("[RuntimeInput] Runtime controls: camera_mode={} fps_character_controller={} initial_feet={:?}", camera_mode, fps_character_controller, fps_feet);
         #[cfg(feature = "web-physics-worker")]
         let worker_mode = true;
         #[cfg(not(feature = "web-physics-worker"))]
