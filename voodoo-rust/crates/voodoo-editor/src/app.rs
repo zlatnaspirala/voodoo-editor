@@ -5980,7 +5980,7 @@ impl VoodooEditorApp {
                 }
             }
 
-            self.ai_node_window.show(ctx);
+            self.ai_node_window.show(ctx, &self.assets);
 
             let mut node_viewport_rect = None;
             if self.show_panels && !self.node_canvas_fullscreen {
