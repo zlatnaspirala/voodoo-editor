@@ -7,7 +7,7 @@
 mod web {
     use std::collections::{BTreeSet, HashMap, HashSet};
     use std::ffi::{CStr, CString, c_char, c_int, c_void};
-    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+    use std::sync::atomic::Ordering;
 
     use glam::{EulerRot, Mat4, Quat, Vec3};
     use voodoo_core::{EntityId, ProjectionMode, Scene, Transform};
@@ -1346,7 +1346,7 @@ mod web {
     #[cfg(feature = "web-physics-worker")]
     fn physics_worker_eval(script: &str) {
         let Ok(script) = CString::new(script) else {
-            log::error!("[RuntimePhysicsWorker] JavaScript bridge call contained an invalid NUL byte");
+            log::error!(" JavaScript bridge call contained an invalid NUL byte");
             return;
         };
         unsafe { emscripten_run_script(script.as_ptr()); }
@@ -1355,7 +1355,7 @@ mod web {
     #[cfg(feature = "web-physics-worker")]
     fn physics_worker_start() {
         physics_worker_eval(
-            "globalThis.VoodooPhysicsWorkerBridgePromise?.then(bridge => bridge.start({workerUrl:'./physics-worker/worker.mjs',gravity:[0,-9.81,0]})).catch(error => console.error('[RuntimePhysicsWorker]', error));"
+            "globalThis.VoodooPhysicsWorkerBridgePromise?.then(bridge => bridge.start({workerUrl:'./physics-worker/worker.mjs',gravity:[0,-9.81,0]})).catch(error => console.error('', error));"
         );
     }
 
@@ -1363,14 +1363,14 @@ mod web {
     fn physics_worker_enqueue(command: &str, payload: &serde_json::Value) {
         let command = match serde_json::to_string(command) {
             Ok(value) => value,
-            Err(error) => { log::error!("[RuntimePhysicsWorker] Could not encode command: {error}"); return; }
+            Err(error) => { log::error!(" Could not encode command: {error}"); return; }
         };
         let payload = match serde_json::to_string(payload) {
             Ok(value) => value,
-            Err(error) => { log::error!("[RuntimePhysicsWorker] Could not encode command payload: {error}"); return; }
+            Err(error) => { log::error!(" Could not encode command payload: {error}"); return; }
         };
         physics_worker_eval(&format!(
-            "globalThis.VoodooPhysicsWorkerBridgePromise?.then(bridge => bridge.enqueue({command},{payload})).catch(error => console.error('[RuntimePhysicsWorker]', error));"
+            "globalThis.VoodooPhysicsWorkerBridgePromise?.then(bridge => bridge.enqueue({command},{payload})).catch(error => console.error('', error));"
         ));
     }
 
@@ -1378,10 +1378,10 @@ mod web {
     fn physics_worker_enqueue_frame(commands: &[serde_json::Value], elapsed_seconds: f32) {
         let commands = match serde_json::to_string(commands) {
             Ok(value) => value,
-            Err(error) => { log::error!("[RuntimePhysicsWorker] Could not encode frame batch: {error}"); return; }
+            Err(error) => { log::error!(" Could not encode frame batch: {error}"); return; }
         };
         physics_worker_eval(&format!(
-            "globalThis.VoodooPhysicsWorkerBridgePromise?.then(bridge => bridge.enqueueFrame({commands},{elapsed_seconds})).catch(error => console.error('[RuntimePhysicsWorker]', error));"
+            "globalThis.VoodooPhysicsWorkerBridgePromise?.then(bridge => bridge.enqueueFrame({commands},{elapsed_seconds})).catch(error => console.error('', error));"
         ));
     }
 
@@ -1401,16 +1401,6 @@ mod web {
         event: *const RuntimeMouseEvent,
         arg: *mut c_void,
     ) -> c_int {
-        static MOUSE_MOVE_LOGGED: AtomicBool = AtomicBool::new(false);
-        if !MOUSE_MOVE_LOGGED.swap(true, Ordering::Relaxed) {
-            unsafe {
-                emscripten_console_log(
-                    b"VOODOO INPUT: runtime mouse move callback reached\0"
-                        .as_ptr()
-                        .cast(),
-                );
-            }
-        }
         let state = unsafe { state_from_arg(arg) };
         let event = unsafe { &*event };
         let x = event.client_x as f32;
@@ -1489,16 +1479,6 @@ mod web {
         event: *const RuntimeKeyboardEvent,
         pressed: bool,
     ) -> c_int {
-        static KEY_LOGGED: AtomicBool = AtomicBool::new(false);
-        if !KEY_LOGGED.swap(true, Ordering::Relaxed) {
-            unsafe {
-                emscripten_console_log(
-                    b"VOODOO INPUT: runtime keyboard callback reached\0"
-                        .as_ptr()
-                        .cast(),
-                );
-            }
-        }
         let event = unsafe { &*event };
         let code = unsafe { CStr::from_ptr(event.code.as_ptr()) }.to_string_lossy();
         let index = match code.as_ref() {
@@ -1512,12 +1492,10 @@ mod web {
             "Space" => Some(7),
             _ => None,
         };
-        log::info!("[RuntimeInput] key_code={} pressed={} mapped_index={:?}", code, pressed, index);
         if let Some(index) = index {
             state.keys[index] = pressed;
             1
         } else {
-            log::debug!("[RuntimeInput] Ignored unmapped key code={}", code);
             0
         }
     }
@@ -1600,7 +1578,7 @@ mod web {
             {
                 if result != 0 {
                     let message = CString::new(format!(
-                        "VOODOO INPUT: runtime Emscripten {event} callback registration failed: {result}"
+                        "Runtime event callback {event} callback registration failed: {result}"
                     ))
                     .expect("registration diagnostic contains no NUL bytes");
                     emscripten_console_log(message.as_ptr());
@@ -1667,9 +1645,7 @@ mod web {
     }
 
     extern "C" fn frame(arg: *mut c_void) {
-        static FRAME_DIAGNOSTIC_TICKS: AtomicU32 = AtomicU32::new(0);
-        let log_frame_diagnostics = FRAME_DIAGNOSTIC_TICKS.fetch_add(1, Ordering::Relaxed) % 120 == 0;
-        let state = unsafe { state_from_arg(arg) };
+;
         let now = unsafe { emscripten_get_now() };
         let dt = (((now - state.last_ms) * 0.001) as f32).clamp(0.001, 0.1);
         state.last_ms = now;
@@ -1726,18 +1702,6 @@ mod web {
                         )
                     {
                         continue;
-                    }
-                    if log_frame_diagnostics {
-                        match &packet {
-                            ReplicationPacket::TransformSnapshot { pos, .. }
-                            | ReplicationPacket::PositionSync { pos, .. } => {
-                                log::info!(
-                                    "[RuntimeNet] Received owner transform slot={} from={} position={:?}",
-                                    slot, peer_id, pos
-                                );
-                            }
-                            _ => {}
-                        }
                     }
                     incoming_net.push(packet);
                     state.net_received_packets = state.net_received_packets.saturating_add(1);
@@ -1839,7 +1803,7 @@ mod web {
             if let Some(worker_state) = physics_worker_poll() {
                 if worker_state.get("state").and_then(serde_json::Value::as_str) == Some("failed") {
                     let error = worker_state.get("error").and_then(serde_json::Value::as_str).unwrap_or("unknown worker startup/runtime error");
-                    log::error!("[RuntimePhysicsWorker] Worker failed; switching to deterministic main-thread fallback: {error}");
+                    log::error!(" Worker failed; switching to deterministic main-thread fallback: {error}");
                     physics_worker_eval("if (globalThis.document) { const status = document.getElementById('runtime-status'); if (status) status.textContent = 'VOODOO RUST RUNTIME · PHYSICS WORKER FAILED — USING FALLBACK'; }");
                     state.worker_mode = false;
                 } else {
@@ -1873,14 +1837,7 @@ mod web {
                                     if state.scene.transforms.entity_at_slot(slot) == entity
                                         && !state.net.owns_entity(slot as u32)
                                     {
-                                        if log_frame_diagnostics {
-                                            log::info!(
-                                                "[RuntimeNet] Character contacted remote dynamic body; requesting authority transfer slot={} owner={:?}",
-                                                slot,
-                                                state.net.entity_owner(slot as u32)
-                                            );
-                                        }
-                                        state.net.request_ownership_transfer(slot as u32);
+                                                            state.net.request_ownership_transfer(slot as u32);
                                         break;
                                     }
                                 }
@@ -1907,10 +1864,7 @@ mod web {
                             state.fps_feet = Vec3::from_array(position);
                             state.fps_velocity = Vec3::from_array(velocity);
                             state.fps_grounded = grounded;
-                            if log_frame_diagnostics {
-                                log::info!("[RuntimePhysicsWorker] character_state position={:?} velocity={:?} grounded={}", state.fps_feet, state.fps_velocity, state.fps_grounded);
-                            }
-                            // Keep the standby character near the active worker controller.
+                                    // Keep the standby character near the active worker controller.
                             state.physics.teleport_character(state.fps_feet);
                         }
                     }
@@ -2044,15 +1998,6 @@ mod web {
             let anim = instance.map(|i| (i.vertex_anim.mode as u32, i.vertex_anim.speed, i.vertex_anim.amplitude, i.vertex_anim.frequency, i.vertex_anim.morph_weight));
             let sprite = instance.map(|i| (i.sprite.enabled, i.sprite.start_frame, i.sprite.frame_count, i.sprite.fps, i.sprite.flip_x));
             let material = instance.and_then(|i| state.renderer.material_snapshot(i.material));
-            if log_frame_diagnostics {
-                log::info!(
-                    "[RuntimeNet] Local owner transform slot={} motion={:?} worker_mode={} position={:?}",
-                    slot_u32,
-                    state.physics.motion_type(entity),
-                    state.worker_mode,
-                    transform.translation
-                );
-            }
             state.net.emit_tracked_deltas(slot_u32, dt, transform.translation.to_array(), transform.rotation.to_array(), transform.scale.to_array(), anim, sprite, material);
         }
 
@@ -2077,11 +2022,6 @@ mod web {
             let blend = (acceleration * dt).clamp(0.0, 1.0);
             state.fps_velocity.x += (target_velocity.x - state.fps_velocity.x) * blend;
             state.fps_velocity.z += (target_velocity.z - state.fps_velocity.z) * blend;
-            if log_frame_diagnostics {
-                log::info!("[RuntimeInput] fps camera_mode={} keys=[W:{} S:{} A:{} D:{} Shift:{} Space:{}] wish_dir={:?} target_velocity={:?} fps_velocity={:?} grounded={} worker_mode={} character_controller={}",
-                    state.camera_mode, state.keys[0], state.keys[1], state.keys[2], state.keys[3], state.keys[6], state.keys[7],
-                    wish_dir, target_velocity, state.fps_velocity, state.fps_grounded, state.worker_mode, state.fps_character_controller);
-            }
 
             if state.fps_character_controller {
                 if state.fps_grounded {
@@ -2130,12 +2070,6 @@ mod web {
                 0.0
             };
             state.scene.camera.position = state.fps_feet + Vec3::Y * (1.72 + bob);
-            if log_frame_diagnostics && state.worker_mode {
-                log::info!(
-                    "[RuntimePhysicsWorker] camera_follow feet={:?} camera_position={:?}",
-                    state.fps_feet, state.scene.camera.position
-                );
-            }
             state.scene.camera.forward = Vec3::new(
                 state.camera_pitch.cos() * state.camera_yaw.sin(),
                 state.camera_pitch.sin(),
@@ -2243,13 +2177,7 @@ mod web {
                 }));
             }
             if state.fps_character_controller {
-                if log_frame_diagnostics {
-                    log::info!(
-                        "[RuntimePhysicsWorker] character_move_queued velocity={:?} dt={:.4} batch_commands={}",
-                        state.fps_velocity, dt, commands.len() + 1
-                    );
-                }
-                commands.push(serde_json::json!({
+                    commands.push(serde_json::json!({
                     "command": "character_move",
                     "payload": {
                         "velocity": state.fps_velocity.to_array(),
@@ -2305,7 +2233,6 @@ mod web {
         } else {
             false
         };
-        log::info!("[RuntimeInput] Runtime controls: camera_mode={} fps_character_controller={} initial_feet={:?}", camera_mode, fps_character_controller, fps_feet);
         #[cfg(feature = "web-physics-worker")]
         let worker_mode = true;
         #[cfg(not(feature = "web-physics-worker"))]
@@ -2335,7 +2262,7 @@ mod web {
                     "halfHeight": 0.55
                 }));
             }
-            log::info!("[RuntimePhysicsWorker] Starting dedicated Jolt worker with {} body registration(s)", worker_bodies.len());
+            log::info!(" Starting dedicated Jolt worker with {} body registration(s)", worker_bodies.len());
         }
         let boxed = Box::new(RuntimeState {
             rhi,
