@@ -354,6 +354,7 @@ async fn handle_peer(socket: WebSocket, state: Arc<RwLock<SignalingState>>) {
                 spawn_network_entity(&state, &peer_id, request_id, prefab_key, position, rotation, scale).await;
             }
             SignalMessage::ClaimObject { entity_slot } => { claim_object(&state, &peer_id, entity_slot).await; }
+            SignalMessage::RequestObjectTransfer { entity_slot } => { transfer_object(&state, &peer_id, entity_slot).await; }
             SignalMessage::Packet { packet } => { relay_packet(&state, &peer_id, packet).await; }
             SignalMessage::PeerPacket { .. } => {
                 // Never accept a client-supplied identity envelope.
@@ -635,6 +636,30 @@ async fn claim_object(state: &Arc<RwLock<RwLockState>>, requester: &str, entity_
     let message = SignalMessage::ObjectOwner { entity_slot, peer_id: requester.to_string() };
     if let (Some(peers), Ok(json)) = (guard.rooms.get(&room), serde_json::to_string(&message)) {
         for tx in peers.values() { let _ = tx.try_send(Message::Text(json.clone().into())); }
+    }
+}
+
+async fn transfer_object(state: &Arc<RwLock<RwLockState>>, requester: &str, entity_slot: u32) {
+    let mut guard = state.write().await;
+    let Some(room) = guard.peer_rooms.get(requester).cloned() else { return; };
+    let key = (room.clone(), entity_slot);
+    let previous_owner = guard.object_owners.get(&key).cloned();
+    if previous_owner.as_deref() == Some(requester) {
+        return;
+    }
+    guard.object_owners.insert(key, requester.to_string());
+    log::info!(
+        "Transferred network object ownership room={room} entity_slot={entity_slot} previous_owner={} new_owner={requester}",
+        previous_owner.as_deref().unwrap_or("<unclaimed>")
+    );
+    let message = SignalMessage::ObjectOwner {
+        entity_slot,
+        peer_id: requester.to_string(),
+    };
+    if let (Some(peers), Ok(json)) = (guard.rooms.get(&room), serde_json::to_string(&message)) {
+        for tx in peers.values() {
+            let _ = tx.try_send(Message::Text(json.clone().into()));
+        }
     }
 }
 
