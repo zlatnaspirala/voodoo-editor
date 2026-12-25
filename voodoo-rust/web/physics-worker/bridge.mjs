@@ -186,8 +186,10 @@ function takeState() {
     snapshot: latestSnapshot,
     character: latestCharacterState,
   };
+  // Character state is a latest-value snapshot, not a one-shot event.
+  // Keep it available across polls so the Rust frame loop cannot miss a
+  // worker response between asynchronous batch completion and polling.
   latestSnapshot = null;
-  latestCharacterState = null;
   return JSON.stringify(value);
 }
 
