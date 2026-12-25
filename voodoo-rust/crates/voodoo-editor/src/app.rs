@@ -392,6 +392,62 @@ fn copy_package_directory(source: &Path, destination: &Path) -> Result<(), Strin
     Ok(())
 }
 
+fn capture_emscripten_environment(emsdk_root: &Path) -> Result<Vec<(String, String)>, String> {
+    #[cfg(windows)]
+    let output = {
+        let activation_script = emsdk_root.join("emsdk_env.bat");
+        if !activation_script.is_file() {
+            return Err(format!(
+                "emsdk_env.bat was not found under configured SDK root: {}",
+                emsdk_root.display()
+            ));
+        }
+        let command = format!("call \"{}\" >nul && set", activation_script.display());
+        Command::new("cmd.exe")
+            .args(["/d", "/s", "/c"])
+            .arg(command)
+            .output()
+            .map_err(|error| format!("Could not activate Emscripten SDK: {error}"))?
+    };
+
+    #[cfg(not(windows))]
+    let output = {
+        let activation_script = emsdk_root.join("emsdk_env.sh");
+        if !activation_script.is_file() {
+            return Err(format!(
+                "emsdk_env.sh was not found under configured SDK root: {}",
+                emsdk_root.display()
+            ));
+        }
+        Command::new("bash")
+            .args(["-c", "source \"$1\" >/dev/null && env", "voodoo-emsdk"])
+            .arg(&activation_script)
+            .output()
+            .map_err(|error| format!("Could not activate Emscripten SDK: {error}"))?
+    };
+
+    if !output.status.success() {
+        return Err(format!(
+            "Emscripten environment activation failed ({}): {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr)
+        ));
+    }
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let mut variables = Vec::new();
+    for line in stdout.lines() {
+        if let Some((key, value)) = line.split_once('=') {
+            // CMD may emit pseudo variables such as '=C:'. They are not valid
+            // process environment names and are not needed by the toolchain.
+            if !key.is_empty() && !key.starts_with('=') {
+                variables.push((key.to_owned(), value.to_owned()));
+            }
+        }
+    }
+    Ok(variables)
+}
+
 fn run_package_command(command: &mut Command, label: &str) -> Result<(), String> {
     let output = command.output().map_err(|e| format!("{label}: could not start command: {e}"))?;
     if output.status.success() {
@@ -730,6 +786,13 @@ fn run_platform_package_build(
                 Ok(path) => path,
                 Err(e) => return format!("Emscripten SDK validation failed: {e}"),
             };
+            let emscripten_environment = match capture_emscripten_environment(&emsdk) {
+                Ok(environment) => environment,
+                Err(error) => return format!("Emscripten environment setup failed: {error}"),
+            };
+            // Import every variable exported by emsdk_env so build scripts such
+            // as meshopt see the same SDK environment as an activated terminal.
+            command.envs(emscripten_environment.iter().map(|(key, value)| (key, value)));
             command.env("EMSDK", &emsdk);
             let emscripten_bin = emsdk.join("upstream/emscripten");
             // Emscripten 6.0+ ships native .exe launchers on Windows instead
@@ -772,15 +835,25 @@ fn run_platform_package_build(
                     emsdk.join("upstream").join("bin").display()
                 );
             };
-            // cc-rs build scripts do not reliably resolve Emscripten tools
-            // from PATH on Windows. Pass absolute SDK tool paths explicitly.
+            // Prefer the native Emscripten 6.x .exe launchers. Explicit EMCC
+            // variables are also required by build scripts that bypass cc-rs.
+            command.env("EMCC", &emcc);
+            command.env("EMXX", &emxx);
+            command.env("EMAR", &emar);
+            command.env("CC", &emcc);
+            command.env("CXX", &emxx);
+            command.env("AR", &emar);
             for target in ["wasm32-unknown-emscripten", "wasm32_unknown_emscripten"] {
                 command.env(format!("CC_{target}"), &emcc);
                 command.env(format!("CXX_{target}"), &emxx);
                 command.env(format!("AR_{target}"), &emar);
             }
             command.env("CARGO_TARGET_WASM32_UNKNOWN_EMSCRIPTEN_LINKER", &emxx);
-            let old_path = std::env::var_os("PATH").unwrap_or_default();
+            let activated_path = emscripten_environment
+                .iter()
+                .find(|(key, _)| key.eq_ignore_ascii_case("PATH"))
+                .map(|(_, value)| value.as_str())
+                .unwrap_or_else(|| std::env::var("PATH").unwrap_or_default().leak());
             let mut paths = vec![emscripten_bin, emsdk.join("upstream").join("bin")];
             if let Some(node_bin) = std::fs::read_dir(emsdk.join("node"))
                 .ok()
@@ -789,7 +862,7 @@ fn run_platform_package_build(
             {
                 paths.push(node_bin);
             }
-            paths.extend(std::env::split_paths(&old_path));
+            paths.extend(std::env::split_paths(std::ffi::OsStr::new(activated_path)));
             if let Ok(joined) = std::env::join_paths(paths) {
                 command.env("PATH", joined);
             }
