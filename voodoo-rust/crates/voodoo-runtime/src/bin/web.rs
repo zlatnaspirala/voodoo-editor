@@ -1593,10 +1593,6 @@ mod web {
         net: NetworkSession,
         net_entities_scratch: Vec<EntityId>,
         remote_motion_types: HashMap<EntityId, MotionType>,
-        last_logged_peer_count: usize,
-        last_logged_connected: bool,
-        net_diag_elapsed: f32,
-        net_received_packets: u32,
         physics: PhysicsWorld,
         worker_mode: bool,
         worker_body_keys: HashMap<EntityId, String>,
@@ -1703,7 +1699,6 @@ mod web {
                         continue;
                     }
                     incoming_net.push(packet);
-                    state.net_received_packets = state.net_received_packets.saturating_add(1);
                     has_net_events = true;
                 }
                 NetworkEvent::ObjectOwner { entity_slot, peer_id } => {
@@ -1769,15 +1764,6 @@ mod web {
                 }
             }
         }
-        let connected = state.net.is_connected();
-        let peer_count = state.net.connected_peers();
-        if connected != state.last_logged_connected || peer_count != state.last_logged_peer_count {
-            state.last_logged_connected = connected;
-            state.last_logged_peer_count = peer_count;
-        }
-
-        state.net_diag_elapsed += dt;
-
         state.physics_collisions.clear();
         if state.worker_mode {
             #[cfg(feature = "web-physics-worker")]
@@ -2257,10 +2243,6 @@ mod web {
             },
             net_entities_scratch: Vec::with_capacity(128),
             remote_motion_types: HashMap::with_capacity(64),
-            last_logged_peer_count: 0,
-            last_logged_connected: false,
-            net_diag_elapsed: 0.0,
-            net_received_packets: 0,
             physics,
             worker_mode,
             worker_body_keys,
