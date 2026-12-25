@@ -2836,7 +2836,6 @@ dependencies = [
  "serde",
  "serde_json",
  "voodoo-core",
- "voodoo-fluid",
  "voodoo-gltf",
  "voodoo-graph",
  "voodoo-net",
