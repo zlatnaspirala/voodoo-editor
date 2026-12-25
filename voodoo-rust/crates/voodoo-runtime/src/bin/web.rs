@@ -1607,6 +1607,7 @@ mod web {
         physics: PhysicsWorld,
         worker_mode: bool,
         worker_body_keys: HashMap<EntityId, String>,
+        worker_body_order: Vec<EntityId>,
         worker_entity_keys: HashMap<String, EntityId>,
         physics_collisions: Vec<CollisionEvent>,
         collision_entities_scratch: Vec<EntityId>,
@@ -2096,8 +2097,9 @@ mod web {
         if state.worker_mode {
             // Rebuild worker colliders only when the scene/world scale changes.
             // The worker preserves dynamic linear/angular velocity across replacement.
-            let scale_updates: Vec<(EntityId, String, Transform, BodyDesc, Vec3)> = state.worker_body_keys.iter()
-                .filter_map(|(entity, key)| {
+            let scale_updates: Vec<(EntityId, String, Transform, BodyDesc, Vec3)> = state.worker_body_order.iter()
+                .filter_map(|entity| {
+                    let key = state.worker_body_keys.get(entity)?;
                     let world = state.scene.transforms.world(*entity)?;
                     let (scale, rotation, position) = world.to_scale_rotation_translation();
                     if state.physics.applied_scale(*entity) == Some(scale) {
@@ -2140,7 +2142,8 @@ mod web {
             }
 
             let mut commands = Vec::with_capacity(state.worker_body_keys.len() + 1);
-            for (entity, key) in &state.worker_body_keys {
+            for entity in &state.worker_body_order {
+                let Some(key) = state.worker_body_keys.get(entity) else { continue };
                 if state.physics.motion_type(*entity) != Some(MotionType::Kinematic) { continue; }
                 let Some(world) = state.scene.transforms.world(*entity) else { continue };
                 let (_, rotation, position) = world.to_scale_rotation_translation();
@@ -2216,6 +2219,7 @@ mod web {
         #[cfg(not(feature = "web-physics-worker"))]
         let worker_mode = false;
         let mut worker_body_keys = HashMap::with_capacity(worker_bodies.len());
+        let worker_body_order: Vec<EntityId> = worker_bodies.iter().map(|(entity, _, _)| *entity).collect();
         let mut worker_entity_keys = HashMap::with_capacity(worker_bodies.len());
         #[cfg(feature = "web-physics-worker")]
         if worker_mode {
@@ -2254,6 +2258,7 @@ mod web {
             physics,
             worker_mode,
             worker_body_keys,
+            worker_body_order,
             worker_entity_keys,
             physics_collisions: Vec::with_capacity(64),
             collision_entities_scratch: Vec::with_capacity(64),
