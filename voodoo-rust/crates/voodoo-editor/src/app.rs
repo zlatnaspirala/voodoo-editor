@@ -416,7 +416,7 @@ fn capture_emscripten_environment(emsdk_root: &Path) -> Result<Vec<(String, Stri
             .args(["/d", "/c"])
             .raw_arg(command)
             .output()
-            .map_err(|error| format!("Could not activate Emscripten SDK: {error}"))?;
+            .map_err(|error| format!("Could not activate Emscripten SDK: {error}"))?
     };
 
     #[cfg(not(windows))]
