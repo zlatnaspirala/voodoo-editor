@@ -61,7 +61,12 @@ async function sendBatches(queue, includeStep = false) {
     const frame = pendingFrame;
     if (!frame) return;
     pendingFrame = null;
-    const commands = frame.commands.slice(0, MAX_BATCH_COMMANDS - 1);
+    const remaining = frame.commands.slice();
+    while (remaining.length > MAX_BATCH_COMMANDS - 1 && state === "ready") {
+      const chunk = remaining.splice(0, MAX_BATCH_COMMANDS);
+      await host.command(PhysicsWorkerCommand.BATCH, { commands: chunk });
+    }
+    const commands = remaining;
     commands.push({
       command: PhysicsWorkerCommand.STEP,
       payload: { elapsedSeconds: frame.elapsedSeconds },
