@@ -371,6 +371,12 @@ async function initialize(payload) {
   moduleInstance = await createJoltPhysicsModule({
     locateFile: (path) => path.endsWith(".wasm") ? wasmUrl : new URL(path, import.meta.url).href,
   });
+  for (const heapName of ["HEAPF32", "HEAPU32", "HEAPU8"]) {
+    const heap = moduleInstance[heapName];
+    if (!heap || typeof heap.set !== "function" || !heap.buffer) {
+      throw new Error(`Jolt WASM runtime is missing exported ${heapName}; rebuild the physics worker with the required Emscripten heap exports.`);
+    }
+  }
   world = moduleInstance._voodoo_jolt_create(...gravity);
   if (!world) throw new Error("Jolt could not create its worker-owned physics world.");
   accumulator = 0;
