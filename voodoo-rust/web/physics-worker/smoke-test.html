@@ -21,6 +21,7 @@
   <pre id="log">Ready. Build the Jolt worker package, serve this directory over HTTP, then run the test.</pre>
   <script type="module">
     import { PhysicsWorkerHost } from "./host.mjs";
+    import "./bridge.mjs";
 
     const button = document.querySelector("#run");
     const output = document.querySelector("#log");
@@ -77,6 +78,52 @@
         write("PASS: received " + collisionCount + " collision event(s)");
         await host.shutdown();
         write("PASS: worker shutdown completed");
+
+        // Exercise the same queued/batched bridge called by the Rust runtime.
+        const bridge = globalThis.VoodooPhysicsWorkerBridge;
+        bridge.start({ workerUrl: new URL("./worker.mjs", import.meta.url).toString() });
+        bridge.enqueue("create_body", {
+          entityKey: "bridge:ground",
+          shape: { type: "box", halfExtents: [5, 0.5, 5] },
+          motionType: 0, mass: 0,
+          transform: { position: [0, -0.5, 0], rotation: [0, 0, 0, 1] },
+        });
+        bridge.enqueue("create_body", {
+          entityKey: "bridge:falling-box",
+          shape: { type: "box", halfExtents: [0.5, 0.5, 0.5] },
+          motionType: 2, mass: 1,
+          transform: { position: [0, 3, 0], rotation: [0, 0, 0, 1] },
+        });
+        let bridgeSnapshot = null;
+        let bridgeCollisions = 0;
+        const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+        for (let i = 0; i < 360; i++) {
+          bridge.enqueueFrame([], 1 / 60);
+          await delay(10);
+          const state = JSON.parse(bridge.takeState());
+          if (state.state === "failed") throw new Error("Runtime bridge failed: " + state.error);
+          if (state.snapshot) {
+            bridgeSnapshot = state.snapshot;
+            bridgeCollisions += state.snapshot.collisions?.length ?? 0;
+          }
+        }
+        for (let i = 0; i < 30; i++) {
+          await delay(10);
+          const state = JSON.parse(bridge.takeState());
+          if (state.snapshot) {
+            bridgeSnapshot = state.snapshot;
+            bridgeCollisions += state.snapshot.collisions?.length ?? 0;
+          }
+        }
+        const bridgeBox = bridgeSnapshot?.transforms?.find((item) => item.entityKey === "bridge:falling-box");
+        if (!bridgeBox || !(bridgeBox.position[1] < 1.25 && bridgeBox.position[1] > -0.1)) {
+          throw new Error("Batched runtime bridge did not settle its dynamic body.");
+        }
+        if (bridgeCollisions === 0) throw new Error("Runtime bridge returned no collision events.");
+        write("PASS: batched runtime bridge settled body at Y=" + bridgeBox.position[1].toFixed(3));
+        write("PASS: runtime bridge returned " + bridgeCollisions + " collision event(s)");
+        await bridge.shutdown();
+        write("PASS: runtime bridge shutdown completed");
       } catch (error) {
         write("FAIL: " + (error?.stack || error));
         await host.shutdown().catch(() => {});
