@@ -684,6 +684,9 @@ mod web {
             registered_bodies += 1;
         }
         let capabilities = physics.capabilities();
+        #[cfg(feature = "web-physics-worker")]
+        log::info!("[RuntimePhysics] Standby backend: {}; registered {} saved bodies. Active simulation is delegated to the Jolt worker.", physics.backend_name(), registered_bodies);
+        #[cfg(not(feature = "web-physics-worker"))]
         log::info!("[RuntimePhysics] Backend: {}; registered {} saved bodies; rigid_body_dynamics={}, collision_events={}, triangle_mesh_collision={}, convex_hull_collision={}", physics.backend_name(), registered_bodies, capabilities.rigid_body_dynamics, capabilities.collision_events, capabilities.triangle_mesh_collision, capabilities.convex_hull_collision);
         let mut runtime_animations = Vec::with_capacity(doc.animations.len());
         for saved_animation in &doc.animations {
@@ -2138,6 +2141,9 @@ mod web {
         let fps_character_controller = if camera_mode == 1 {
             let created = physics.create_character(fps_feet, 0.35, 0.55);
             if created {
+                #[cfg(feature = "web-physics-worker")]
+                log::info!("[RuntimePhysics] Standby FPS character controller created at {:?}; active controller will be created in the Jolt worker.", fps_feet);
+                #[cfg(not(feature = "web-physics-worker"))]
                 log::info!("[RuntimePhysics] FPS character controller created at {:?} (backend: {})", fps_feet, physics.backend_name());
             } else {
                 log::error!("[RuntimePhysics] FPS character controller creation failed; using legacy movement");
