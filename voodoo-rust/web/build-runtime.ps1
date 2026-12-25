@@ -27,8 +27,15 @@ if ([string]::IsNullOrWhiteSpace($JoltPath) -and $packageConfig) {
 
 $emscripten = Initialize-VoodooEmscriptenEnvironment -EmsdkPath $EmsdkPath
 $cargoFeatures = @("--features", "web-runtime")
+$workerEnabled = $env:VOODOO_WEB_PHYSICS_WORKER -eq "1"
 
-if ($env:VOODOO_WEB_JOLT -eq "1") {
+if ($workerEnabled -and $env:VOODOO_WEB_JOLT -ne "1") {
+    throw "VOODOO_WEB_PHYSICS_WORKER=1 requires VOODOO_WEB_JOLT=1."
+}
+
+if ($workerEnabled) {
+    $cargoFeatures = @("--features", "web-runtime,web-physics-worker")
+} elseif ($env:VOODOO_WEB_JOLT -eq "1") {
     if ([string]::IsNullOrWhiteSpace($JoltPath)) {
         throw "Web Jolt is enabled, but no Jolt path is configured. Enter a valid Jolt root in Editor > Package Configuration or pass -JoltPath."
     }
@@ -75,7 +82,8 @@ $workerStage = Join-Path $stage "physics-worker"
 New-Item -ItemType Directory -Force -Path $workerStage | Out-Null
 Copy-Item "web/physics-worker/protocol.mjs" $workerStage -Force
 Copy-Item "web/physics-worker/host.mjs" $workerStage -Force
-if ($env:VOODOO_WEB_PHYSICS_WORKER -eq "1") {
+Copy-Item "web/physics-worker/bridge.mjs" $workerStage -Force
+if ($workerEnabled) {
     if ($env:VOODOO_WEB_JOLT -ne "1") {
         throw "VOODOO_WEB_PHYSICS_WORKER=1 requires VOODOO_WEB_JOLT=1."
     }
