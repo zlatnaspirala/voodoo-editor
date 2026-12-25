@@ -138,18 +138,32 @@ mod web {
     struct RuntimeKeyboardEvent {
         timestamp: f64,
         location: u32,
-        ctrl_key: c_int,
-        shift_key: c_int,
-        alt_key: c_int,
-        meta_key: c_int,
-        repeat: c_int,
-        key: [c_char; 32],
-        code: [c_char; 32],
-        char_value: [c_char; 32],
+        // Emscripten declares these modifier flags as C bool (1 byte).
+        ctrl_key: u8,
+        shift_key: u8,
+        alt_key: u8,
+        meta_key: u8,
+        repeat: u8,
         char_code: u32,
         key_code: u32,
         which: u32,
+        key: [c_char; 32],
+        code: [c_char; 32],
+        char_value: [c_char; 32],
+        locale: [c_char; 32],
     }
+
+    // Keep this FFI declaration synchronized with Emscripten 6.x html5.h.
+    const _: () = {
+        assert!(std::mem::offset_of!(RuntimeKeyboardEvent, location) == 8);
+        assert!(std::mem::offset_of!(RuntimeKeyboardEvent, ctrl_key) == 12);
+        assert!(std::mem::offset_of!(RuntimeKeyboardEvent, char_code) == 20);
+        assert!(std::mem::offset_of!(RuntimeKeyboardEvent, key) == 32);
+        assert!(std::mem::offset_of!(RuntimeKeyboardEvent, code) == 64);
+        assert!(std::mem::offset_of!(RuntimeKeyboardEvent, char_value) == 96);
+        assert!(std::mem::offset_of!(RuntimeKeyboardEvent, locale) == 128);
+        assert!(std::mem::size_of::<RuntimeKeyboardEvent>() == 160);
+    };
 
     struct WebConsoleLogger;
 
