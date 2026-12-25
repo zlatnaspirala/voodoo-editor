@@ -2094,6 +2094,51 @@ mod web {
         }
         #[cfg(feature = "web-physics-worker")]
         if state.worker_mode {
+            // Rebuild worker colliders only when the scene/world scale changes.
+            // The worker preserves dynamic linear/angular velocity across replacement.
+            let scale_updates: Vec<(EntityId, String, Transform, BodyDesc, Vec3)> = state.worker_body_keys.iter()
+                .filter_map(|(entity, key)| {
+                    let world = state.scene.transforms.world(*entity)?;
+                    let (scale, rotation, position) = world.to_scale_rotation_translation();
+                    if state.physics.applied_scale(*entity) == Some(scale) {
+                        return None;
+                    }
+                    let desc = state.physics.body_desc(*entity)?.clone();
+                    let physics_scale = state.physics.physics_scale(*entity).unwrap_or(Vec3::ONE);
+                    Some((
+                        *entity,
+                        key.clone(),
+                        Transform { translation: position, rotation: rotation.normalize(), scale },
+                        desc,
+                        physics_scale,
+                    ))
+                })
+                .collect();
+            for (entity, key, transform, desc, physics_scale) in scale_updates {
+                let scaled_shape = voodoo_runtime::physics::scaled_body_shape(
+                    &desc.shape,
+                    transform.scale * physics_scale,
+                );
+                let shape_payload = worker_shape_payload(&scaled_shape);
+                let motion = if matches!(scaled_shape, BodyShape::Plane { .. } | BodyShape::TriangleMesh { .. }) {
+                    MotionType::Static
+                } else {
+                    desc.motion
+                };
+                let payload = serde_json::json!({
+                    "entityKey": key,
+                    "shape": shape_payload,
+                    "motionType": motion as u8,
+                    "mass": desc.mass.max(0.001),
+                    "transform": {
+                        "position": transform.translation.to_array(),
+                        "rotation": transform.rotation.to_array()
+                    }
+                });
+                physics_worker_enqueue("replace_body", &payload);
+                state.physics.sync_body_transform(entity, transform);
+            }
+
             let mut commands = Vec::with_capacity(state.worker_body_keys.len() + 1);
             for (entity, key) in &state.worker_body_keys {
                 if state.physics.motion_type(*entity) != Some(MotionType::Kinematic) { continue; }
