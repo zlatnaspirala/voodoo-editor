@@ -1795,6 +1795,7 @@ mod web {
                 if worker_state.get("state").and_then(serde_json::Value::as_str) == Some("failed") {
                     let error = worker_state.get("error").and_then(serde_json::Value::as_str).unwrap_or("unknown worker startup/runtime error");
                     log::error!("[RuntimePhysicsWorker] Worker failed; switching to deterministic main-thread fallback: {error}");
+                    physics_worker_eval("if (globalThis.document) { const status = document.getElementById('runtime-status'); if (status) status.textContent = 'VOODOO RUST RUNTIME · PHYSICS WORKER FAILED — USING FALLBACK'; }");
                     state.worker_mode = false;
                 } else {
                     if let Some(snapshot) = worker_state.get("snapshot").filter(|value| value.is_object()) {
