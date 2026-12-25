@@ -7,7 +7,6 @@
 mod web {
     use std::collections::{BTreeSet, HashMap, HashSet};
     use std::ffi::{CStr, CString, c_char, c_int, c_void};
-    use std::sync::atomic::Ordering;
 
     use glam::{EulerRot, Mat4, Quat, Vec3};
     use voodoo_core::{EntityId, ProjectionMode, Scene, Transform};
@@ -1773,29 +1772,11 @@ mod web {
         let connected = state.net.is_connected();
         let peer_count = state.net.connected_peers();
         if connected != state.last_logged_connected || peer_count != state.last_logged_peer_count {
-            log::info!("[RuntimeNet] Status: connected={connected}, peers={peer_count}, room='{}'", state.net.room());
             state.last_logged_connected = connected;
             state.last_logged_peer_count = peer_count;
         }
 
         state.net_diag_elapsed += dt;
-        if state.net_diag_elapsed >= 1.0 {
-            if state.net.is_connected() {
-                let tracked_entities = state.net.tracked_slots();
-                let owned_entities = tracked_entities.iter()
-                    .filter(|(slot, _)| state.net.owns_entity(*slot))
-                    .count();
-                log::info!(
-                    "[RuntimeNet] Replication diagnostics: received_packets={} tracked_entities={} locally_owned_entities={} peers={}",
-                    state.net_received_packets,
-                    tracked_entities.len(),
-                    owned_entities,
-                    state.net.connected_peers()
-                );
-            }
-            state.net_received_packets = 0;
-            state.net_diag_elapsed = 0.0;
-        }
 
         state.physics_collisions.clear();
         if state.worker_mode {
@@ -1902,7 +1883,6 @@ mod web {
         for collision in &state.physics_collisions { state.collision_entities_scratch.push(collision.entity_a); state.collision_entities_scratch.push(collision.entity_b); }
         state.collision_entities_scratch.sort_unstable();
         state.collision_entities_scratch.dedup();
-        if has_collisions { log::info!("[RuntimePhysics] {} collision event(s) this frame", state.physics_collisions.len()); }
         {
             let mut host = RuntimeScriptHost {
                 scene: &mut state.scene,
