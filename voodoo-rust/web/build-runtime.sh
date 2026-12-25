@@ -19,3 +19,17 @@ find target/web-runtime/wasm32-unknown-emscripten/wasm-release -maxdepth 1 -type
   -exec cp {} "$stage/" \;
 cp web/shell-runtime.html "$stage/shell.html"
 cp web/.htaccess "$stage/.htaccess"
+mkdir -p "$stage/physics-worker"
+cp web/physics-worker/protocol.mjs "$stage/physics-worker/"
+cp web/physics-worker/host.mjs "$stage/physics-worker/"
+if [[ "${VOODOO_WEB_PHYSICS_WORKER:-0}" == "1" ]]; then
+  if [[ "${VOODOO_WEB_JOLT:-0}" != "1" ]]; then
+    echo "VOODOO_WEB_PHYSICS_WORKER=1 requires VOODOO_WEB_JOLT=1." >&2
+    exit 1
+  fi
+  web/build-physics-worker.sh
+  cp web/physics-worker/worker.mjs "$stage/physics-worker/"
+  cp web/physics-worker/smoke-test.html "$stage/physics-worker/"
+  cp web/physics-worker/jolt-physics-worker.mjs "$stage/physics-worker/"
+  cp web/physics-worker/jolt-physics-worker.wasm "$stage/physics-worker/"
+fi
