@@ -1,6 +1,6 @@
 # HTML5 Physics Worker
 
-Status: **Stage 2 complete — transport protocol and worker host scaffold**
+Status: **Stage 3 implementation added — worker-owned Jolt WASM; browser verification pending**
 
 This document tracks the staged work to move the HTML5 runtime's Jolt Physics simulation off the browser main thread. The feature must be opt-in and must not change native Windows physics or the default HTML5 runtime until the worker path is complete and tested.
 
@@ -91,14 +91,16 @@ Protocol rules:
 - Added Node.js mock-worker tests in `web/physics-worker/protocol.test.mjs`.
 - Added `web/physics-worker/README.md` documenting the contract and test command.
 - Both HTML5 runtime build scripts copy the transport module into `packages/web/physics-worker/`.
-- The host is not yet instantiated by the runtime. No Jolt module is loaded, no physics is simulated in the worker, and no UI checkbox is exposed. The current main-thread physics path remains unchanged.
+- The host is not yet instantiated by the runtime. The current main-thread physics path remains unchanged, and no UI checkbox is exposed.
 
-### Stage 3 — worker-owned Jolt WebAssembly
+### Stage 3 — worker-owned Jolt WebAssembly (implementation added; verification pending)
 
-- Produce and load the Jolt WASM module from inside the worker.
-- Ensure all Jolt initialization and world ownership happen inside that worker.
-- Keep the existing single-threaded Jolt build as the first target; do not require SharedArrayBuffer.
-- Verify the Jolt archive and final worker artifacts are actually produced by the build.
+- Added `web/build-physics-worker.ps1` and `web/build-physics-worker.sh` to link the existing deterministic `libJolt.a` and `joltc_bridge.cpp` into a separate modularized ES module. The output is configured for a worker environment, without pthreads.
+- Added `web/physics-worker/worker.mjs`. It imports the generated module from inside the worker, creates and owns its Jolt world, maps stable entity keys to internal Jolt body IDs, and handles body/character commands, fixed-step simulation, batched transforms, and collision events.
+- Geometry arrays are validated and bounded before being copied into WASM memory.
+- Generated `jolt-physics-worker.mjs` and `.wasm` files are build artifacts and are not committed.
+- `build-runtime.ps1` and `build-runtime.sh` can package these files when both `VOODOO_WEB_JOLT=1` and `VOODOO_WEB_PHYSICS_WORKER=1` are set. This does not activate the worker in the runtime.
+- Browser verification is pending. The connected GitHub environment has not executed the Emscripten build or browser tests; do not call the worker path production-ready yet.
 
 ### Stage 4 — runtime integration
 
