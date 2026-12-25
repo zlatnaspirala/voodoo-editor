@@ -63,6 +63,11 @@ $exports = @(
 ) -join ","
 $exportedFunctions = "['" + ($exports -replace ",", "','") + "']"
 
+# The worker accesses Emscripten's typed heap views directly when uploading
+# collider geometry and reading native Jolt output buffers. Export those views
+# on the modularized Module object; exporting only cwrap leaves HEAPF32/HEAPU32
+# undefined and makes the first mesh collider fail during registration.
+$runtimeMethods = "['cwrap','HEAPF32','HEAPU32','HEAPU8']"
 $arguments = @(
     "-O3", "-std=c++17",
     "-DJPH_CROSS_PLATFORM_DETERMINISTIC",
@@ -82,7 +87,7 @@ $arguments = @(
     "-sMAXIMUM_MEMORY=2147483648",
     "-sSTACK_SIZE=1048576",
     "-sEXPORTED_FUNCTIONS=$exportedFunctions",
-    "-sEXPORTED_RUNTIME_METHODS=['cwrap']"
+    "-sEXPORTED_RUNTIME_METHODS=$runtimeMethods"
 )
 Write-Host "[PhysicsWorker] Linking worker-owned Jolt module..."
 Write-Host "[PhysicsWorker] Jolt archive: $($archive.FullName)"
