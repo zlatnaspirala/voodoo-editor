@@ -1845,6 +1845,23 @@ mod web {
                                 }
                             }
                         }
+                        if let Some(contacts) = snapshot.get("characterContacts").and_then(serde_json::Value::as_array) {
+                            for contact in contacts {
+                                let Some(key) = contact.as_str() else { continue };
+                                let Some(&entity) = state.worker_entity_keys.get(key) else { continue };
+                                if !matches!(state.remote_motion_types.get(&entity), Some(MotionType::Dynamic)) {
+                                    continue;
+                                }
+                                for slot in 0..state.scene.transforms.len() {
+                                    if state.scene.transforms.entity_at_slot(slot) == entity
+                                        && !state.net.owns_entity(slot as u32)
+                                    {
+                                        state.net.request_ownership_transfer(slot as u32);
+                                        break;
+                                    }
+                                }
+                            }
+                        }
                         if let Some(collisions) = snapshot.get("collisions").and_then(serde_json::Value::as_array) {
                             for item in collisions {
                                 let Some(a) = item.get("entityA").and_then(serde_json::Value::as_str).and_then(|key| state.worker_entity_keys.get(key)).copied() else { continue };
