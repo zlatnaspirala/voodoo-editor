@@ -12,6 +12,7 @@ use std::net::IpAddr;
 #[derive(Debug, Clone)]
 pub enum NetworkEvent {
     Connected { peer_id: String },
+    PeerJoined { peer_id: String },
     Packet { peer_id: String, packet: ReplicationPacket },
     ObjectOwner { entity_slot: u32, peer_id: String },
     ObjectOwnerReleased { entity_slot: u32, peer_id: String },
@@ -331,7 +332,8 @@ impl NetworkSession {
                 NetworkEvent::Connected { peer_id } => self.local_peer_id = Some(peer_id.clone()),
                 NetworkEvent::ObjectOwner { entity_slot, peer_id } => { self.entity_owners.insert(*entity_slot, peer_id.clone()); self.requested_ownership.remove(entity_slot); self.requested_transfers.remove(entity_slot); }
                 NetworkEvent::ObjectOwnerReleased { entity_slot, peer_id } => { if self.entity_owners.get(entity_slot).is_some_and(|owner| owner == peer_id) { self.entity_owners.remove(entity_slot); } self.requested_ownership.remove(entity_slot); self.requested_transfers.remove(entity_slot); }
-                NetworkEvent::Packet { .. }
+                NetworkEvent::PeerJoined { .. }
+                | NetworkEvent::Packet { .. }
                 | NetworkEvent::EntitySpawned { .. }
                 | NetworkEvent::EntityDespawned { .. }
                 | NetworkEvent::SpawnRejected { .. } => {}
@@ -345,6 +347,7 @@ impl NetworkSession {
         match message {
             SignalMessage::Welcome { peer_id, .. } => self.inbox.push(NetworkEvent::Connected { peer_id }),
             SignalMessage::MatchFound { peer_id, .. } => self.inbox.push(NetworkEvent::Connected { peer_id }),
+            SignalMessage::PeerJoined { peer_id } => self.inbox.push(NetworkEvent::PeerJoined { peer_id }),
             SignalMessage::PeerPacket { peer_id, packet } => self.inbox.push(NetworkEvent::Packet { peer_id, packet }),
             SignalMessage::Packet { packet } => self.inbox.push(NetworkEvent::Packet { peer_id: String::new(), packet }),
             SignalMessage::ObjectOwner { entity_slot, peer_id } => self.inbox.push(NetworkEvent::ObjectOwner { entity_slot, peer_id }),
@@ -425,6 +428,17 @@ impl NetworkSession {
 
     pub fn tracked_slots(&self) -> Vec<(u32, NetEmitMask)> {
         self.tracked.iter().map(|(&s, t)| (s, t.mask)).collect()
+    }
+
+    /// Re-send a full current state for every locally-owned tracked entity.
+    /// Called when a peer joins so late joiners do not wait for the next transform change.
+    pub fn force_emit_owned_snapshots(&mut self) {
+        for (&slot, track) in &mut self.tracked {
+            if self.entity_owners.get(&slot) == self.local_peer_id.as_ref() {
+                track.initialized = false;
+                track.accum_dt = 0.0;
+            }
+        }
     }
 
     /// Emits dirty packets according to the object's `NetEmitMask` and target Hz rate.
@@ -742,9 +756,12 @@ fn spawn_native_socket(
                                 peers.store(current.len(), Ordering::Relaxed);
                                 connected.store(true, Ordering::Release);
                             }
-                            crate::protocol::SignalMessage::PeerJoined { .. } => {
-                                log::info!("A peer joined the signaling room");
+                            crate::protocol::SignalMessage::PeerJoined { peer_id } => {
+                                log::info!("Peer joined the signaling room: {peer_id}");
                                 peers.fetch_add(1, Ordering::Relaxed);
+                                if let Ok(mut queue) = inbox.lock() {
+                                    queue.push_back(NetworkEvent::PeerJoined { peer_id });
+                                }
                             }
                             crate::protocol::SignalMessage::PeerLeft { .. } => {
                                 log::info!("A peer left the signaling room");
