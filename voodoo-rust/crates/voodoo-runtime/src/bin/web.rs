@@ -1868,11 +1868,13 @@ mod web {
                                     if state.scene.transforms.entity_at_slot(slot) == entity
                                         && !state.net.owns_entity(slot as u32)
                                     {
-                                        log::info!(
-                                            "[RuntimeNet] Character contacted remote dynamic body; requesting authority transfer slot={} owner={:?}",
-                                            slot,
-                                            state.net.entity_owner(slot as u32)
-                                        );
+                                        if log_frame_diagnostics {
+                                            log::info!(
+                                                "[RuntimeNet] Character contacted remote dynamic body; requesting authority transfer slot={} owner={:?}",
+                                                slot,
+                                                state.net.entity_owner(slot as u32)
+                                            );
+                                        }
                                         state.net.request_ownership_transfer(slot as u32);
                                         break;
                                     }
