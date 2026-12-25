@@ -78,6 +78,7 @@ Other commands use `entityKey` plus their corresponding vectors:
 - `set_kinematic_target`: `{ entityKey, position, rotation, elapsedSeconds }`
 - `apply_impulse`: `{ entityKey, impulse }`
 - `set_motion_type`: `{ entityKey, motionType }`
+- `replace_body`: the full `create_body` payload; replaces an existing collider and preserves dynamic linear/angular velocity
 - `character_create`: `{ position, radius, halfHeight }`
 - `character_teleport`: `{ position }`
 - `character_move`: `{ velocity, elapsedSeconds }`
@@ -101,8 +102,7 @@ second Jolt world. The separately linked Jolt module is owned by the worker.
 The runtime registers saved colliders with stable scene-slot entity keys,
 batches kinematic targets and character movement before each step, applies
 dynamic transform snapshots to the scene, and routes collision pairs through
-the existing Visual Script 'OnCollision' dispatch. Impulses and body motion
-changes are forwarded to the worker. Worker startup/runtime failure is logged
+the existing Visual Script 'OnCollision' dispatch. Impulses, body motion changes, and scale-triggered collider replacement (with velocity preservation) are forwarded to the worker. Worker startup/runtime failure is logged
 and switches simulation back to the deterministic fallback.
 
 CI runs protocol/host tests, compiles the worker-enabled Emscripten runtime,
