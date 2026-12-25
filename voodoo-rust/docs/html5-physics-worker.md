@@ -90,8 +90,8 @@ Protocol rules:
 - Added `web/physics-worker/host.mjs` with worker startup/readiness timeout, command request correlation and timeout, snapshot sequence filtering, worker error handling, and graceful shutdown.
 - Added Node.js mock-worker tests in `web/physics-worker/protocol.test.mjs`.
 - Added `web/physics-worker/README.md` documenting the contract and test command.
-- Both HTML5 runtime build scripts copy the transport module into `packages/web/physics-worker/`.
-- The host is not yet instantiated by the runtime. The current main-thread physics path remains unchanged, and no UI checkbox is exposed.
+- Both HTML5 runtime build scripts copy the transport modules into `packages/web/physics-worker/`.
+- The runtime now loads the bridge through the shell's early-created dynamic-import promise. The host remains idle in non-worker packages; worker mode starts it from the Web Runtime.
 
 ### Stage 3 — worker-owned Jolt WebAssembly (implementation added; verification pending)
 
@@ -99,8 +99,8 @@ Protocol rules:
 - Added `web/physics-worker/worker.mjs`. It imports the generated module from inside the worker, creates and owns its Jolt world, maps stable entity keys to internal Jolt body IDs, and handles body/character commands, fixed-step simulation, batched transforms, and collision events.
 - Geometry arrays are validated and bounded before being copied into WASM memory.
 - Generated `jolt-physics-worker.mjs` and `.wasm` files are build artifacts and are not committed.
-- `build-runtime.ps1` and `build-runtime.sh` can package these files when both `VOODOO_WEB_JOLT=1` and `VOODOO_WEB_PHYSICS_WORKER=1` are set. This does not activate the worker in the runtime.
-- Browser verification is pending. The connected GitHub environment has not executed the Emscripten build or browser tests; do not call the worker path production-ready yet.
+- `build-runtime.ps1` and `build-runtime.sh` package these files when both `VOODOO_WEB_JOLT=1` and `VOODOO_WEB_PHYSICS_WORKER=1` are set.
+- The Chromium smoke page now exercises both the direct host and the runtime command bridge. CI builds the worker module against Jolt and runs this page in headless Chromium. Full scene-level runtime acceptance remains a separate release gate.
 
 ### Stage 4 — runtime integration (implemented; browser acceptance pending)
 
@@ -112,7 +112,7 @@ Protocol rules:
 - The existing deterministic 'PhysicsWorld' remains a standby fallback. It is not stepped while the worker is active. Worker startup/runtime failure switches back to the fallback and logs the reason; native builds are unchanged.
 - **Run in webworker** is now enabled in the HTML5 package popup only when Web Jolt is selected. The Editor builds the worker module and stages the bridge, worker bootstrap, generated JS module, and WASM alongside the runtime package.
 - 'web/build-runtime.ps1' and 'web/build-runtime.sh' support 'VOODOO_WEB_JOLT=1' plus 'VOODOO_WEB_PHYSICS_WORKER=1'. The worker mode uses 'web-runtime,web-physics-worker' for the main WASM runtime; the separately compiled worker module links Jolt.
-- CI now runs protocol/host tests and compile-checks the worker-enabled Emscripten runtime. Real-browser physics acceptance remains a required release gate.
+- CI runs protocol/host tests, compiles the worker-enabled Emscripten runtime, and builds/tests the Jolt worker plus command bridge in headless Chromium. A full packaged scene test still needs to verify VM collision dispatch, character behavior, and Play/Stop/reload on the target browser.
 
 ### Stage 5 — optional Jolt internal multithreading
 
@@ -125,7 +125,7 @@ Protocol rules:
 
 The worker path is not complete until all of the following are tested in a real browser:
 
-- Worker initialization, missing/invalid WASM, worker crash, and clean shutdown (browser acceptance still required; CI currently covers protocol and Rust compile).
+- Worker initialization, missing/invalid WASM, worker crash, and clean shutdown (host/bridge and normal Jolt startup/shutdown are covered by the Chromium smoke; deliberate crash/failure injection still needs testing).
 - Static ground and triangle-mesh collision.
 - Convex hull and box/sphere rigid bodies.
 - Dynamic transform synchronization without duplicate or stale updates.
@@ -147,4 +147,4 @@ The worker path is not complete until all of the following are tested in a real 
 
 ## Acceptance rule
 
-Do not expose or enable the worker checkbox as a working feature until the worker can initialize its own Jolt world, execute the core physics operations, return synchronized transforms and collision events, and pass the browser test gates above. Until then, the setting must not imply that physics is running in a worker.
+The Editor exposes this as an opt-in experimental package setting, only when Web Jolt is selected. It is not enabled by default. Do not mark the worker path production-ready until the complete scene-level browser gates above pass, including VM collision dispatch, character behavior, Play/Stop, reload, and failure injection. If any worker startup/runtime error occurs, the deterministic fallback must take over and the runtime status must disclose that fallback.
