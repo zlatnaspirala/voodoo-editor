@@ -3468,6 +3468,7 @@ pub struct VoodooEditorApp {
     can_build_macos: bool,
     package_icon_textures: HashMap<&'static str, egui::TextureHandle>,
     package_use_jolt: bool,
+    package_run_web_worker: bool,
     package_android_arm64: bool,
     package_android_armv7: bool,
     package_android_x86_64: bool,
@@ -4394,6 +4395,7 @@ impl VoodooEditorApp {
             can_build_macos: PackageTarget::MacOS.is_supported_on_host(),
             package_icon_textures: HashMap::new(),
             package_use_jolt: false,
+            package_run_web_worker: false,
             package_android_arm64: true,
             package_android_armv7: false,
             package_android_x86_64: true,
@@ -6879,6 +6881,17 @@ impl VoodooEditorApp {
                                     Err(e) => { ui.colored_label(egui::Color32::YELLOW, e); }
                                 }
                                 if target == PackageTarget::Web {
+                                    ui.add_enabled(
+                                        false,
+                                        egui::Checkbox::new(
+                                            &mut self.package_run_web_worker,
+                                            "Run in WebWorker",
+                                        ),
+                                    )
+                                    .on_hover_text(
+                                        "Experimental: the worker and protocol are available, but runtime physics-backend integration and browser verification are not complete yet.",
+                                    );
+                                    ui.small("WebWorker execution will be enabled after runtime physics synchronization and collision-event integration are complete.");
                                     ui.checkbox(&mut self.package_use_jolt, "Compile Web Runtime with Jolt Physics (Emscripten)");
                                     if self.package_use_jolt {
                                         match self.package_config.validate_jolt() {
