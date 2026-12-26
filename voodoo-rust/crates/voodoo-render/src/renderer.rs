@@ -435,7 +435,7 @@ pub struct VoodooRenderer {
     backend_path: ActiveBackendPath,
     graph: RenderGraph,
     render_targets: crate::render_target::RenderTargetManager,
-    camera_pass: CompatForwardPass,
+    camera_pass: Option<CompatForwardPass>,
     camera_targets_by_name: HashMap<String, crate::render_target::RenderTargetId>,
     camera_last_update: HashMap<String, f32>,
     camera_material_targets: HashMap<voodoo_core::MaterialId, String>,
@@ -524,8 +524,6 @@ impl VoodooRenderer {
             compare: None,
         });
         let video_texture = crate::video_texture::VideoTexture::new(rhi, 1, 1);
-
-        let camera_pass = CompatForwardPass::new(rhi);
 
         let backend_path = if caps.tier() == RenderTier::Tier3DirectCompat {
             let (depth_tex, depth_view) = CompatPipelineState::create_depth(rhi, w, h);
@@ -635,7 +633,7 @@ impl VoodooRenderer {
             backend_path,
             graph: RenderGraph::new(),
             render_targets: crate::render_target::RenderTargetManager::default(),
-            camera_pass,
+            camera_pass: None,
             camera_targets_by_name: HashMap::new(),
             camera_last_update: HashMap::new(),
             camera_material_targets: HashMap::new(),
@@ -1047,7 +1045,10 @@ impl VoodooRenderer {
             let Some(target) = self.render_targets.snapshot(target_id) else { continue; };
             let Some(depth_view) = target.depth_view else { continue; };
 
-            self.camera_pass.execute(
+            if self.camera_pass.is_none() {
+                self.camera_pass = Some(CompatForwardPass::new(rhi));
+            }
+            self.camera_pass.as_mut().expect("camera pass initialized").execute(
                 rhi,
                 encoder,
                 scene,
