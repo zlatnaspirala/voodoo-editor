@@ -725,3 +725,43 @@ mod audio_source_tests {
         assert_eq!(audio.attenuation_gain(0.0, 1.0), 0.0);
     }
 }
+
+#[cfg(test)]
+mod scene_camera_tests {
+    use super::*;
+    use crate::transform::Transform;
+
+    #[test]
+    fn scene_camera_uses_entity_world_transform_and_target_aspect() {
+        let data = SceneCameraData::default();
+        let world = Mat4::from_rotation_translation(
+            Quat::from_rotation_y(std::f32::consts::FRAC_PI_2),
+            Vec3::new(3.0, 2.0, 1.0),
+        );
+        let camera = data.camera_state(world, 1280, 720);
+        assert!((camera.position - Vec3::new(3.0, 2.0, 1.0)).length() < 1e-5);
+        assert!((camera.forward - Vec3::NEG_X).length() < 1e-5);
+        assert!((camera.aspect - (16.0 / 9.0)).abs() < 1e-5);
+    }
+
+    #[test]
+    fn scene_camera_component_is_removed_with_its_entity() {
+        let mut scene = Scene::new();
+        let entity = scene.spawn_entity("Camera", Transform::default(), None);
+        assert!(scene.attach_scene_camera(entity, SceneCameraData::default()));
+        assert!(scene.scene_camera(entity).is_some());
+        scene.despawn_entity(entity);
+        assert!(scene.scene_camera(entity).is_none());
+    }
+
+    #[test]
+    fn scene_camera_rejects_unknown_entity() {
+        let mut scene = Scene::new();
+        let entity = scene.entities.insert(EntityMeta {
+            name: "removed".into(),
+            active: true,
+        });
+        scene.entities.remove(entity);
+        assert!(!scene.attach_scene_camera(entity, SceneCameraData::default()));
+    }
+}
