@@ -5252,7 +5252,9 @@ impl VoodooEditorApp {
                     });
             }
 
-            egui::TopBottomPanel::top("top_bar").show(ctx, |ui| {
+            egui::TopBottomPanel::top("top_bar")
+            .min_height(60.0)
+            .show(ctx, |ui| {
                 if self.package_build_running
                     && self.package_build_target == Some(PackageTarget::WebEditor)
                 {
