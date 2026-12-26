@@ -48,17 +48,10 @@
     return { width: video.videoWidth, height: video.videoHeight };
   }
 
-  async function startFile(id, assetPath, options) {
+  async function startFileBytes(id, bytes, assetPath, options) {
     const key = String(id);
     stop(key);
-    if (!globalThis.FS || typeof FS.readFile !== "function") {
-      throw new Error("Runtime asset filesystem is unavailable");
-    }
     const normalized = String(assetPath).replace(/^\\/+/, "");
-    if (normalized.split("/").some(part => !part || part === "." || part === "..")) {
-      throw new Error("Invalid video asset path");
-    }
-    const bytes = FS.readFile("/assets/" + normalized);
     const extension = normalized.split(".").pop().toLowerCase();
     const mime = ({
       mp4: "video/mp4", webm: "video/webm", ogv: "video/ogg",
@@ -87,6 +80,22 @@
       throw error;
     }
     return { width: video.videoWidth, height: video.videoHeight };
+  }
+
+  async function startFile(id, assetPath, options) {
+    const normalized = String(assetPath).replace(/^\\/+/, "");
+    if (normalized.split("/").some(part => !part || part === "." || part === "..")) {
+      throw new Error("Invalid video asset path");
+    }
+    if (typeof FS === "undefined" || typeof FS.readFile !== "function") {
+      throw new Error("Runtime asset filesystem is unavailable");
+    }
+    return startFileBytes(id, FS.readFile("/assets/" + normalized), normalized, options);
+  }
+
+  function startFileFromWasm(id, bytesPtr, byteLength, assetPath, options) {
+    const bytes = HEAPU8.slice(bytesPtr, bytesPtr + byteLength);
+    return startFileBytes(id, bytes, assetPath, options);
   }
 
   const pendingWebcams = new Map();
@@ -167,7 +176,7 @@
   }
 
   window.VoodooVideoBridge = Object.freeze({
-    startWebcam, startFile, queueWebcam, startPendingWebcams,
+    startWebcam, startFile, startFileFromWasm, queueWebcam, startPendingWebcams,
     consumeFrame, copyFrameToWasm, stop, stopAll
   });
   window.addEventListener("pointerdown", startPendingWebcams, { once: true, capture: true });
