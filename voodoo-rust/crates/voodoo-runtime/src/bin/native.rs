@@ -509,7 +509,7 @@ use winit::{application::ApplicationHandler,dpi::{LogicalSize,PhysicalPosition},
             let Some(&mesh) = uploaded_meshes.get(&slot.geometry_index) else { continue };
             let Some(geometry) = buckets.get(&slot.geometry_index) else { continue };
             let world = scene.transforms.world(entity).unwrap_or(Mat4::IDENTITY);
-            if let Err(error) = soft_bodies.attach(entity, mesh, geometry, world, settings) {
+            if let Err(error) = soft_bodies.attach(&mut scene, &mut renderer, entity, mesh, geometry, world, settings) {
                 log::warn!("[SoftBody] Could not restore '{}' in native runtime: {error}", saved.name);
             }
         }
