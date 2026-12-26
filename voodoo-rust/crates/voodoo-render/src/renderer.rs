@@ -956,6 +956,11 @@ impl VoodooRenderer {
         self.render_targets.color_view(*id)
     }
 
+    /// Forces a manually updated camera target to render on the next frame.
+    pub fn mark_camera_target_dirty(&mut self, target: &str) {
+        self.camera_last_update.remove(target);
+    }
+
     fn render_scene_camera_targets(
         &mut self,
         rhi: &mut dyn RhiDevice,
@@ -995,17 +1000,17 @@ impl VoodooRenderer {
                 color_format,
                 depth_format: Some(TextureFormat::Depth32Float),
             };
-            let target_id = if let Some(id) = self.camera_targets_by_name.get(&camera_data.target).copied() {
-                self.render_targets.resize(rhi, id, descriptor);
-                id
+            let (target_id, recreated) = if let Some(id) = self.camera_targets_by_name.get(&camera_data.target).copied() {
+                let recreated = self.render_targets.resize(rhi, id, descriptor);
+                (id, recreated)
             } else {
                 let id = self.render_targets.create(rhi, descriptor);
                 self.camera_targets_by_name.insert(camera_data.target.clone(), id);
-                id
+                (id, true)
             };
 
             let last_update = self.camera_last_update.get(&camera_data.target).copied();
-            let should_update = match camera_data.update_mode {
+            let should_update = recreated || match camera_data.update_mode {
                 CameraUpdateMode::EveryFrame => true,
                 CameraUpdateMode::Interval { seconds } => last_update
                     .map(|last| scene.time_sec - last >= seconds.max(0.001))
