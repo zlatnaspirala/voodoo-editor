@@ -89,6 +89,10 @@ fn edit_video_material_settings(
     }
 
     let video = document.video.as_mut()?;
+    // This inspector reloads the material document from disk every frame, so
+    // every edited field must be persisted immediately or the next frame
+    // restores the previous value (often "No Source").
+    let mut changed = false;
     let mut source_kind = match video.source.as_ref() {
         Some(voodoo_gltf::VideoMaterialSource::File { .. }) => 1,
         Some(voodoo_gltf::VideoMaterialSource::Webcam { .. }) => 2,
@@ -114,6 +118,7 @@ fn edit_video_material_settings(
         Some(voodoo_gltf::VideoMaterialSource::CameraRenderTarget { .. }) => 3,
         None => 0,
     }) {
+        changed = true;
         video.source = match source_kind {
             1 => Some(voodoo_gltf::VideoMaterialSource::File { asset: String::new() }),
             2 => Some(voodoo_gltf::VideoMaterialSource::Webcam { device_id: None }),
@@ -160,6 +165,7 @@ fn edit_video_material_settings(
                 });
             if selected_asset != *asset {
                 *asset = selected_asset;
+                changed = true;
             }
         }
         Some(voodoo_gltf::VideoMaterialSource::Webcam { device_id }) => {
@@ -167,23 +173,24 @@ fn edit_video_material_settings(
             ui.label("Device ID (optional)");
             if ui.text_edit_singleline(&mut id).changed() {
                 *device_id = if id.trim().is_empty() { None } else { Some(id) };
+                changed = true;
             }
         }
         Some(voodoo_gltf::VideoMaterialSource::CameraRenderTarget { target }) => {
             ui.label("Scene camera target");
-            ui.text_edit_singleline(target);
+            changed |= ui.text_edit_singleline(target).changed();
         }
         None => {}
     }
 
     ui.horizontal_wrapped(|ui| {
-        ui.checkbox(&mut video.autoplay, "Autoplay");
-        ui.checkbox(&mut video.looping, "Loop");
-        ui.checkbox(&mut video.muted, "Muted");
+        changed |= ui.checkbox(&mut video.autoplay, "Autoplay").changed();
+        changed |= ui.checkbox(&mut video.looping, "Loop").changed();
+        changed |= ui.checkbox(&mut video.muted, "Muted").changed();
     });
     ui.label("UV fit: Stretch (Contain/Cover rendering is not active yet)");
 
-    if ui.button("Save Video Settings").clicked() {
+    if changed || ui.button("Save Video Settings").clicked() {
         return Some(match assets.save_material_document(rel_path, &document) {
             Ok(()) => format!("Saved video settings: {rel_path}"),
             Err(error) => error,
