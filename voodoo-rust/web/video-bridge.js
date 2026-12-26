@@ -9,6 +9,12 @@
 
   const sources = new Map();
 
+  function wasmHeapU8() {
+    if (typeof HEAPU8 !== "undefined") return HEAPU8;
+    if (window.Module && Module.HEAPU8) return Module.HEAPU8;
+    throw new Error("Emscripten HEAPU8 is not exported to the video bridge");
+  }
+
   function getSource(id) {
     const source = sources.get(String(id));
     if (!source) throw new Error("Unknown video source: " + id);
@@ -94,7 +100,8 @@
   }
 
   function startFileFromWasm(id, bytesPtr, byteLength, assetPath, options) {
-    const bytes = HEAPU8.slice(bytesPtr, bytesPtr + byteLength);
+    const heap = wasmHeapU8();
+    const bytes = heap.slice(bytesPtr, bytesPtr + byteLength);
     return startFileBytes(id, bytes, assetPath, options);
   }
 
@@ -159,14 +166,15 @@
     const frame = consumeFrame(id);
     if (!frame) return 0;
     const required = frame.rgba8.byteLength;
-    const header = new Uint32Array(HEAPU8.buffer, headerPtr, 5);
+    const heap = wasmHeapU8();
+    const header = new Uint32Array(heap.buffer, headerPtr, 5);
     header[0] = frame.width;
     header[1] = frame.height;
     header[2] = frame.sequence >>> 0;
     header[3] = Math.floor(frame.sequence / 0x100000000) >>> 0;
     header[4] = required;
     if (capacity < required) return -required;
-    HEAPU8.set(frame.rgba8, pixelsPtr);
+    heap.set(frame.rgba8, pixelsPtr);
     return required;
   }
 
