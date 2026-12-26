@@ -7764,6 +7764,16 @@ impl VoodooEditorApp {
                         self.entity_primitives.insert(eid, SavedPrimitiveKind::SceneEntity);
                         self.subscript_window.selected_child = Some(eid);
                     }
+                    PendingSpawnKind::CameraTarget => {
+                        let name = format!("{root_name}_ChildCamera_{child_count}");
+                        let eid = self.scene.spawn_entity(&name, tr, Some(root_eid));
+                        self.entity_primitives.insert(eid, SavedPrimitiveKind::SceneEntity);
+                        self.scene.attach_scene_camera(eid, SceneCameraData {
+                            target: format!("{}_camera_{child_count}", root_name.to_ascii_lowercase().replace(' ', "_")),
+                            ..Default::default()
+                        });
+                        self.subscript_window.selected_child = Some(eid);
+                    }
                     PendingSpawnKind::Cube => {
                         let name = format!("{root_name}_ChildCube_{child_count}");
                         let eid = self.scene.spawn_entity(&name, tr, Some(root_eid));
@@ -8971,6 +8981,9 @@ impl VoodooEditorApp {
             let eid = self.scene.spawn_entity(&se.name, se.transform, None);
             if let Some(meta) = self.scene.entities.get_mut(eid) {
                 meta.active = se.active;
+            }
+            if let Some(camera) = se.scene_camera.clone() {
+                self.scene.attach_scene_camera(eid, camera);
             }
             if first_entity.is_none() {
                 first_entity = Some(eid);
