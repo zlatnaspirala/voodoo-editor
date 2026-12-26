@@ -1029,6 +1029,7 @@ impl VoodooRenderer {
         self.geometry.flush(rhi);
         self.graph.clear();
         self.render_scene_camera_targets(rhi, scene, encoder);
+        let camera_material_view = self.camera_material_texture_view();
 
         match &mut self.backend_path {
             ActiveBackendPath::Tier3Compat(compat) => {
@@ -1044,7 +1045,7 @@ impl VoodooRenderer {
                         self.sprite_atlas_view,
                         self.material_atlas_view,
                         self.video_texture.view(),
-                        self.camera_material_texture_view(),
+                        camera_material_view,
                         surface_view,
                         compat.depth_view,
                         self.settings.exposure,
