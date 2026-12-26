@@ -89,7 +89,7 @@ fn edit_video_material_settings(
     }
 
     let video = document.video.as_mut()?;
-    let mut source_kind = match video.source {
+    let mut source_kind = match video.source.as_ref() {
         Some(voodoo_gltf::VideoMaterialSource::File { .. }) => 1,
         Some(voodoo_gltf::VideoMaterialSource::Webcam { .. }) => 2,
         Some(voodoo_gltf::VideoMaterialSource::CameraRenderTarget { .. }) => 3,
@@ -108,7 +108,7 @@ fn edit_video_material_settings(
             ui.selectable_value(&mut source_kind, 2, "Webcam");
             ui.selectable_value(&mut source_kind, 3, "Camera Render Target");
         });
-    if source_kind != match video.source {
+    if source_kind != match video.source.as_ref() {
         Some(voodoo_gltf::VideoMaterialSource::File { .. }) => 1,
         Some(voodoo_gltf::VideoMaterialSource::Webcam { .. }) => 2,
         Some(voodoo_gltf::VideoMaterialSource::CameraRenderTarget { .. }) => 3,
