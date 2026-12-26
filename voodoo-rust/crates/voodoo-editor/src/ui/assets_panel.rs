@@ -556,67 +556,71 @@ impl AssetsPanelState {
         ui.set_clip_rect(ui.clip_rect().intersect(ui.max_rect()));
         let mut action = AssetsPanelAction::None;
 
-        // Top Header
+        // Compact header: keep the common information visible and move the
+        // less-frequent actions into one menu so narrow right docks do not overflow.
         ui.horizontal(|ui| {
             ui.heading("Assets");
+            ui.label(RichText::new(format!("{}", assets.entries.len())).weak().small());
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.small_button("New Video Material").on_hover_text("Create a reusable material that can display a video file, webcam, or camera render target").clicked() {
-                    match assets.create_video_material("NewVideo") {
-                        Ok(path) => {
-                            self.selected_rel_path = Some(path);
-                            self.cached = None;
-                        }
-                        Err(error) => log::warn!("Could not create video material: {error}"),
-                    }
-                }
-                if ui.small_button("Import PBR folder").on_hover_text("Detect maps in the current subfolder and save reusable .material assets").clicked() {
-                    let folder = self.subfolder_filter.trim().trim_matches('/').to_string();
-                    let documents = crate::assets::detect_pbr_texture_sets(&assets.entries, &folder);
-                    if let Some(root) = assets.root_dir.as_ref() {
-                        let dir = root.join("materials");
-                        let result = std::fs::create_dir_all(&dir).and_then(|_| {
-                            for doc in &documents {
-                                let safe_name: String = doc.name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect();
-                                let path = dir.join(format!("{safe_name}.material"));
-                                let bytes = serde_json::to_vec_pretty(doc).map_err(std::io::Error::other)?;
-                                std::fs::write(path, bytes)?;
+                ui.menu_button("⋯", |ui| {
+                    if ui.button("New video material").clicked() {
+                        match assets.create_video_material("NewVideo") {
+                            Ok(path) => {
+                                self.selected_rel_path = Some(path);
+                                self.cached = None;
                             }
-                            Ok(())
-                        });
-                        if let Err(error) = result {
-                            log::warn!("PBR texture folder import failed: {error}");
-                        } else {
-                            assets.rescan();
+                            Err(error) => log::warn!("Could not create video material: {error}"),
                         }
+                        ui.close_menu();
                     }
-                }
-                if ui.small_button("Open in folder")
-                    .on_hover_text("Open the selected asset's folder in the operating system file explorer")
-                    .clicked()
-                {
-                    if let Some(root) = assets.root_dir.as_ref() {
-                        let folder = self.selected_rel_path.as_deref()
-                            .and_then(|relative| Path::new(relative).parent())
-                            .filter(|parent| !parent.as_os_str().is_empty())
-                            .map(|parent| root.join(parent))
-                            .unwrap_or_else(|| root.clone());
-                        #[cfg(target_os = "windows")]
-                        let result = Command::new("explorer").arg(&folder).spawn();
-                        #[cfg(target_os = "macos")]
-                        let result = Command::new("open").arg(&folder).spawn();
-                        #[cfg(all(unix, not(target_os = "macos"), not(target_os = "emscripten")))]
-                        let result = Command::new("xdg-open").arg(&folder).spawn();
-                        #[cfg(not(target_os = "emscripten"))]
-                        if let Err(error) = result {
-                            log::warn!("Could not open asset folder {}: {error}", folder.display());
+                    if ui.button("Import PBR folder").clicked() {
+                        let folder = self.subfolder_filter.trim().trim_matches('/').to_string();
+                        let documents = crate::assets::detect_pbr_texture_sets(&assets.entries, &folder);
+                        if let Some(root) = assets.root_dir.as_ref() {
+                            let dir = root.join("materials");
+                            let result = std::fs::create_dir_all(&dir).and_then(|_| {
+                                for doc in &documents {
+                                    let safe_name: String = doc.name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect();
+                                    let path = dir.join(format!("{safe_name}.material"));
+                                    let bytes = serde_json::to_vec_pretty(doc).map_err(std::io::Error::other)?;
+                                    std::fs::write(path, bytes)?;
+                                }
+                                Ok(())
+                            });
+                            if let Err(error) = result {
+                                log::warn!("PBR texture folder import failed: {error}");
+                            } else {
+                                assets.rescan();
+                            }
                         }
+                        ui.close_menu();
                     }
-                }
-                if ui.small_button("Rescan").clicked() {
-                    assets.rescan();
-                    self.cached = None;
-                }
-                ui.label(format!("{} total assets", assets.entries.len()));
+                    if ui.button("Open selected folder").clicked() {
+                        if let Some(root) = assets.root_dir.as_ref() {
+                            let folder = self.selected_rel_path.as_deref()
+                                .and_then(|relative| Path::new(relative).parent())
+                                .filter(|parent| !parent.as_os_str().is_empty())
+                                .map(|parent| root.join(parent))
+                                .unwrap_or_else(|| root.clone());
+                            #[cfg(target_os = "windows")]
+                            let result = Command::new("explorer").arg(&folder).spawn();
+                            #[cfg(target_os = "macos")]
+                            let result = Command::new("open").arg(&folder).spawn();
+                            #[cfg(all(unix, not(target_os = "macos"), not(target_os = "emscripten")))]
+                            let result = Command::new("xdg-open").arg(&folder).spawn();
+                            #[cfg(not(target_os = "emscripten"))]
+                            if let Err(error) = result {
+                                log::warn!("Could not open asset folder {}: {error}", folder.display());
+                            }
+                        }
+                        ui.close_menu();
+                    }
+                    if ui.button("Rescan assets").clicked() {
+                        assets.rescan();
+                        self.cached = None;
+                        ui.close_menu();
+                    }
+                }).response.on_hover_text("Asset actions");
             });
         });
 
@@ -783,14 +787,13 @@ impl AssetsPanelState {
                     assets.entries[*left].folder() == assets.entries[*right].folder()
                 });
 
-                // Keep the filter controls fluid with the parent dock. Fixed
-                // folder/search widths made the Assets section look disconnected
-                // while the right SidePanel was being resized.
+                // Give the folder selector its own adaptive row and let search
+                // consume the full remaining width. This avoids minimum-width
+                // combinations overflowing when the inspector is dragged narrow.
                 ui.horizontal_wrapped(|ui| {
-                    let row_width = ui.available_width().max(1.0);
-                    let folder_width = (row_width * 0.42).clamp(80.0, 240.0)
-                        .min((row_width - 90.0).max(80.0));
-                    ui.label("Folder:");
+                    ui.label("Folder");
+                    let available = ui.available_width().max(1.0);
+                    let folder_width = (available - 8.0).clamp(64.0, 260.0);
                     let display_folder = if self.subfolder_filter.is_empty() { "All Subfolders" } else { self.subfolder_filter.as_str() };
                     egui::ComboBox::from_id_salt("assets_subfolder_cb")
                         .width(folder_width)
@@ -812,21 +815,17 @@ impl AssetsPanelState {
                                 }
                             }
                         });
-
-                    if !self.subfolder_filter.is_empty() && ui.small_button("Clear").clicked() {
+                    if !self.subfolder_filter.is_empty() && ui.small_button("×").on_hover_text("Clear folder filter").clicked() {
                         self.subfolder_filter.clear();
                     }
-
-                    ui.separator();
-                    ui.label("Search:");
-                    let search_width = (row_width * 0.34).clamp(72.0, 180.0)
-                        .min(ui.available_width().max(72.0));
+                });
+                ui.horizontal(|ui| {
                     ui.add(
                         egui::TextEdit::singleline(&mut self.filter)
                             .hint_text("Search assets…")
-                            .desired_width(search_width),
+                            .desired_width(ui.available_width().max(1.0)),
                     );
-                    if !self.filter.is_empty() && ui.small_button("×").clicked() {
+                    if !self.filter.is_empty() && ui.small_button("×").on_hover_text("Clear search").clicked() {
                         self.filter.clear();
                     }
                 });
