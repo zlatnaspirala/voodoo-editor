@@ -307,6 +307,7 @@ impl CompatForwardPass {
         rhi: &mut dyn RhiDevice,
         encoder: &mut dyn RhiCommandEncoder,
         scene: &Scene,
+        camera: &voodoo_core::CameraState,
         geometry: &mut MegaGeometryPool,
         materials: &[GpuMaterial],
         sprite_atlas_view: TextureViewHandle,
@@ -316,7 +317,7 @@ impl CompatForwardPass {
         depth_view: TextureViewHandle,
         exposure: f32,
     ) -> usize {
-        let view = scene.camera.view_matrix();
+        let view = camera.view_matrix();
         let proj = scene.camera.proj_matrix();
         let vp = proj * view;
         let frustum = Frustum::from_view_proj(vp);
