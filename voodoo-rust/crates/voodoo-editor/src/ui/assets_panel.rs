@@ -115,7 +115,7 @@ fn edit_video_material_settings(
         None => 0,
     }) {
         video.source = match source_kind {
-            1 => Some(voodoo_gltf::VideoMaterialSource::File { asset: "videos/clip.mp4".into() }),
+            1 => Some(voodoo_gltf::VideoMaterialSource::File { asset: String::new() }),
             2 => Some(voodoo_gltf::VideoMaterialSource::Webcam { device_id: None }),
             3 => Some(voodoo_gltf::VideoMaterialSource::CameraRenderTarget { target: "camera_main".into() }),
             _ => None,
@@ -124,8 +124,43 @@ fn edit_video_material_settings(
 
     match video.source.as_mut() {
         Some(voodoo_gltf::VideoMaterialSource::File { asset }) => {
-            ui.label("Project asset path");
-            ui.text_edit_singleline(asset);
+            // Video files are selected from the project's Assets registry, just like
+            // other asset references. Keep this picker focused on supported MP4 files.
+            let video_files: Vec<String> = assets.entries.iter()
+                .filter(|entry| {
+                    Path::new(&entry.rel_path)
+                        .extension()
+                        .and_then(|extension| extension.to_str())
+                        .is_some_and(|extension| extension.eq_ignore_ascii_case("mp4"))
+                })
+                .map(|entry| entry.rel_path.clone())
+                .collect();
+
+            ui.label("Video file (MP4)");
+            let mut selected_asset = asset.clone();
+            egui::ComboBox::from_id_salt(("video_material_file", rel_path))
+                .width(ui.available_width().max(180.0))
+                .selected_text(if asset.trim().is_empty() {
+                    "Select an MP4 video…"
+                } else {
+                    asset.as_str()
+                })
+                .show_ui(ui, |ui| {
+                    if video_files.is_empty() {
+                        ui.label("No MP4 files found in Assets");
+                    }
+                    for path in &video_files {
+                        let response = ui.selectable_value(
+                            &mut selected_asset,
+                            path.clone(),
+                            path.as_str(),
+                        );
+                        response.on_hover_text(path);
+                    }
+                });
+            if selected_asset != *asset {
+                *asset = selected_asset;
+            }
         }
         Some(voodoo_gltf::VideoMaterialSource::Webcam { device_id }) => {
             let mut id = device_id.clone().unwrap_or_default();
