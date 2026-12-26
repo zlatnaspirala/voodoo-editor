@@ -261,8 +261,14 @@ use winit::{application::ApplicationHandler,dpi::{LogicalSize,PhysicalPosition},
             },
         );
         material_textures.insert(material, textures);
-        if video.is_some() {
-            renderer.set_material_video_enabled(rhi, material, true);
+        if let Some(video_settings) = video {
+            match video_settings.source.as_ref() {
+                Some(voodoo_gltf::VideoMaterialSource::CameraRenderTarget { target }) => {
+                    renderer.set_material_camera_target(rhi, material, Some(target.clone()));
+                }
+                Some(_) => log::warn!("[RuntimeVideo] File/webcam playback is not enabled in the native runtime yet."),
+                None => {}
+            }
         }
         material
     }
