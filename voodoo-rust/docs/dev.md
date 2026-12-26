@@ -201,3 +201,17 @@ Rules:
 **Regression checks:** WebGPU and WebGL2 runtime startup; static PBR atlas; editor material workflow; physics and networking; project save/load; runtime package dependency boundary. Record compiled, automated-test, and user-verified states separately.
 
 **Result:** initial foundations are present in earlier commits `aae2fc3` and `037201d`. No renderer integration, VM/editor asset implementation, full build, or end-to-end webcam test is claimed complete yet.
+
+
+## Camera render targets, mirrors, and portals
+
+The feature roadmap and architecture rules are documented in `docs/camera-render-targets-mirrors-portals.md`. Delivery order:
+1. Finish Video Material (current active work).
+2. Add a reusable renderer-owned render-target resource.
+3. Add scene cameras that render into targets and expose target output as a material texture.
+4. Implement mirrors/planar reflections using reflected camera transforms.
+5. Implement paired portals with virtual camera views and player traversal.
+6. Add VM nodes and editor inspector/asset support.
+7. Run automated transform/lifecycle tests and native + WebGPU/WebGL2 manual verification.
+
+Portal traversal must map position, orientation, and velocity through the paired portal transforms, detect a true front-to-back aperture crossing, and include cooldown/exit-plane offset to prevent jitter. Start with one portal-render recursion level. Framebuffers stay GPU-only; project data stores configuration and references only.
