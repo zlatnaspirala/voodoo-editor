@@ -6437,18 +6437,15 @@ impl VoodooEditorApp {
                 }
 
                 if self.show_render_panel || self.show_assets_panel {
-                    // The right dock is a first-class resizable workspace area.
-                    // Keep a comfortable minimum, but do not hard-cap it at 420px:
-                    // wide displays and users who need more room for Assets/Render
-                    // controls must be able to drag the splitter substantially wider.
-                    // Derive the dock limits from the stable full viewport, not
-                    // available_rect(): that rectangle shrinks as this SidePanel grows,
-                    // which made the maximum width chase the splitter during dragging.
+                    // Match the working Hierarchy dock: one resizable SidePanel with
+                    // one full-height scroll viewport. The old nested Render scroll area
+                    // gave only that subsection a width-responsive viewport; Assets and
+                    // its inner scroll area were laid out independently.
                     let viewport_width = ctx.screen_rect().width().max(1.0);
-                    let right_min_width = 180.0_f32.min(viewport_width * 0.22);
-                    let right_max_width = (viewport_width * 0.58).max(right_min_width);
+                    let right_min_width = (viewport_width * 0.22).min(300.0);
+                    let right_max_width = (viewport_width * 0.38).min(520.0).max(right_min_width);
                     let right_default_width =
-                        (viewport_width * 0.30).clamp(right_min_width, right_max_width);
+                        (viewport_width * 0.27).clamp(right_min_width, right_max_width);
                     egui::SidePanel::right("right_inspector_panel")
                         .default_width(right_default_width)
                         .width_range(right_min_width..=right_max_width)
@@ -6456,19 +6453,16 @@ impl VoodooEditorApp {
                         .show(ctx, |ui| {
                             let panel_clip = ui.max_rect().intersect(ui.clip_rect());
                             ui.set_clip_rect(panel_clip);
-                            let panel_height = ui.available_height().max(1.0);
+                            let panel_height = panel_clip.height().max(1.0);
+                            egui::ScrollArea::vertical()
+                                .id_salt("right_dock_outer_scroll")
+                                .max_height(panel_height)
+                                .auto_shrink([false, false])
+                                .show(ui, |ui| {
+                                    let content_width = ui.available_width().max(1.0);
+                                    ui.set_min_width(content_width);
 
-                            // Render controls and Assets are separate dock regions.
-                            // Each owns its own bounded vertical scroll viewport so
-                            // the wheel never has to scroll one combined inspector.
-                            if self.show_render_panel && self.show_assets_panel {
-                                let render_height = (panel_height * 0.36)
-                                    .clamp(140.0, (panel_height - 120.0).max(140.0));
-                                egui::ScrollArea::vertical()
-                                    .id_salt("right_render_panel_scroll")
-                                    .max_height(render_height)
-                                    .auto_shrink([false, false])
-                                    .show(ui, |ui| {
+                                    if self.show_render_panel {
                                         let before_render = (
                                             self.renderer.settings.enable_hiz_occlusion,
                                             self.renderer.settings.enable_ssr,
@@ -6502,68 +6496,23 @@ impl VoodooEditorApp {
                                             self.project.dirty = true;
                                             self.has_uncommitted_edit = true;
                                         }
-                                    });
-                                ui.separator();
-                                let act = self.assets_panel.draw(
-                                    ui,
-                                    &mut self.assets,
-                                    &self.cinematic_paths,
-                                    self.active_cinematic_path_id,
-                                );
-                                if !matches!(act, AssetsPanelAction::None) {
-                                    self.pending_asset_action = act;
-                                }
-                            } else if self.show_render_panel {
-                                egui::ScrollArea::vertical()
-                                    .id_salt("right_render_panel_scroll")
-                                    .max_height(panel_height)
-                                    .auto_shrink([false, false])
-                                    .show(ui, |ui| {
-                                        let before_render = (
-                                            self.renderer.settings.enable_hiz_occlusion,
-                                            self.renderer.settings.enable_ssr,
-                                            self.renderer.settings.enable_contact_shadows,
-                                            self.renderer.settings.enable_postfx,
-                                            self.renderer.settings.enable_bloom,
-                                            self.renderer.settings.enable_fxaa,
-                                            self.renderer.settings.enable_motion_blur,
-                                            self.renderer.settings.pcss_softness.to_bits(),
-                                            self.renderer.settings.bloom_strength.to_bits(),
-                                            self.renderer.settings.motion_blur_strength.to_bits(),
-                                            self.renderer.settings.exposure.to_bits(),
-                                            self.renderer.settings.cull_mode,
+                                    }
+
+                                    if self.show_render_panel && self.show_assets_panel {
+                                        ui.separator();
+                                    }
+                                    if self.show_assets_panel {
+                                        let act = self.assets_panel.draw(
+                                            ui,
+                                            &mut self.assets,
+                                            &self.cinematic_paths,
+                                            self.active_cinematic_path_id,
                                         );
-                                        draw_render_controls(ui, &mut self.renderer.settings);
-                                        let after_render = (
-                                            self.renderer.settings.enable_hiz_occlusion,
-                                            self.renderer.settings.enable_ssr,
-                                            self.renderer.settings.enable_contact_shadows,
-                                            self.renderer.settings.enable_postfx,
-                                            self.renderer.settings.enable_bloom,
-                                            self.renderer.settings.enable_fxaa,
-                                            self.renderer.settings.enable_motion_blur,
-                                            self.renderer.settings.pcss_softness.to_bits(),
-                                            self.renderer.settings.bloom_strength.to_bits(),
-                                            self.renderer.settings.motion_blur_strength.to_bits(),
-                                            self.renderer.settings.exposure.to_bits(),
-                                            self.renderer.settings.cull_mode,
-                                        );
-                                        if before_render != after_render {
-                                            self.project.dirty = true;
-                                            self.has_uncommitted_edit = true;
+                                        if !matches!(act, AssetsPanelAction::None) {
+                                            self.pending_asset_action = act;
                                         }
-                                    });
-                            } else if self.show_assets_panel {
-                                let act = self.assets_panel.draw(
-                                    ui,
-                                    &mut self.assets,
-                                    &self.cinematic_paths,
-                                    self.active_cinematic_path_id,
-                                );
-                                if !matches!(act, AssetsPanelAction::None) {
-                                    self.pending_asset_action = act;
-                                }
-                            }
+                                    }
+                                });
                         });
                 }
 
