@@ -515,6 +515,9 @@ mod web {
                 meta.name = saved.name.clone();
                 meta.active = saved.active;
             }
+            if let Some(camera) = saved.scene_camera.clone() {
+                scene.attach_scene_camera(entity, camera);
+            }
             entities_by_name.insert(saved.name.clone(), entity);
             saved_entity_ids.push(entity);
             if let Some(sub_script) = &saved.sub_script {
