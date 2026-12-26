@@ -984,11 +984,27 @@ impl VoodooRenderer {
             .filter(|target| !live_targets.contains(*target))
             .cloned()
             .collect();
+        let mut materials_changed = false;
         for target in stale_targets {
             if let Some(id) = self.camera_targets_by_name.remove(&target) {
                 self.render_targets.remove(rhi, id);
             }
             self.camera_last_update.remove(&target);
+            let stale_materials: Vec<_> = self.camera_material_targets.iter()
+                .filter_map(|(material_id, assigned)| (assigned == &target).then_some(*material_id))
+                .collect();
+            for material_id in stale_materials {
+                self.camera_material_targets.remove(&material_id);
+                if let Some(material) = self.materials.get_mut(material_id.0 as usize) {
+                    material.extra_texture_flags[3] &= !4;
+                    materials_changed = true;
+                }
+            }
+        }
+        if materials_changed {
+            if let ActiveBackendPath::GpuDriven(gpu) = &self.backend_path {
+                rhi.write_buffer(gpu.materials_buf, 0, cast_slice(&self.materials));
+            }
         }
 
         let color_format = rhi.caps().surface_format;
