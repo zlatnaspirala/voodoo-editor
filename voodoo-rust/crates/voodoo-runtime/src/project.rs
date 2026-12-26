@@ -69,6 +69,9 @@ pub enum SavedPrimitiveKind {
 pub struct SavedMaterial {
     #[serde(default)]
     pub textures: voodoo_gltf::PbrMaterialTextureSet,
+    /// Optional live video input; decoder and GPU state remain transient.
+    #[serde(default)]
+    pub video: Option<voodoo_gltf::VideoMaterialAsset>,
     pub base_color: [f32; 4],
     pub metallic: f32,
     pub roughness: f32,
@@ -440,6 +443,45 @@ impl SavedProjectFile {
 mod tests {
     use super::*;
     use voodoo_gltf::{AnimationChannel, AnimationValues};
+
+    #[test]
+    fn legacy_saved_material_defaults_video_to_none() {
+        let json = r#"{
+            "textures":{},
+            "base_color":[1.0,1.0,1.0,1.0],
+            "metallic":0.0,
+            "roughness":1.0,
+            "emissive":[0.0,0.0,0.0]
+        }"#;
+        let material: SavedMaterial = serde_json::from_str(json).unwrap();
+        assert!(material.video.is_none());
+    }
+
+    #[test]
+    fn video_material_source_and_playback_settings_round_trip() {
+        let material = SavedMaterial {
+            textures: Default::default(),
+            video: Some(voodoo_gltf::VideoMaterialAsset {
+                source: Some(voodoo_gltf::VideoMaterialSource::File {
+                    asset: "videos/intro.mp4".into(),
+                }),
+                autoplay: false,
+                looping: false,
+                muted: true,
+                fit: voodoo_gltf::VideoMaterialFit::Cover,
+                uv_scale: [1.0, 1.0],
+                uv_offset: [0.0, 0.0],
+            }),
+            base_color: [1.0; 4],
+            metallic: 0.0,
+            roughness: 1.0,
+            emissive: [0.0; 3],
+        };
+        let json = serde_json::to_string(&material).unwrap();
+        let decoded: SavedMaterial = serde_json::from_str(&json).unwrap();
+        assert_eq!(decoded.video.unwrap().source,
+            Some(voodoo_gltf::VideoMaterialSource::File { asset: "videos/intro.mp4".into() }));
+    }
 
     #[test]
     fn network_settings_round_trip_and_legacy_defaults() {
