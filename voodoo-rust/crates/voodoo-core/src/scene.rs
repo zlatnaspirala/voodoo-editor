@@ -307,6 +307,9 @@ impl Default for CameraUpdateMode {
 pub struct SceneCameraData {
     /// Stable project-local target name consumed by the renderer target manager.
     pub target: String,
+    /// Requested off-screen output resolution; zero dimensions are clamped to one.
+    pub width: u32,
+    pub height: u32,
     pub projection: ProjectionMode,
     pub fov_y_rad: f32,
     pub ortho_height: f32,
@@ -322,6 +325,8 @@ impl Default for SceneCameraData {
     fn default() -> Self {
         Self {
             target: "camera_main".into(),
+            width: 512,
+            height: 512,
             projection: ProjectionMode::Perspective,
             fov_y_rad: 60.0_f32.to_radians(),
             ortho_height: 12.0,
