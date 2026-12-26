@@ -6,11 +6,22 @@ Build one reusable camera-rendering system that can feed scene materials. Use th
 
 ## Implementation status
 
-The first code foundation is now on `dev`:
+The first runtime foundations are now implemented on `dev`:
 
 - `voodoo-render::RenderTargetManager` creates sampleable color targets with optional depth, stable handles for unchanged descriptors, resize/release operations, and an attachment feedback-loop guard. `VoodooRenderer` owns the manager.
-- `voodoo-core::SceneCameraData` defines entity-attached camera projection, target name, enable state, and update mode. It derives camera position/orientation from the entity world transform and computes aspect from target dimensions when no fixed aspect is set.
-- These are foundations, not a completed camera-rendering feature: off-screen scene passes, material sampling of target outputs, project save/load wiring, VM nodes, and Editor UI are still outstanding. Video Material remains the first end-to-end feature to finish.
+- `SceneCameraData` is an entity component with target name, resolution, projection, clipping planes, enable state, and every-frame/interval/manual update modes. Runtime project entities can serialize and restore this component.
+- `VoodooRenderer` renders enabled scene cameras into their named targets before the main view, using the existing compatibility forward pass as a shared cross-backend camera pass. Targets are resized and removed with their scene-camera lifecycle.
+- A material can select a named camera target through `VideoMaterialSource::CameraRenderTarget`; the target output is sampleable in the WebGPU PBR and WebGL2 compatibility shaders.
+- Video material settings are serializable in `.material` assets. The Assets panel can create a Video Material and edit its source (file, webcam, or camera target), autoplay, loop, and mute settings.
+- Browser file/webcam frames are copied from the browser bridge into WASM memory and uploaded to a persistent RGBA8 GPU texture. Both WebGPU PBR and WebGL2 compatibility shaders sample it.
+
+**Current first-pass limitations:**
+- The current renderer binds one shared live video feed and one shared camera-target output per frame. Additional distinct sources/targets are deliberately skipped or warned about rather than silently routed to the wrong material.
+- Camera target rendering currently uses the compatibility forward pass (basic PBR/material sampling); it does not yet run the full deferred, shadow, SSR, water, and post-processing pipeline.
+- Browser video playback is implemented; native file/webcam decoding is not yet connected.
+- Scene-camera data is supported by the runtime project schema, but the Editor scene-component authoring UI and full VM node workflows are still outstanding.
+- Mirror reflection cameras, portal camera mapping/traversal, recursion, and end-to-end native/WebGPU/WebGL2 verification are not implemented yet.
+
 
 ## Delivery order
 
