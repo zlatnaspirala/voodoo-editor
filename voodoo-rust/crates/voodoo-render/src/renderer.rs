@@ -5,7 +5,7 @@ use crate::passes::*;
 use crate::splat_pool::SplatPool;
 use bytemuck::{bytes_of, cast_slice};
 use glam::Mat4;
-use voodoo_core::{CameraUpdateMode, CameraState, Frustum, LightKind, Scene, SceneCameraData};
+use voodoo_core::{CameraState, CameraUpdateMode, Frustum, LightKind, Scene};
 use voodoo_gltf::{PbrMaterialAsset, PbrMaterialTextureSet};
 use std::collections::HashMap;
 use voodoo_rhi::*;
