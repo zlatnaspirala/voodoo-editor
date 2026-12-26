@@ -362,8 +362,16 @@ mod web {
         );
         material_textures.insert(material, textures);
         if let Some(video_settings) = video {
-            renderer.set_material_video_enabled(rhi, material, true);
-            video_materials.push((material, video_settings));
+            match video_settings.source.as_ref() {
+                Some(voodoo_gltf::VideoMaterialSource::CameraRenderTarget { target }) => {
+                    renderer.set_material_camera_target(rhi, material, Some(target.clone()));
+                }
+                Some(_) => {
+                    renderer.set_material_video_enabled(rhi, material, true);
+                    video_materials.push((material, video_settings));
+                }
+                None => {}
+            }
         }
         material
     }
