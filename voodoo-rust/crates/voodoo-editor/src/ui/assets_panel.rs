@@ -146,17 +146,7 @@ fn edit_video_material_settings(
         ui.checkbox(&mut video.looping, "Loop");
         ui.checkbox(&mut video.muted, "Muted");
     });
-    egui::ComboBox::from_id_salt(("video_material_fit", rel_path))
-        .selected_text(match video.fit {
-            voodoo_gltf::VideoMaterialFit::Stretch => "Stretch",
-            voodoo_gltf::VideoMaterialFit::Contain => "Contain",
-            voodoo_gltf::VideoMaterialFit::Cover => "Cover",
-        })
-        .show_ui(ui, |ui| {
-            ui.selectable_value(&mut video.fit, voodoo_gltf::VideoMaterialFit::Stretch, "Stretch");
-            ui.selectable_value(&mut video.fit, voodoo_gltf::VideoMaterialFit::Contain, "Contain");
-            ui.selectable_value(&mut video.fit, voodoo_gltf::VideoMaterialFit::Cover, "Cover");
-        });
+    ui.label("UV fit: Stretch (Contain/Cover rendering is not active yet)");
 
     if ui.button("Save Video Settings").clicked() {
         return Some(match assets.save_material_document(rel_path, &document) {
