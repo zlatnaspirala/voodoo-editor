@@ -345,7 +345,7 @@ impl CompatForwardPass {
         exposure: f32,
     ) -> usize {
         let view = camera.view_matrix();
-        let proj = scene.camera.proj_matrix();
+        let proj = camera.proj_matrix();
         let vp = proj * view;
         let frustum = Frustum::from_view_proj(vp);
 
@@ -372,9 +372,9 @@ impl CompatForwardPass {
         let frame_u = CompatFrameUniforms {
             view_proj: vp.to_cols_array_2d(),
             cam_pos_time: [
-                scene.camera.position.x,
-                scene.camera.position.y,
-                scene.camera.position.z,
+                camera.position.x,
+                camera.position.y,
+                camera.position.z,
                 scene.time_sec,
             ],
             sun_dir_intensity: sun_dir,
@@ -401,8 +401,8 @@ impl CompatForwardPass {
             let mut world = scene.transforms.world(inst.entity).unwrap_or(Mat4::IDENTITY);
             if inst.sprite.enabled && inst.sprite.billboard_y {
                 let (s, _, t) = world.to_scale_rotation_translation();
-                let dx = scene.camera.position.x - t.x;
-                let dz = scene.camera.position.z - t.z;
+                let dx = camera.position.x - t.x;
+                let dz = camera.position.z - t.z;
                 let yaw = dx.atan2(dz);
                 world = Mat4::from_scale_rotation_translation(
                     s,
