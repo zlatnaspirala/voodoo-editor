@@ -14,10 +14,14 @@ use voodoo_gltf::{NormalMapType, PbrMaterialTextureSet};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 fn compact_asset_label(path: &str) -> String {
-    const MAX_CHARS: usize = 26;
-    let mut chars = path.chars();
-    let shortened: String = chars.by_ref().take(MAX_CHARS).collect();
-    if chars.next().is_some() { format!("{shortened}…") } else { shortened }
+    const MAX_CHARS: usize = 34;
+    let chars: Vec<char> = path.chars().collect();
+    if chars.len() <= MAX_CHARS {
+        return path.to_owned();
+    }
+    // Keep the useful end of an asset path visible (folder + filename).
+    let tail: String = chars[chars.len() - (MAX_CHARS - 2)..].iter().collect();
+    format!("…/{tail}")
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,14 +48,16 @@ fn draw_texture_slot(
             .width(155.0)
             .selected_text(selected.as_deref().map(compact_asset_label).unwrap_or_else(|| "None".to_owned()))
             .show_ui(ui, |ui| {
-                ui.set_width(230.0);
-                ui.set_max_width(230.0);
-                if ui.selectable_label(selected.is_none(), "None").clicked() {
+                let popup_width = ui.available_width().max(230.0);
+                ui.set_min_width(popup_width);
+                ui.set_max_width(popup_width);
+                if ui.add_sized([ui.available_width(), 22.0], egui::SelectableLabel::new(selected.is_none(), "None")).clicked() {
                     *selected = None;
                     changed = true;
                 }
                 for entry in assets.entries.iter().filter(|entry| entry.kind == AssetKind::Texture) {
-                    if ui.add_sized([218.0, 22.0], egui::SelectableLabel::new(selected.as_deref() == Some(entry.rel_path.as_str()), compact_asset_label(&entry.rel_path))).on_hover_text(&entry.rel_path).clicked() {
+                    let row_width = ui.available_width();
+                    if ui.add_sized([row_width, 22.0], egui::SelectableLabel::new(selected.as_deref() == Some(entry.rel_path.as_str()), compact_asset_label(&entry.rel_path))).on_hover_text(&entry.rel_path).clicked() {
                         *selected = Some(entry.rel_path.clone());
                         changed = true;
                     }
@@ -852,13 +858,15 @@ impl HierarchyUiState {
                                         .selected_text(compact_asset_label(selected_label))
                                         .width(190.0)
                                         .show_ui(ui, |ui| {
-                                            ui.set_width(230.0);
-                                            ui.set_max_width(230.0);
-                                            if ui.selectable_label(selected_asset.is_none(), "Inline material").clicked() {
+                                            let popup_width = ui.available_width().max(230.0);
+                                            ui.set_min_width(popup_width);
+                                            ui.set_max_width(popup_width);
+                                            if ui.add_sized([ui.available_width(), 22.0], egui::SelectableLabel::new(selected_asset.is_none(), "Inline material")).clicked() {
                                                 self.pending_material_assignments.push((eid, material_id, String::new()));
                                             }
                                             for entry in assets.entries.iter().filter(|entry| entry.kind == AssetKind::Material) {
-                                                if ui.add_sized([218.0, 22.0], egui::SelectableLabel::new(selected_asset.map(String::as_str) == Some(entry.rel_path.as_str()), compact_asset_label(&entry.rel_path))).on_hover_text(&entry.rel_path).clicked() {
+                                                let row_width = ui.available_width();
+                                                if ui.add_sized([row_width, 22.0], egui::SelectableLabel::new(selected_asset.map(String::as_str) == Some(entry.rel_path.as_str()), compact_asset_label(&entry.rel_path))).on_hover_text(&entry.rel_path).clicked() {
                                                     self.pending_material_assignments.push((eid, material_id, entry.rel_path.clone()));
                                                 }
                                             }
