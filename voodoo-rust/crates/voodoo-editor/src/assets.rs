@@ -434,7 +434,7 @@ impl AssetRegistry {
 
         let parent_rel = Path::new(&normalized).parent().unwrap_or_else(|| Path::new(""));
         let new_rel = parent_rel.join(format!("{safe_name}.{extension}"))
-            .to_string_lossy().replace('\\\\', "/");
+            .to_string_lossy().replace('\\', "/");
         let new_path = root.join(&new_rel);
         if new_path.exists() {
             return Err(format!("An asset named '{safe_name}.{extension}' already exists in this folder"));
