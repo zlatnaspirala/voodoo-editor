@@ -383,6 +383,93 @@ impl AssetRegistry {
         Ok(new_rel)
     }
 
+
+    /// Rename one user-owned asset while preserving its extension and folder.
+    /// Video material references are updated when an MP4 source is renamed.
+    pub fn rename_asset(&mut self, rel_path: &str, requested_name: &str) -> Result<String, String> {
+        let normalized = sanitize_rel_path(rel_path)
+            .ok_or_else(|| "Invalid asset path".to_string())?;
+        if self.bundled.contains_key(&normalized) {
+            return Err("Bundled engine assets cannot be renamed".into());
+        }
+        let extension = Path::new(&normalized)
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .ok_or_else(|| "Selected asset has no file extension".to_string())?
+            .to_ascii_lowercase();
+        if extension == "material" {
+            return self.rename_material_asset(&normalized, requested_name);
+        }
+
+        let safe_name: String = requested_name.trim().chars()
+            .map(|character| {
+                if character.is_ascii_alphanumeric() || character == '-' || character == '_' {
+                    character
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        let safe_name = safe_name.trim_matches('_');
+        if safe_name.is_empty() {
+            return Err("Enter a valid asset name".into());
+        }
+        let old_stem = Path::new(&normalized).file_stem()
+            .and_then(|stem| stem.to_str())
+            .ok_or_else(|| "Invalid current asset filename".to_string())?;
+        if old_stem == safe_name {
+            return Ok(normalized);
+        }
+
+        let root = self.root_dir.as_ref()
+            .ok_or_else(|| "Assets folder is unavailable".to_string())?;
+        let canonical_root = std::fs::canonicalize(root)
+            .map_err(|error| format!("Could not resolve assets folder: {error}"))?;
+        let old_path = root.join(&normalized);
+        let canonical_old = std::fs::canonicalize(&old_path)
+            .map_err(|error| format!("Could not resolve selected asset: {error}"))?;
+        if !canonical_old.starts_with(&canonical_root) || !canonical_old.is_file() {
+            return Err("Selected asset is not a file inside the assets folder".into());
+        }
+
+        let parent_rel = Path::new(&normalized).parent().unwrap_or_else(|| Path::new(""));
+        let new_rel = parent_rel.join(format!("{safe_name}.{extension}"))
+            .to_string_lossy().replace('\\\\', "/");
+        let new_path = root.join(&new_rel);
+        if new_path.exists() {
+            return Err(format!("An asset named '{safe_name}.{extension}' already exists in this folder"));
+        }
+        std::fs::rename(&canonical_old, &new_path)
+            .map_err(|error| format!("Could not rename asset: {error}"))?;
+        self.rescan();
+
+        if extension == "mp4" {
+            let material_paths: Vec<String> = self.entries.iter()
+                .filter(|entry| entry.extension() == "material")
+                .map(|entry| entry.rel_path.clone())
+                .collect();
+            for material_path in material_paths {
+                let Some(bytes) = self.read_bytes(&material_path) else { continue };
+                let Ok(mut document) = serde_json::from_slice::<PbrMaterialDocument>(&bytes) else { continue };
+                let mut changed = false;
+                if let Some(voodoo_gltf::VideoMaterialAsset {
+                    source: Some(voodoo_gltf::VideoMaterialSource::File { asset }),
+                    ..
+                }) = document.video.as_mut() {
+                    if asset == &normalized {
+                        *asset = new_rel.clone();
+                        changed = true;
+                    }
+                }
+                if changed {
+                    self.save_material_document(&material_path, &document)?;
+                }
+            }
+        }
+        self.rescan();
+        Ok(new_rel)
+    }
+
     /// Create a uniquely named standard PBR material in materials/ and return its asset path.
     pub fn create_pbr_material(&mut self, base_name: &str) -> Result<String, String> {
         let safe_name: String = base_name.trim().chars()
