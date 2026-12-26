@@ -8548,6 +8548,7 @@ impl VoodooEditorApp {
                     let material = self.renderer.material_snapshot(instance.material)
                         .map(|(base_color, metallic, roughness, emissive)| SavedMaterial {
                             textures: self.hierarchy.material_textures.get(&instance.material).cloned().unwrap_or_default(),
+                            video: None,
                             base_color,
                             metallic,
                             roughness,
@@ -8576,6 +8577,7 @@ impl VoodooEditorApp {
                     let material = self.renderer.material_snapshot(instance.material)
                         .map(|(base_color, metallic, roughness, emissive)| SavedMaterial {
                             textures: self.hierarchy.material_textures.get(&instance.material).cloned().unwrap_or_default(),
+                            video: None,
                             base_color,
                             metallic,
                             roughness,
@@ -8649,6 +8651,7 @@ impl VoodooEditorApp {
                 physics,
                 soft_body: self.hierarchy.soft_body_settings.get(&eid).cloned(),
                 network,
+                scene_camera: self.scene.scene_camera(eid).cloned(),
                 vertex_anim: inst_opt.map(|i| i.vertex_anim),
                 sprite: inst_opt.map(|i| i.sprite),
                 parent_name,
@@ -8769,6 +8772,7 @@ impl VoodooEditorApp {
         });
         let fallback = SavedMaterial {
             textures: Default::default(),
+            video: None,
             base_color: [0.8, 0.84, 0.9, 1.0],
             metallic: 0.3,
             roughness: 0.35,
