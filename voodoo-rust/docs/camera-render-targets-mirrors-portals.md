@@ -18,7 +18,7 @@ The first runtime foundations are now implemented on `dev`:
 **Current first-pass limitations:**
 - The current renderer binds one shared live video feed and one shared camera-target output per frame. Additional distinct sources/targets are deliberately skipped or warned about rather than silently routed to the wrong material.
 - Camera target rendering currently uses the compatibility forward pass (basic PBR/material sampling); it does not yet run the full deferred, shadow, SSR, water, and post-processing pipeline.
-- Browser video playback is implemented; native file/webcam decoding is not yet connected.
+- Browser video playback is implemented; native file/webcam decoding is not yet connected. Video material currently uses Stretch UV sampling; Contain/Cover settings are reserved but not yet applied.
 - Scene-camera data is supported by the runtime project schema, but the Editor scene-component authoring UI and full VM node workflows are still outstanding.
 - Mirror reflection cameras, portal camera mapping/traversal, recursion, and end-to-end native/WebGPU/WebGL2 verification are not implemented yet.
 
