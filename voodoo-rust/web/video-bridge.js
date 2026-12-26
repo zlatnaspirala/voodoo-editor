@@ -146,6 +146,7 @@
   }
 
   function copyFrameToWasm(id, headerPtr, pixelsPtr, capacity) {
+    if (!sources.has(String(id))) return 0;
     const frame = consumeFrame(id);
     if (!frame) return 0;
     const required = frame.rgba8.byteLength;
