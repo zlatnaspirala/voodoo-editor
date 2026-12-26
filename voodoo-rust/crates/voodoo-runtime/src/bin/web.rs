@@ -1689,10 +1689,21 @@ mod web {
             "muted": settings.muted,
         });
         let options_json = serde_json::to_string(&options).ok()?;
+        let mut file_payload: Option<Vec<u8>> = None;
         let script = match settings.source.as_ref()? {
             voodoo_gltf::VideoMaterialSource::File { asset } => {
+                let bytes = match read_runtime_asset_bytes(asset) {
+                    Ok(bytes) => bytes,
+                    Err(error) => {
+                        log::warn!("[RuntimeVideo] {error}");
+                        return None;
+                    }
+                };
+                let bytes_ptr = bytes.as_ptr() as usize;
+                let byte_length = bytes.len();
                 let asset_json = serde_json::to_string(asset).ok()?;
-                format!("window.VoodooVideoBridge.startFile({id_json}, {asset_json}, {options_json}).catch(e => console.warn('Video source failed:', e));")
+                file_payload = Some(bytes);
+                format!("window.VoodooVideoBridge.startFileFromWasm({id_json}, {bytes_ptr}, {byte_length}, {asset_json}, {options_json}).catch(e => console.warn('Video source failed:', e));")
             }
             voodoo_gltf::VideoMaterialSource::Webcam { device_id } => {
                 let constraints = device_id.as_ref().map(|device_id| {
@@ -1702,12 +1713,13 @@ mod web {
                 format!("window.VoodooVideoBridge.queueWebcam({id_json}, {constraints_json}, {options_json});")
             }
             voodoo_gltf::VideoMaterialSource::CameraRenderTarget { .. } => {
-                log::warn!("[RuntimeVideo] Camera render-target sources become available with scene-camera rendering.");
+                log::warn!("[RuntimeVideo] Camera render-target sources are renderer-bound and do not start a browser media stream.");
                 return None;
             }
         };
         if let Ok(script) = CString::new(script) {
             unsafe { emscripten_run_script(script.as_ptr()); }
+            drop(file_payload);
             Some(source_id.to_string())
         } else {
             None
