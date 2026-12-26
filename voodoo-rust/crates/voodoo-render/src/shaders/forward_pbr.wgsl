@@ -76,6 +76,8 @@ struct ClusterMask {
 @group(0) @binding(14) var material_atlas_sampler: sampler;
 @group(0) @binding(15) var video_texture: texture_2d<f32>;
 @group(0) @binding(16) var video_sampler: sampler;
+@group(0) @binding(17) var camera_target_texture: texture_2d<f32>;
+@group(0) @binding(18) var camera_target_sampler: sampler;
 
 struct VsIn {
     @location(0) position: vec3<f32>,
@@ -333,6 +335,11 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         let video_sample = textureSampleGrad(video_texture, video_sampler,
             video_uv, video_dx, video_dy);
         albedo *= srgb_to_linear(video_sample.rgb);
+    }
+    if ((mat.extra_texture_flags.w & 4u) != 0u) {
+        let camera_sample = textureSampleGrad(camera_target_texture, camera_target_sampler,
+            video_uv, video_dx, video_dy);
+        albedo *= camera_sample.rgb;
     }
     let n = mapped_normal(mat, material_coord, in.world_normal, in.world_tangent);
     var sprite_emissive = vec3<f32>(0.0);
