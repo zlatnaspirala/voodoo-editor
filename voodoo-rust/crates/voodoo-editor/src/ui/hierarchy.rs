@@ -44,8 +44,9 @@ fn draw_texture_slot(
     let mut changed = false;
     ui.horizontal(|ui| {
         ui.label(label).on_hover_text(tooltip);
+        let combo_width = (ui.available_width() - 4.0).max(140.0);
         egui::ComboBox::from_id_salt((label, material_id))
-            .width(155.0)
+            .width(combo_width)
             .selected_text(selected.as_deref().map(compact_asset_label).unwrap_or_else(|| "None".to_owned()))
             .show_ui(ui, |ui| {
                 let popup_width = ui.available_width().max(230.0);
@@ -853,10 +854,10 @@ impl HierarchyUiState {
                                 let selected_asset = self.material_assets.get(&(eid, material_id));
                                 let selected_label = selected_asset.map_or("Inline material", String::as_str);
                                 ui.horizontal(|ui| {
-                                    ui.add_space((ui.available_width() - 190.0).max(0.0));
+                                    let combo_width = (ui.available_width() - 4.0).max(150.0);
                                     egui::ComboBox::from_id_salt(("material_asset_picker", eid, index))
                                         .selected_text(compact_asset_label(selected_label))
-                                        .width(190.0)
+                                        .width(combo_width)
                                         .show_ui(ui, |ui| {
                                             let popup_width = ui.available_width().max(230.0);
                                             ui.set_min_width(popup_width);
