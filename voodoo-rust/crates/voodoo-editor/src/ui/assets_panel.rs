@@ -139,7 +139,7 @@ fn edit_video_material_settings(
             ui.label("Video file (MP4)");
             let mut selected_asset = asset.clone();
             egui::ComboBox::from_id_salt(("video_material_file", rel_path))
-                .width(ui.available_width().max(180.0))
+                .width(ui.available_width().max(1.0))
                 .selected_text(if asset.trim().is_empty() {
                     "Select an MP4 video…"
                 } else {
@@ -768,11 +768,17 @@ impl AssetsPanelState {
                     assets.entries[*left].folder() == assets.entries[*right].folder()
                 });
 
-                ui.horizontal(|ui| {
+                // Keep the filter controls fluid with the parent dock. Fixed
+                // folder/search widths made the Assets section look disconnected
+                // while the right SidePanel was being resized.
+                ui.horizontal_wrapped(|ui| {
+                    let row_width = ui.available_width().max(1.0);
+                    let folder_width = (row_width * 0.42).clamp(80.0, 240.0)
+                        .min((row_width - 90.0).max(80.0));
                     ui.label("Folder:");
                     let display_folder = if self.subfolder_filter.is_empty() { "All Subfolders" } else { self.subfolder_filter.as_str() };
                     egui::ComboBox::from_id_salt("assets_subfolder_cb")
-                        .width(180.0)
+                        .width(folder_width)
                         .selected_text(compact_asset_folder_label(display_folder))
                         .show_ui(ui, |ui| {
                             let popup_width = ui.available_width().max(230.0);
@@ -798,10 +804,12 @@ impl AssetsPanelState {
 
                     ui.separator();
                     ui.label("Search:");
+                    let search_width = (row_width * 0.34).clamp(72.0, 180.0)
+                        .min(ui.available_width().max(72.0));
                     ui.add(
                         egui::TextEdit::singleline(&mut self.filter)
-                            .hint_text("glb, zombie, mutant...")
-                            .desired_width(120.0),
+                            .hint_text("Search assets…")
+                            .desired_width(search_width),
                     );
                     if !self.filter.is_empty() && ui.small_button("×").clicked() {
                         self.filter.clear();
