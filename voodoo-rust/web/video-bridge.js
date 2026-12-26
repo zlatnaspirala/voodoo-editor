@@ -135,7 +135,9 @@
     if (!source) return false;
     source.video.pause();
     source.video.srcObject = null;
-    source.media.getTracks().forEach(track => track.stop());
+    if (source.media) source.media.getTracks().forEach(track => track.stop());
+    source.video.removeAttribute("src");
+    source.video.load();
     source.canvas.width = 1;
     source.canvas.height = 1;
     if (source.objectUrl) URL.revokeObjectURL(source.objectUrl);
