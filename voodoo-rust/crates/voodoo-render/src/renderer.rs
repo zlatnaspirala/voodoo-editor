@@ -433,6 +433,7 @@ pub struct VoodooRenderer {
     prev_view_proj: Mat4,
     backend_path: ActiveBackendPath,
     graph: RenderGraph,
+    render_targets: crate::render_target::RenderTargetManager,
 }
 
 impl VoodooRenderer {
@@ -624,7 +625,23 @@ impl VoodooRenderer {
             prev_view_proj: Mat4::IDENTITY,
             backend_path,
             graph: RenderGraph::new(),
+            render_targets: crate::render_target::RenderTargetManager::default(),
         }
+    }
+
+    /// Access the renderer-owned off-screen target manager.
+    pub fn render_targets(&self) -> &crate::render_target::RenderTargetManager {
+        &self.render_targets
+    }
+
+    /// Mutate off-screen targets. All operations must use this renderer's RHI device.
+    pub fn render_targets_mut(&mut self) -> &mut crate::render_target::RenderTargetManager {
+        &mut self.render_targets
+    }
+
+    /// Release camera/effect targets before the RHI device is destroyed.
+    pub fn clear_render_targets(&mut self, rhi: &mut dyn RhiDevice) {
+        self.render_targets.clear(rhi);
     }
 
     /// Replaces the engine-wide sprite-sheet texture atlas with custom RGBA8 pixel data.
