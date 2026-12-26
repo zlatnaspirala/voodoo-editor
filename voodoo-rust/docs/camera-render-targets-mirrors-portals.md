@@ -4,6 +4,14 @@
 
 Build one reusable camera-rendering system that can feed scene materials. Use the same render-target and camera-view infrastructure for security monitors, mirrors, planar reflections, and linked portals. Do not implement these as unrelated one-off effects.
 
+## Implementation status
+
+The first code foundation is now on `dev`:
+
+- `voodoo-render::RenderTargetManager` creates sampleable color targets with optional depth, stable handles for unchanged descriptors, resize/release operations, and an attachment feedback-loop guard. `VoodooRenderer` owns the manager.
+- `voodoo-core::SceneCameraData` defines entity-attached camera projection, target name, enable state, and update mode. It derives camera position/orientation from the entity world transform and computes aspect from target dimensions when no fixed aspect is set.
+- These are foundations, not a completed camera-rendering feature: off-screen scene passes, material sampling of target outputs, project save/load wiring, VM nodes, and Editor UI are still outstanding. Video Material remains the first end-to-end feature to finish.
+
 ## Delivery order
 
 ### Stage 0 — Finish Video Material (current priority)
