@@ -166,7 +166,7 @@ Rules:
 
 ## Active task card: Video Material + VM/editor video assets
 
-**Status:** partial implementation on `dev`. Browser file/webcam frame transfer, persistent GPU video texture, WebGPU/WebGL2 PBR sampling, serializable material settings, Assets-panel creation/editing, and runtime loading are connected. VM lifecycle nodes, multiple independent live feeds, native media decoding, full automated tests, and browser verification remain outstanding.
+**Status:** partial implementation on `dev`. Browser file/webcam frame transfer, persistent GPU video texture, WebGPU/WebGL2 PBR sampling, serializable material settings, Assets-panel editing, and runtime loading are connected. The editor now exposes `Add -> Material -> Video material`, creates/selects the reusable asset, and opens the Assets panel for source configuration. Scene cameras can be created through `Add -> Camera target`; the hierarchy inspector edits target name, resolution, projection, FOV/ortho height, enabled state, and update mode, and editor save/load preserves the component. VM lifecycle nodes, multiple independent live feeds, native media decoding, full automated tests, and browser verification remain outstanding.
 
 **Architecture decisions:**
 - Video source settings are serializable in the material asset; decoder objects, frame buffers, and GPU textures remain transient.
@@ -180,7 +180,7 @@ Rules:
 **Implementation steps still open:**
 1. Add VM nodes for selecting, starting, stopping, and observing video sources; wire permission/error/status events.
 2. Add independent GPU texture slots/array or another stable binding scheme for multiple simultaneous video sources.
-3. Finish Editor asset source validation and project assignment workflows; add Scene Camera component authoring and serialization in the Editor.
+3. Finish Editor asset source validation and project assignment workflows; add explicit runtime Video Material lifecycle control. Scene Camera creation, inspector authoring, and editor/runtime save-load are now present.
 4. Add native media provider support if a supported decoder/backend is selected.
 5. Add lifecycle, frame validation, material serialization, camera-target, and feedback-loop tests; run native/Web builds and browser checks.
 

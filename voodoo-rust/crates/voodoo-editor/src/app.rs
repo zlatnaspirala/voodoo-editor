@@ -23,7 +23,7 @@ use voodoo_runtime::{
 use voodoo_graph::compile_visual_script;
 use voodoo_core::{
     Aabb, EntityId, KinematicCollider, KinematicRole, LightData, LightId, LightKind, MaterialId,
-    MeshId, ProbeId, ProjectionMode, ReflectionProbeData, Scene, SplatId, Transform,
+    MeshId, ProbeId, ProjectionMode, ReflectionProbeData, Scene, SceneCameraData, SplatId, Transform,
     VertexAnimMode, WaterPlaneData,
 };
 use voodoo_gltf::{
@@ -5340,10 +5340,14 @@ impl VoodooEditorApp {
                                 ui.close_menu();
                             }
                         });
-                        ui.menu_button("Materials", |ui| {
+                        ui.menu_button("Material", |ui| {
                             if ui.button("PBR Material Asset").clicked() {
                                 match self.assets.create_pbr_material("NewPBR") {
                                     Ok(path) => {
+                                        self.assets.rescan();
+                                        self.assets_panel.invalidate_cache();
+                                        self.assets_panel.selected_rel_path = Some(path.clone());
+                                        self.show_assets_panel = true;
                                         self.project.dirty = true;
                                         self.project.status_message = format!("Created material asset: {path}");
                                     }
@@ -5351,7 +5355,32 @@ impl VoodooEditorApp {
                                 }
                                 ui.close_menu();
                             }
+                            if ui.button("Video material").on_hover_text(
+                                "Create a reusable video material for a video file, webcam, or scene camera target"
+                            ).clicked() {
+                                match self.assets.create_video_material("NewVideo") {
+                                    Ok(path) => {
+                                        self.assets.rescan();
+                                        self.assets_panel.invalidate_cache();
+                                        self.assets_panel.selected_rel_path = Some(path.clone());
+                                        self.show_assets_panel = true;
+                                        self.project.dirty = true;
+                                        self.project.status_message = format!("Created video material: {path}");
+                                    }
+                                    Err(error) => {
+                                        self.project.status_message = format!("Could not create video material: {error}");
+                                        log::warn!("Could not create video material: {error}");
+                                    }
+                                }
+                                ui.close_menu();
+                            }
                         });
+                        if ui.button("Camera target").on_hover_text(
+                            "Create a scene camera that renders into a reusable texture target"
+                        ).clicked() {
+                            self.hierarchy.pending_spawn_object = Some(PendingSpawnKind::CameraTarget);
+                            ui.close_menu();
+                        }
                         ui.menu_button("Geometry", |ui| {
                             for name in ["halfPipe","quad","cube","sphere","pyramid","star","circle","circle2",
                                 "diamond","meteor","rock","thunder","shard","circlePlane","ring","icosahedron",
@@ -7735,6 +7764,16 @@ impl VoodooEditorApp {
                         self.entity_primitives.insert(eid, SavedPrimitiveKind::SceneEntity);
                         self.subscript_window.selected_child = Some(eid);
                     }
+                    PendingSpawnKind::CameraTarget => {
+                        let name = format!("{root_name}_ChildCamera_{child_count}");
+                        let eid = self.scene.spawn_entity(&name, tr, Some(root_eid));
+                        self.entity_primitives.insert(eid, SavedPrimitiveKind::SceneEntity);
+                        self.scene.attach_scene_camera(eid, SceneCameraData {
+                            target: format!("{}_camera_{child_count}", root_name.to_ascii_lowercase().replace(' ', "_")),
+                            ..Default::default()
+                        });
+                        self.subscript_window.selected_child = Some(eid);
+                    }
                     PendingSpawnKind::Cube => {
                         let name = format!("{root_name}_ChildCube_{child_count}");
                         let eid = self.scene.spawn_entity(&name, tr, Some(root_eid));
@@ -8084,6 +8123,20 @@ impl VoodooEditorApp {
                 let entity = self.scene.spawn_entity(format!("SceneEntity_{index}"), transform, None);
                 self.entity_primitives.insert(entity, SavedPrimitiveKind::SceneEntity);
                 self.hierarchy.selected_entity = Some(entity);
+            }
+            PendingSpawnKind::CameraTarget => {
+                let index = self.scene.entities.len();
+                let name = format!("CameraTarget_{index}");
+                let target = format!("camera_target_{index}");
+                let transform = Transform::from_position(Vec3::ZERO);
+                let entity = self.scene.spawn_entity(&name, transform, None);
+                self.entity_primitives.insert(entity, SavedPrimitiveKind::SceneEntity);
+                self.scene.attach_scene_camera(entity, SceneCameraData {
+                    target,
+                    ..Default::default()
+                });
+                self.hierarchy.selected_entity = Some(entity);
+                self.project.status_message = format!("Created scene camera target '{name}'. Configure its transform and camera settings in the scene.");
             }
             PendingSpawnKind::PlanarWater => {
                 let eid = self.scene.spawn_water_plane(WaterPlaneData::default());
@@ -8928,6 +8981,9 @@ impl VoodooEditorApp {
             let eid = self.scene.spawn_entity(&se.name, se.transform, None);
             if let Some(meta) = self.scene.entities.get_mut(eid) {
                 meta.active = se.active;
+            }
+            if let Some(camera) = se.scene_camera.clone() {
+                self.scene.attach_scene_camera(eid, camera);
             }
             if first_entity.is_none() {
                 first_entity = Some(eid);
