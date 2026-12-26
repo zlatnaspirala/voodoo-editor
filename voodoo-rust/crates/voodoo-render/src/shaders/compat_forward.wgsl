@@ -32,6 +32,8 @@ struct CompatDrawUniforms {
 @group(0) @binding(3) var sprite_sampler: sampler;
 @group(0) @binding(4) var material_atlas_tex: texture_2d<f32>;
 @group(0) @binding(5) var material_sampler: sampler;
+@group(0) @binding(6) var video_texture: texture_2d<f32>;
+@group(0) @binding(7) var video_sampler: sampler;
 
 struct VsIn {
     @location(0) position: vec3<f32>,
@@ -80,7 +82,7 @@ fn mapped_normal(uv: vec2<f32>, world_normal: vec3<f32>, world_tangent: vec4<f32
     }
     var tangent_normal = textureSample(material_atlas_tex, material_sampler,
         material_uv(uv, inst.normal_uv)).xyz * 2.0 - 1.0;
-    if (inst.extra_texture_flags.w != 0u) {
+    if ((inst.extra_texture_flags.w & 1u) != 0u) {
         tangent_normal.y = -tangent_normal.y;
     }
     let n = normalize(world_normal);
@@ -178,6 +180,11 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         let texel = textureSample(material_atlas_tex, material_sampler,
             material_uv(material_coord, inst.base_color_uv));
         albedo *= srgb_to_linear(texel.rgb);
+    }
+    if ((inst.extra_texture_flags.w & 2u) != 0u) {
+        let video_uv = fract(in.uv * inst.uv_scale_offset.xy + inst.uv_scale_offset.zw);
+        let video_texel = textureSample(video_texture, video_sampler, video_uv);
+        albedo *= srgb_to_linear(video_texel.rgb);
     }
     var sprite_emissive = vec3<f32>(0.0);
 
