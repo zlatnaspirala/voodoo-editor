@@ -6419,12 +6419,15 @@ impl VoodooEditorApp {
                 }
 
                 if self.show_render_panel || self.show_assets_panel {
+                    // The right dock is a first-class resizable workspace area.
+                    // Keep a comfortable minimum, but do not hard-cap it at 420px:
+                    // wide displays and users who need more room for Assets/Render
+                    // controls must be able to drag the splitter substantially wider.
                     let remaining_width = ctx.available_rect().width().max(1.0);
-                    let right_min_width = (remaining_width * 0.18).min(220.0);
-                    let right_max_width =
-                        (remaining_width * 0.38).min(420.0).max(right_min_width);
+                    let right_min_width = 180.0_f32.min(remaining_width * 0.22);
+                    let right_max_width = (remaining_width * 0.58).max(right_min_width);
                     let right_default_width =
-                        (remaining_width * 0.28).clamp(right_min_width, right_max_width);
+                        (remaining_width * 0.30).clamp(right_min_width, right_max_width);
                     egui::SidePanel::right("right_inspector_panel")
                         .default_width(right_default_width)
                         .width_range(right_min_width..=right_max_width)
