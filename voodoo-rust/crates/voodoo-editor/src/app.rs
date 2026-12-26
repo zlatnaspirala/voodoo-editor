@@ -9184,10 +9184,27 @@ impl VoodooEditorApp {
                     .find(|instance| instance.entity == entity)
                     .map(|instance| instance.mesh);
                 if let Some(mesh) = mesh {
-                    if let Some(geometry) = self.mesh_buckets.get(&mesh) {
+                    if let Some(geometry) = self.mesh_buckets.get(&mesh).cloned() {
                         let world = self.scene.transforms.world(entity).unwrap_or(Mat4::IDENTITY);
-                        match self.soft_bodies.attach(entity, mesh, geometry, world, settings.clone()) {
-                            Ok(()) => { self.hierarchy.soft_body_settings.insert(entity, settings); }
+                        match self.soft_bodies.attach(
+                            &mut self.scene,
+                            &mut self.renderer,
+                            entity,
+                            mesh,
+                            &geometry,
+                            world,
+                            settings.clone(),
+                        ) {
+                            Ok(dynamic_mesh) => {
+                                self.mesh_buckets.insert(dynamic_mesh, geometry.clone());
+                                if let Some(points) = self.mesh_hull_points.get(&mesh).cloned() {
+                                    self.mesh_hull_points.insert(dynamic_mesh, points);
+                                }
+                                if let Some(reference) = self.mesh_asset_refs.get(&mesh).cloned() {
+                                    self.mesh_asset_refs.insert(dynamic_mesh, reference);
+                                }
+                                self.hierarchy.soft_body_settings.insert(entity, settings);
+                            }
                             Err(error) => log::warn!("[SoftBody] Could not restore '{}': {error}", saved_entity.name),
                         }
                     }
