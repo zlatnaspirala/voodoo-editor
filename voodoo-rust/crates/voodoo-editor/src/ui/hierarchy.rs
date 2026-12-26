@@ -23,6 +23,7 @@ fn compact_asset_label(path: &str) -> String {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PendingSpawnKind {
     SceneEntity,
+    CameraTarget,
     Cube,
     Sphere,
     PlanarWater,
