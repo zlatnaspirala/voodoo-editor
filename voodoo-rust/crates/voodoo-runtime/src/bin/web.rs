@@ -367,8 +367,15 @@ mod web {
                     renderer.set_material_camera_target(rhi, material, Some(target.clone()));
                 }
                 Some(_) => {
-                    renderer.set_material_video_enabled(rhi, material, true);
-                    video_materials.push((material, video_settings));
+                    let source_is_shared = video_materials.first()
+                        .map(|(_, existing)| existing.source == video_settings.source)
+                        .unwrap_or(true);
+                    if source_is_shared {
+                        renderer.set_material_video_enabled(rhi, material, true);
+                        video_materials.push((material, video_settings));
+                    } else {
+                        log::warn!("[RuntimeVideo] A second distinct source was skipped; this first renderer version supports one shared live video feed.");
+                    }
                 }
                 None => {}
             }
