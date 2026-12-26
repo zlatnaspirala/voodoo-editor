@@ -1694,8 +1694,12 @@ mod web {
                 let asset_json = serde_json::to_string(asset).ok()?;
                 format!("window.VoodooVideoBridge.startFile({id_json}, {asset_json}, {options_json}).catch(e => console.warn('Video source failed:', e));")
             }
-            voodoo_gltf::VideoMaterialSource::Webcam { .. } => {
-                format!("window.VoodooVideoBridge.queueWebcam({id_json}, {{}}, {options_json});")
+            voodoo_gltf::VideoMaterialSource::Webcam { device_id } => {
+                let constraints = device_id.as_ref().map(|device_id| {
+                    serde_json::json!({ "deviceId": { "exact": device_id } })
+                }).unwrap_or_else(|| serde_json::json!({}));
+                let constraints_json = serde_json::to_string(&constraints).ok()?;
+                format!("window.VoodooVideoBridge.queueWebcam({id_json}, {constraints_json}, {options_json});")
             }
             voodoo_gltf::VideoMaterialSource::CameraRenderTarget { .. } => {
                 log::warn!("[RuntimeVideo] Camera render-target sources become available with scene-camera rendering.");
