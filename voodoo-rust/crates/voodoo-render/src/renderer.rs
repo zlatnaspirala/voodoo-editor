@@ -655,6 +655,8 @@ impl VoodooRenderer {
     /// Release camera/effect targets before the RHI device is destroyed.
     pub fn clear_render_targets(&mut self, rhi: &mut dyn RhiDevice) {
         self.render_targets.clear(rhi);
+        self.camera_targets_by_name.clear();
+        self.camera_last_update.clear();
     }
 
     /// Upload the newest RGBA8 frame for the currently selected video material source.
@@ -684,6 +686,9 @@ impl VoodooRenderer {
     ) {
         let Some(material) = self.materials.get_mut(mat_id.0 as usize) else { return; };
         if let Some(target) = target.filter(|value| !value.trim().is_empty()) {
+            if self.camera_material_targets.values().any(|existing| existing != &target) {
+                log::warn!("[Render] Multiple distinct camera targets are assigned to materials; this first implementation binds one shared target per frame.");
+            }
             material.extra_texture_flags[3] |= 4;
             self.camera_material_targets.insert(mat_id, target);
         } else {
@@ -696,7 +701,7 @@ impl VoodooRenderer {
     }
 
     fn camera_material_texture_view(&self) -> TextureViewHandle {
-        self.camera_material_targets.values().next()
+        self.camera_material_targets.values().min()
             .and_then(|target| self.camera_render_target_view(target))
             .unwrap_or_else(|| self.video_texture.view())
     }
@@ -960,6 +965,22 @@ impl VoodooRenderer {
         let cameras: Vec<_> = scene.scene_cameras.iter()
             .map(|(entity, camera)| (entity, camera.clone()))
             .collect();
+        let live_targets: std::collections::HashSet<String> = cameras
+            .iter()
+            .map(|(_, camera)| camera.target.clone())
+            .filter(|target| !target.trim().is_empty())
+            .collect();
+        let stale_targets: Vec<String> = self.camera_targets_by_name.keys()
+            .filter(|target| !live_targets.contains(*target))
+            .cloned()
+            .collect();
+        for target in stale_targets {
+            if let Some(id) = self.camera_targets_by_name.remove(&target) {
+                self.render_targets.remove(rhi, id);
+            }
+            self.camera_last_update.remove(&target);
+        }
+
         let color_format = rhi.caps().surface_format;
 
         for (entity, camera_data) in cameras {
