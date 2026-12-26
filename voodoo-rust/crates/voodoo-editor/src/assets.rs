@@ -10,6 +10,7 @@ pub enum AssetKind {
     TerrainJson,
     Texture,
     Material,
+    VideoMaterial,
     AnimBvh,
     Font,
     Other,
@@ -24,6 +25,7 @@ impl AssetKind {
             Self::TerrainJson => "JSON",
             Self::Texture => "TEX",
             Self::Material => "MAT",
+            Self::VideoMaterial => "VIDEO",
             Self::AnimBvh => "BVH",
             Self::Font => "FONT",
             Self::Other => "FILE",
@@ -69,6 +71,9 @@ pub struct PbrMaterialDocument {
     pub name: String,
     #[serde(default)]
     pub textures: voodoo_gltf::PbrMaterialTextureSet,
+    /// Optional live video source settings; frames and GPU handles are runtime-only.
+    #[serde(default)]
+    pub video: Option<voodoo_gltf::VideoMaterialAsset>,
     #[serde(default = "default_factor")]
     pub metallic_factor: f32,
     #[serde(default = "default_factor")]
@@ -94,6 +99,7 @@ impl PbrMaterialDocument {
             type_name: "PBR".into(),
             name: name.into(),
             textures: Default::default(),
+            video: None,
             metallic_factor: 1.0,
             roughness_factor: 1.0,
             base_color_factor: [1.0; 4],
@@ -402,6 +408,34 @@ impl AssetRegistry {
         }
         let rel_path = format!("materials/{name}.material");
         let document = PbrMaterialDocument::new_pbr(name);
+        self.save_material_document(&rel_path, &document)?;
+        Ok(rel_path)
+    }
+
+    /// Create a reusable video material asset. The source can be selected later in the Inspector.
+    pub fn create_video_material(&mut self, base_name: &str) -> Result<String, String> {
+        let safe_name: String = base_name.trim().chars()
+            .map(|character| {
+                if character.is_ascii_alphanumeric() || character == '-' || character == '_' {
+                    character
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        let safe_name = if safe_name.is_empty() { "NewVideo".to_string() } else { safe_name };
+        let root = self.root_dir.as_ref()
+            .ok_or_else(|| "Assets folder is unavailable".to_string())?;
+        let dir = root.join("materials");
+        let mut name = safe_name.clone();
+        let mut suffix = 1usize;
+        while dir.join(format!("{name}.material")).exists() {
+            name = format!("{safe_name}{suffix}");
+            suffix += 1;
+        }
+        let rel_path = format!("materials/{name}.material");
+        let mut document = PbrMaterialDocument::new_pbr(name);
+        document.video = Some(voodoo_gltf::VideoMaterialAsset::default());
         self.save_material_document(&rel_path, &document)?;
         Ok(rel_path)
     }
