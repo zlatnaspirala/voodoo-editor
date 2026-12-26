@@ -686,11 +686,16 @@ impl VoodooRenderer {
     ) {
         let Some(material) = self.materials.get_mut(mat_id.0 as usize) else { return; };
         if let Some(target) = target.filter(|value| !value.trim().is_empty()) {
-            if self.camera_material_targets.values().any(|existing| existing != &target) {
-                log::warn!("[Render] Multiple distinct camera targets are assigned to materials; this first implementation binds one shared target per frame.");
+            let conflict = self.camera_material_targets.iter()
+                .any(|(other_id, existing)| *other_id != mat_id && existing != &target);
+            if conflict {
+                log::warn!("[Render] Only one shared camera render target can be sampled by materials in this renderer pass; ignoring the additional target '{target}'.");
+                material.extra_texture_flags[3] &= !4;
+                self.camera_material_targets.remove(&mat_id);
+            } else {
+                material.extra_texture_flags[3] |= 4;
+                self.camera_material_targets.insert(mat_id, target);
             }
-            material.extra_texture_flags[3] |= 4;
-            self.camera_material_targets.insert(mat_id, target);
         } else {
             material.extra_texture_flags[3] &= !4;
             self.camera_material_targets.remove(&mat_id);
