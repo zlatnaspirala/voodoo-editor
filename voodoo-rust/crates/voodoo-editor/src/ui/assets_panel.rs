@@ -1069,13 +1069,11 @@ impl AssetsPanelState {
                                         );
                                     }
                                     let is_bundled = assets.is_bundled_asset(&preview.rel_path);
-                                    if preview.kind == AssetKind::Material
-                                        && ui.add_enabled(!is_bundled, egui::Button::new("Rename")).clicked()
-                                    {
+                                    if ui.add_enabled(!is_bundled, egui::Button::new("Rename")).clicked() {
                                         self.rename_name = Path::new(&preview.rel_path)
                                             .file_stem()
                                             .and_then(|stem| stem.to_str())
-                                            .unwrap_or("Material")
+                                            .unwrap_or("Asset")
                                             .to_string();
                                         request_rename = Some(preview.rel_path.clone());
                                     }
@@ -1106,7 +1104,7 @@ impl AssetsPanelState {
                     let mut open = true;
                     let mut confirm_rename = false;
                     let mut cancel_rename = false;
-                    egui::Window::new("Rename material asset")
+                    egui::Window::new("Rename asset")
                         .collapsible(false)
                         .resizable(false)
                         .open(&mut open)
@@ -1115,7 +1113,9 @@ impl AssetsPanelState {
                             ui.horizontal(|ui| {
                                 ui.label("Name:");
                                 ui.add(egui::TextEdit::singleline(&mut self.rename_name).desired_width(190.0));
-                                ui.label(".material");
+                                if let Some(extension) = Path::new(&path).extension().and_then(|ext| ext.to_str()) {
+                                    ui.label(format!(".{extension}"));
+                                }
                             });
                             ui.horizontal(|ui| {
                                 if ui.button("Rename").clicked() {
@@ -1127,11 +1127,11 @@ impl AssetsPanelState {
                             });
                         });
                     if confirm_rename {
-                        match assets.rename_material_asset(&path, &self.rename_name) {
+                        match assets.rename_asset(&path, &self.rename_name) {
                             Ok(new_path) => {
                                 self.selected_rel_path = Some(new_path.clone());
                                 self.cached = None;
-                                self.status_message = Some(format!("Renamed material to {new_path}"));
+                                self.status_message = Some(format!("Renamed asset to {new_path}"));
                             }
                             Err(error) => self.status_message = Some(error),
                         }
