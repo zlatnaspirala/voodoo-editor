@@ -61,6 +61,7 @@ pub struct CompatForwardPass {
     material_sampler: SamplerHandle,
     bound_atlas: Option<TextureViewHandle>,
     bound_material_atlas: Option<TextureViewHandle>,
+    bound_video_texture: Option<TextureViewHandle>,
     slot_bgs: Vec<BindGroupHandle>,
     draw_uniforms_scratch: Vec<CompatDrawUniforms>,
     cmds_scratch: Vec<CompatDrawCmd>,
@@ -105,6 +106,19 @@ impl CompatForwardPass {
                 },
                 BindGroupLayoutEntry {
                     binding: 5,
+                    visibility: ShaderStages::FRAGMENT,
+                    kind: BindingKind::Sampler { comparison: false },
+                },
+                BindGroupLayoutEntry {
+                    binding: 6,
+                    visibility: ShaderStages::FRAGMENT,
+                    kind: BindingKind::SampledTexture {
+                        dimension: TextureDimension::D2,
+                        filterable: true,
+                    },
+                },
+                BindGroupLayoutEntry {
+                    binding: 7,
                     visibility: ShaderStages::FRAGMENT,
                     kind: BindingKind::Sampler { comparison: false },
                 },
@@ -208,6 +222,7 @@ impl CompatForwardPass {
             material_sampler,
             bound_atlas: None,
             bound_material_atlas: None,
+            bound_video_texture: None,
             slot_bgs: Vec::new(),
             draw_uniforms_scratch: Vec::with_capacity(64),
             cmds_scratch: Vec::with_capacity(64),
@@ -219,16 +234,19 @@ impl CompatForwardPass {
         rhi: &mut dyn RhiDevice,
         sprite_atlas_view: TextureViewHandle,
         material_atlas_view: TextureViewHandle,
+        video_texture_view: TextureViewHandle,
         needed_slots: usize,
     ) {
         if self.bound_atlas != Some(sprite_atlas_view)
             || self.bound_material_atlas != Some(material_atlas_view)
+            || self.bound_video_texture != Some(video_texture_view)
         {
             for bg in self.slot_bgs.drain(..) {
                 rhi.destroy_bind_group(bg);
             }
             self.bound_atlas = Some(sprite_atlas_view);
             self.bound_material_atlas = Some(material_atlas_view);
+            self.bound_video_texture = Some(video_texture_view);
         }
         let slot_stride = std::mem::size_of::<CompatDrawUniforms>() as u64;
         while self.slot_bgs.len() < needed_slots {
@@ -269,6 +287,14 @@ impl CompatForwardPass {
                         binding: 5,
                         resource: BindingResource::Sampler(self.material_sampler),
                     },
+                    BindGroupEntry {
+                        binding: 6,
+                        resource: BindingResource::TextureView(video_texture_view),
+                    },
+                    BindGroupEntry {
+                        binding: 7,
+                        resource: BindingResource::Sampler(self.material_sampler),
+                    },
                 ],
             );
             self.slot_bgs.push(bg);
@@ -285,6 +311,7 @@ impl CompatForwardPass {
         materials: &[GpuMaterial],
         sprite_atlas_view: TextureViewHandle,
         material_atlas_view: TextureViewHandle,
+        video_texture_view: TextureViewHandle,
         surface_view: TextureViewHandle,
         depth_view: TextureViewHandle,
         exposure: f32,
@@ -439,7 +466,7 @@ impl CompatForwardPass {
             rhi.write_buffer(self.draws_buf, 0, cast_slice(&self.draw_uniforms_scratch));
         }
         let cmd_count = self.cmds_scratch.len();
-        self.ensure_slot_bind_groups(rhi, sprite_atlas_view, material_atlas_view, cmd_count);
+        self.ensure_slot_bind_groups(rhi, sprite_atlas_view, material_atlas_view, video_texture_view, cmd_count);
 
         let color_attachments = [ColorAttachment {
             view: surface_view,
