@@ -1766,7 +1766,9 @@ mod web {
             }
             state.video_frame_pixels.resize(required, 0);
         }
-        if required > state.video_frame_pixels.len() {
+        copy_video_frame_to_wasm(state, &source_id);
+        let required = state.video_frame_header[4] as usize;
+        if required == 0 || required > state.video_frame_pixels.len() {
             return;
         }
         let width = state.video_frame_header[0];
