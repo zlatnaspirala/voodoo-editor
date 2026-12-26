@@ -440,10 +440,13 @@ pub fn paint_asset_icon(
 }
 
 fn compact_asset_folder_label(path: &str) -> String {
-    const MAX_CHARS: usize = 22;
-    let mut chars = path.chars();
-    let shortened: String = chars.by_ref().take(MAX_CHARS).collect();
-    if chars.next().is_some() { format!("{shortened}…") } else { shortened }
+    const MAX_CHARS: usize = 30;
+    let chars: Vec<char> = path.chars().collect();
+    if chars.len() <= MAX_CHARS {
+        return path.to_owned();
+    }
+    let tail: String = chars[chars.len() - (MAX_CHARS - 2)..].iter().collect();
+    format!("…/{tail}")
 }
 
 #[derive(Default)]
@@ -737,15 +740,17 @@ impl AssetsPanelState {
                         .width(180.0)
                         .selected_text(compact_asset_folder_label(display_folder))
                         .show_ui(ui, |ui| {
-                            ui.set_width(230.0);
-                            ui.set_max_width(230.0);
-                            if ui.selectable_label(self.subfolder_filter.is_empty(), "All Subfolders").clicked() {
+                            let popup_width = ui.available_width().max(230.0);
+                            ui.set_min_width(popup_width);
+                            ui.set_max_width(popup_width);
+                            if ui.add_sized([ui.available_width(), 22.0], egui::SelectableLabel::new(self.subfolder_filter.is_empty(), "All Subfolders")).clicked() {
                                 self.subfolder_filter.clear();
                             }
                             for &folder_index in &self.folder_index_scratch {
                                 let folder = assets.entries[folder_index].folder();
                                 let is_sel = self.subfolder_filter == folder;
-                                if ui.add_sized([218.0, 22.0], egui::SelectableLabel::new(is_sel, compact_asset_folder_label(folder))).on_hover_text(folder).clicked() {
+                                let row_width = ui.available_width();
+                                if ui.add_sized([row_width, 22.0], egui::SelectableLabel::new(is_sel, compact_asset_folder_label(folder))).on_hover_text(folder).clicked() {
                                     self.subfolder_filter.clear();
                                     self.subfolder_filter.push_str(folder);
                                 }
