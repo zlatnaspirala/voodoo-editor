@@ -312,6 +312,7 @@ mod web {
         inline: Option<&SavedMaterial>,
         material_asset: Option<&str>,
         material_textures: &mut HashMap<voodoo_core::MaterialId, PbrMaterialTextureSet>,
+        video_materials: &mut Vec<(voodoo_core::MaterialId, voodoo_gltf::VideoMaterialAsset)>,
     ) -> voodoo_core::MaterialId {
         let document = material_asset.and_then(load_runtime_material_document);
         let (material_name, base_color, metallic, roughness, emissive, textures, video) =
@@ -360,8 +361,9 @@ mod web {
             },
         );
         material_textures.insert(material, textures);
-        if video.is_some() {
+        if let Some(video_settings) = video {
             renderer.set_material_video_enabled(rhi, material, true);
+            video_materials.push((material, video_settings));
         }
         material
     }
@@ -443,7 +445,7 @@ mod web {
     fn load_project(
         rhi: &mut dyn RhiDevice,
         renderer: &mut VoodooRenderer,
-    ) -> Result<(Scene, u8, CompiledProgram, HashMap<EntityId, CompiledProgram>, PhysicsWorld, SoftBodyRuntimeSystem, OrbitCameraController, Vec<RuntimeAnimation>, Vec<SavedCinematicPath>, Vec<(u32, u32, f32)>, Vec<(EntityId, String, serde_json::Value)>), String> {
+    ) -> Result<(Scene, u8, CompiledProgram, HashMap<EntityId, CompiledProgram>, PhysicsWorld, SoftBodyRuntimeSystem, OrbitCameraController, Vec<RuntimeAnimation>, Vec<SavedCinematicPath>, Vec<(u32, u32, f32)>, Vec<(EntityId, String, serde_json::Value)>, Vec<(voodoo_core::MaterialId, voodoo_gltf::VideoMaterialAsset)>), String> {
         let json = std::fs::read_to_string(PROJECT_PATH)
             .map_err(|error| format!("Could not read packaged project {PROJECT_PATH}: {error}"))?;
         let doc = SavedProjectFile::from_json(&json)?;
@@ -478,6 +480,7 @@ mod web {
         let mut asset_geometry_indices = HashSet::new();
         let mut uploaded_meshes = HashMap::new();
         let mut material_textures = HashMap::new();
+        let mut video_materials = Vec::new();
         let mut entities_by_name = HashMap::new();
         let mut saved_entity_ids = Vec::with_capacity(doc.entities.len());
         let mut entity_sub_scripts = HashMap::new();
@@ -551,6 +554,7 @@ mod web {
                     material_data,
                     material_asset,
                     &mut material_textures,
+                    &mut video_materials,
                 );
                 scene.attach_mesh(entity, mesh, material, bucket.bounds);
                 if let Some(instance) = scene.instances.last_mut() {
@@ -591,6 +595,7 @@ mod web {
                         material_data,
                         material_asset,
                         &mut material_textures,
+                        &mut video_materials,
                     );
                     scene.attach_mesh(entity, mesh, material, bucket.bounds);
                 }
@@ -743,7 +748,7 @@ mod web {
             })
             .collect();
         log::info!("[RuntimeNet] Restored {} entity replication configuration(s)", network_settings.len());
-        Ok((scene, doc.camera_mode, script, entity_sub_scripts, physics, soft_bodies, orbit, runtime_animations, cinematic_paths, network_settings, worker_bodies))
+        Ok((scene, doc.camera_mode, script, entity_sub_scripts, physics, soft_bodies, orbit, runtime_animations, cinematic_paths, network_settings, worker_bodies, video_materials))
     }
 
     struct RuntimeScriptHost<'a> {
@@ -1638,6 +1643,10 @@ mod web {
         fps_grounded: bool,
         fps_character_controller: bool,
         fps_bob_phase: f32,
+        video_source_id: Option<String>,
+        video_frame_header: [u32; 5],
+        video_frame_pixels: Vec<u8>,
+        video_sequence: u64,
     }
 
     /// # Safety
@@ -2183,7 +2192,7 @@ mod web {
             EmdawnRhiDevice::new("#canvas", 1280, 720).expect("initialize Voodoo Emscripten RHI");
         let (width, height) = rhi.surface_size();
         let mut renderer = VoodooRenderer::new(&mut rhi);
-        let (scene, camera_mode, script, entity_sub_scripts, mut physics, soft_bodies, orbit, animations, cinematic_paths, network_settings, worker_bodies) = match load_project(&mut rhi, &mut renderer) {
+        let (scene, camera_mode, script, entity_sub_scripts, mut physics, soft_bodies, orbit, animations, cinematic_paths, network_settings, worker_bodies, video_materials) = match load_project(&mut rhi, &mut renderer) {
             Ok(project) => project,
             Err(error) => {
                 panic!("Voodoo Runtime project startup failed: {error}");
@@ -2288,6 +2297,10 @@ mod web {
             fps_grounded: true,
             fps_character_controller,
             fps_bob_phase: 0.0,
+            video_source_id: None,
+            video_frame_header: [0; 5],
+            video_frame_pixels: vec![0; 4],
+            video_sequence: 0,
         });
         let state_ptr = Box::into_raw(boxed) as *mut c_void;
         register_runtime_input(state_ptr);
