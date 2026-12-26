@@ -34,6 +34,8 @@ struct CompatDrawUniforms {
 @group(0) @binding(5) var material_sampler: sampler;
 @group(0) @binding(6) var video_texture: texture_2d<f32>;
 @group(0) @binding(7) var video_sampler: sampler;
+@group(0) @binding(8) var camera_target_texture: texture_2d<f32>;
+@group(0) @binding(9) var camera_target_sampler: sampler;
 
 struct VsIn {
     @location(0) position: vec3<f32>,
@@ -185,6 +187,11 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         let video_uv = fract(in.uv * inst.uv_scale_offset.xy + inst.uv_scale_offset.zw);
         let video_texel = textureSample(video_texture, video_sampler, video_uv);
         albedo *= srgb_to_linear(video_texel.rgb);
+    }
+    if ((inst.extra_texture_flags.w & 4u) != 0u) {
+        let camera_uv = fract(in.uv * inst.uv_scale_offset.xy + inst.uv_scale_offset.zw);
+        let camera_texel = textureSample(camera_target_texture, camera_target_sampler, camera_uv);
+        albedo *= camera_texel.rgb;
     }
     var sprite_emissive = vec3<f32>(0.0);
 
