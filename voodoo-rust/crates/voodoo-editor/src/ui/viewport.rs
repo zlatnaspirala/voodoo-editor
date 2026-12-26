@@ -22,7 +22,7 @@ pub fn draw_render_controls(
 
     ui.add(egui::Slider::new(&mut settings.pcss_softness, 0.2..=4.0).text("PCSS Penumbra"));
 
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.label("Geometry Cull:");
         ui.selectable_value(&mut settings.cull_mode, CullModeKind::LodBuckets, "LOD0..3");
         ui.selectable_value(&mut settings.cull_mode, CullModeKind::Meshlet64, "Meshlet64");
