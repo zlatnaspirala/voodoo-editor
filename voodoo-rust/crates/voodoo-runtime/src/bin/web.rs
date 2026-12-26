@@ -1656,8 +1656,97 @@ mod web {
         unsafe { &mut *(arg as *mut RuntimeState) }
     }
 
+    fn start_video_materials(
+        materials: &[(voodoo_core::MaterialId, voodoo_gltf::VideoMaterialAsset)],
+    ) -> Option<String> {
+        let mut selected: Option<&voodoo_gltf::VideoMaterialAsset> = None;
+        for (_, settings) in materials {
+            let Some(source) = settings.source.as_ref() else { continue; };
+            if let Some(first) = selected.and_then(|settings| settings.source.as_ref()) {
+                if first != source {
+                    log::warn!("[RuntimeVideo] This renderer currently shares one live video feed; additional distinct sources are deferred.");
+                    continue;
+                }
+            }
+            selected = Some(settings);
+        }
+        let settings = selected?;
+        if !settings.autoplay {
+            return None;
+        }
+        let source_id = "runtime-video-0";
+        let id_json = serde_json::to_string(source_id).ok()?;
+        let options = serde_json::json!({
+            "loop": settings.looping,
+            "muted": settings.muted,
+        });
+        let options_json = serde_json::to_string(&options).ok()?;
+        let script = match settings.source.as_ref()? {
+            voodoo_gltf::VideoMaterialSource::File { asset } => {
+                let asset_json = serde_json::to_string(asset).ok()?;
+                format!("window.VoodooVideoBridge.startFile({id_json}, {asset_json}, {options_json}).catch(e => console.warn('Video source failed:', e));")
+            }
+            voodoo_gltf::VideoMaterialSource::Webcam { .. } => {
+                format!("window.VoodooVideoBridge.queueWebcam({id_json}, {{}}, {options_json});")
+            }
+            voodoo_gltf::VideoMaterialSource::CameraRenderTarget { .. } => {
+                log::warn!("[RuntimeVideo] Camera render-target sources become available with scene-camera rendering.");
+                return None;
+            }
+        };
+        if let Ok(script) = CString::new(script) {
+            unsafe { emscripten_run_script(script.as_ptr()); }
+            Some(source_id.to_string())
+        } else {
+            None
+        }
+    }
+
+    fn copy_video_frame_to_wasm(state: &mut RuntimeState, source_id: &str) {
+        let header_ptr = state.video_frame_header.as_mut_ptr() as usize;
+        let pixels_ptr = state.video_frame_pixels.as_mut_ptr() as usize;
+        let capacity = state.video_frame_pixels.len();
+        state.video_frame_header = [0; 5];
+        let id_json = match serde_json::to_string(source_id) {
+            Ok(value) => value,
+            Err(_) => return,
+        };
+        let script = format!(
+            "window.VoodooVideoBridge.copyFrameToWasm({id_json}, {header_ptr}, {pixels_ptr}, {capacity});"
+        );
+        let Ok(script) = CString::new(script) else { return; };
+        unsafe { emscripten_run_script(script.as_ptr()); }
+    }
+
+    fn poll_video_frame(state: &mut RuntimeState) {
+        let Some(source_id) = state.video_source_id.clone() else { return; };
+        copy_video_frame_to_wasm(state, &source_id);
+        let required = state.video_frame_header[4] as usize;
+        if required == 0 {
+            return;
+        }
+        if required > state.video_frame_pixels.len() {
+            state.video_frame_pixels.resize(required, 0);
+            copy_video_frame_to_wasm(state, &source_id);
+        }
+        let width = state.video_frame_header[0];
+        let height = state.video_frame_header[1];
+        let sequence = ((state.video_frame_header[3] as u64) << 32)
+            | state.video_frame_header[2] as u64;
+        let byte_len = width as usize * height as usize * 4;
+        if width == 0 || height == 0 || byte_len > state.video_frame_pixels.len()
+            || sequence <= state.video_sequence
+        {
+            return;
+        }
+        let pixels = &state.video_frame_pixels[..byte_len];
+        if state.renderer.upload_video_frame(&mut state.rhi, width, height, sequence, pixels) {
+            state.video_sequence = sequence;
+        }
+    }
+
     extern "C" fn frame(arg: *mut c_void) {
-;
+        let state = unsafe { state_from_arg(arg) };
         let now = unsafe { emscripten_get_now() };
         let dt = (((now - state.last_ms) * 0.001) as f32).clamp(0.001, 0.1);
         state.last_ms = now;
@@ -1674,6 +1763,7 @@ mod web {
 
         state.scene.time_sec += dt;
         state.scene.camera.aspect = width as f32 / height as f32;
+        poll_video_frame(state);
 
         let mut incoming_net = Vec::new();
         let mut has_net_events = false;
@@ -2198,6 +2288,7 @@ mod web {
                 panic!("Voodoo Runtime project startup failed: {error}");
             }
         };
+        let video_source_id = start_video_materials(&video_materials);
         let forward = scene.camera.forward.normalize_or_zero();
         let fps_feet = scene.camera.position - Vec3::Y * 1.72;
         // Match the native runtime: FPS movement must be resolved by the physics
@@ -2297,7 +2388,7 @@ mod web {
             fps_grounded: true,
             fps_character_controller,
             fps_bob_phase: 0.0,
-            video_source_id: None,
+            video_source_id,
             video_frame_header: [0; 5],
             video_frame_pixels: vec![0; 4],
             video_sequence: 0,
