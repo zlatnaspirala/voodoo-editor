@@ -5259,7 +5259,7 @@ impl VoodooEditorApp {
                     ui.disable();
                 }
                 ui.horizontal_wrapped(|ui| {
-                    ui.strong("VOODOO RUST");
+                    ui.strong("VOODOO");
                     ui.separator();
 
                     ui.menu_button("File", |ui| {
