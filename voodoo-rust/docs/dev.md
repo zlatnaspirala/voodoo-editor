@@ -166,52 +166,46 @@ Rules:
 
 ## Active task card: Video Material + VM/editor video assets
 
-**Status:** scoped; implementation in progress. The video source registry, browser bridge, and reusable GPU texture foundation exist on `dev`; renderer material binding, asset authoring, VM nodes, and end-to-end validation are not complete.
-
-**Problem and baseline:** the engine has static PBR material textures through a shared atlas, but no material can sample a live video source. Browser media is not yet connected end-to-end to the Rust runtime or renderer. Preserve existing static PBR materials, Web runtime, physics, and networking.
-
-**Scope:** shared runtime video-source lifecycle; browser provider bridge; reusable GPU frame upload; renderer/material integration; serializable Video Material asset; VM nodes for source lifecycle/material assignment; Editor Assets pane support; runtime loading; tests. No scene-camera render targets in this milestone. Do not add editor dependencies to runtime.
+**Status:** partial implementation on `dev`. Browser file/webcam frame transfer, persistent GPU video texture, WebGPU/WebGL2 PBR sampling, serializable material settings, Assets-panel creation/editing, and runtime loading are connected. VM lifecycle nodes, multiple independent live feeds, native media decoding, full automated tests, and browser verification remain outstanding.
 
 **Architecture decisions:**
-- Video Material is a first-class project asset with a stable source reference and playback/source settings; do not encode live source IDs as fake filesystem texture paths.
-- A video source may feed multiple materials/meshes. Consumers must not share a destructive frame-consumption cursor.
-- Keep GPU allocations and sampling bindings stable during frame updates. Recreate texture storage only when dimensions change; do not rebuild bind groups per frame.
-- Browser permission requests occur only from an explicit user action. Stop tracks and release DOM/GPU resources when a source is stopped or removed.
-- Keep ordinary image/PBR maps working and provide a safe fallback when video is unavailable or permission is denied.
+- Video source settings are serializable in the material asset; decoder objects, frame buffers, and GPU textures remain transient.
+- The browser bridge owns HTML media objects/tracks; Rust runtime owns material/source configuration and uploads frame data to the renderer.
+- Browser webcam permission is requested only after a user gesture. Packaged video files are read by Rust from `/assets` and copied into a browser Blob; do not rely on exposing Emscripten's internal `FS` global to an external script.
+- WebGPU and WebGL2 use dedicated persistent video texture bindings. Frame updates reuse the allocation while dimensions remain unchanged; compatibility bind groups are invalidated only when the texture view changes.
+- The first implementation intentionally supports one shared live video feed and one shared camera-target output per renderer pass. Distinct extra sources/targets are skipped or warned about, not silently routed to the wrong material.
+- Native file/webcam decoding is not implemented yet. Camera render-target materials are supported through the renderer's separate camera-target binding.
+- Do not add editor dependencies to runtime. Keep large frame data and framebuffer contents out of project JSON.
 
-**Hypothesis:** the existing renderer's shared material atlas and texture-region upload API may support dynamic video regions without per-frame bind-group recreation. Verify backend support (especially Emscripten/WebGL2) before committing to that design; otherwise add a dedicated persistent video binding path shared by the render passes. Do not assume the current `VideoTexture` API compiles until verified against the actual RHI interfaces.
-
-**Implementation steps:**
-1. Verify and test the current RHI texture API and VideoTexture foundation; fix source fan-out so every consumer can observe the latest frame independently.
-2. Select and implement a renderer integration that works on WebGPU and WebGL2 and preserves stable bind groups. Add a Video Material data model and mesh-slot assignment.
-3. Connect the browser bridge to runtime source lifecycle and frame uploads, with explicit permission/error/stop handling.
-4. Add VM nodes for creating/starting/stopping/selecting video sources and assigning Video Materials to entities/mesh slots.
-5. Add Video Material asset creation/editing/import/reference support in the Editor Assets pane and project save/load.
-6. Add automated lifecycle/material/serialization tests and run available native + Web build checks; provide a browser test checklist for webcam permission, playback, multiple consumers, resize, stop/release, and static-material regression.
+**Implementation steps still open:**
+1. Add VM nodes for selecting, starting, stopping, and observing video sources; wire permission/error/status events.
+2. Add independent GPU texture slots/array or another stable binding scheme for multiple simultaneous video sources.
+3. Finish Editor asset source validation and project assignment workflows; add Scene Camera component authoring and serialization in the Editor.
+4. Add native media provider support if a supported decoder/backend is selected.
+5. Add lifecycle, frame validation, material serialization, camera-target, and feedback-loop tests; run native/Web builds and browser checks.
 
 **Acceptance checks:**
-- A Video Material asset can be created, saved, reloaded, and assigned to a mesh slot.
-- A VM graph can start/stop its source and assign/select the material without editor-only runtime dependencies.
-- A browser webcam stream appears on the assigned mesh after explicit permission.
-- Two or more meshes/material consumers can sample the same source without starving each other.
-- Frame updates reuse GPU resources and do not recreate render bind groups each frame.
-- Permission denied, unsupported browser, stopped source, and source removal fail gracefully and release tracks/resources.
-- Static PBR texture maps and existing material factors remain unchanged.
+- A Video Material asset can be created, edited, saved, reloaded, and assigned to a mesh slot.
+- Browser file playback and webcam playback (after explicit permission) reach both WebGPU PBR and WebGL2 compatibility materials.
+- Repeated frame uploads reuse GPU storage; resize recreates storage safely and updates compatibility bindings.
+- Permission denied, unsupported browser, stopped source, and source removal fail gracefully and release media tracks/object URLs.
+- Multiple materials sharing the same source display the same feed. Multiple distinct feeds remain explicitly unsupported until per-source GPU bindings are added.
+- Camera targets render before the main view and can be sampled by a material without sampling the active render attachment.
+- Static PBR texture maps, material factors, physics, networking, and runtime/editor dependency boundaries remain unchanged.
 
-**Regression checks:** WebGPU and WebGL2 runtime startup; static PBR atlas; editor material workflow; physics and networking; project save/load; runtime package dependency boundary. Record compiled, automated-test, and user-verified states separately.
+**Result:** implementation commits include renderer video sampling, runtime WASM frame transfer, Video Material asset/UI support, renderer-owned camera targets, scene-camera offscreen rendering, and camera-target material sampling. The latest code has not been Cargo-build or browser-test verified; do not mark this task complete until those checks run.
 
-**Result:** initial foundations are present in earlier commits `aae2fc3` and `037201d`. No renderer integration, VM/editor asset implementation, full build, or end-to-end webcam test is claimed complete yet.
 
 
 ## Camera render targets, mirrors, and portals
 
-The feature roadmap and architecture rules are documented in `docs/camera-render-targets-mirrors-portals.md`. Delivery order:
-1. Finish Video Material (current active work).
-2. Add a reusable renderer-owned render-target resource.
-3. Add scene cameras that render into targets and expose target output as a material texture.
+The feature roadmap and architecture rules are documented in `docs/camera-render-targets-mirrors-portals.md`. The reusable render-target manager, entity-attached scene-camera runtime pass, and first camera-target material binding are now implemented as foundations. Remaining delivery order:
+1. Finish Video Material VM nodes, multi-source support, tests, and build/browser verification.
+2. Complete Editor Scene Camera authoring and save/load integration.
+3. Add a richer camera render path using selected existing renderer passes (shadows/SSR/post-processing) where backend support permits.
 4. Implement mirrors/planar reflections using reflected camera transforms.
 5. Implement paired portals with virtual camera views and player traversal.
-6. Add VM nodes and editor inspector/asset support.
+6. Add VM nodes and editor inspector/asset support for camera targets, mirrors, and portals.
 7. Run automated transform/lifecycle tests and native + WebGPU/WebGL2 manual verification.
 
 Portal traversal must map position, orientation, and velocity through the paired portal transforms, detect a true front-to-back aperture crossing, and include cooldown/exit-plane offset to prevent jitter. Start with one portal-render recursion level. Framebuffers stay GPU-only; project data stores configuration and references only.
