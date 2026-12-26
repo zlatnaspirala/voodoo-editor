@@ -1008,7 +1008,10 @@ impl VoodooRenderer {
         let color_format = rhi.caps().surface_format;
 
         for (entity, camera_data) in cameras {
-            if !camera_data.enabled || camera_data.target.trim().is_empty() {
+            if !camera_data.enabled
+                || !scene.entities.get(entity).is_some_and(|meta| meta.active)
+                || camera_data.target.trim().is_empty()
+            {
                 continue;
             }
             let width = camera_data.width.max(1);
