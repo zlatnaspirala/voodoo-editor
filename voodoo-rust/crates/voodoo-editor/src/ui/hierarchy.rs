@@ -712,11 +712,12 @@ impl HierarchyUiState {
                 }
                 ui.horizontal(|ui| {
                     ui.label("Update:");
-                    let mut update_mode = match camera.update_mode {
+                    let current_update_mode = match &camera.update_mode {
                         CameraUpdateMode::EveryFrame => 0,
                         CameraUpdateMode::Interval { .. } => 1,
                         CameraUpdateMode::Manual => 2,
                     };
+                    let mut update_mode = current_update_mode;
                     egui::ComboBox::from_id_salt(("scene_camera_update_mode", eid))
                         .selected_text(match update_mode {
                             1 => "Interval",
@@ -728,11 +729,7 @@ impl HierarchyUiState {
                             ui.selectable_value(&mut update_mode, 1, "Interval");
                             ui.selectable_value(&mut update_mode, 2, "Manual");
                         });
-                    if update_mode != match camera.update_mode {
-                        CameraUpdateMode::EveryFrame => 0,
-                        CameraUpdateMode::Interval { .. } => 1,
-                        CameraUpdateMode::Manual => 2,
-                    } {
+                    if update_mode != current_update_mode {
                         camera.update_mode = match update_mode {
                             1 => CameraUpdateMode::Interval { seconds: 0.25 },
                             2 => CameraUpdateMode::Manual,
