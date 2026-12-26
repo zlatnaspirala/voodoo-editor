@@ -36,6 +36,7 @@ impl VideoTexture {
             array_layer_count: 1,
             dimension: TextureDimension::D2,
         });
+        rhi.write_texture_2d(texture, 0, 0, width, height, width * 4, &vec![0; width as usize * height as usize * 4]);
         Self { texture, view, width, height, sequence: 0 }
     }
 
