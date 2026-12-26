@@ -314,7 +314,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     // can vary between neighboring fragments, so implicit-derivative sampling is invalid.
     let base_dx = dpdx(base_uv);
     let base_dy = dpdy(base_uv);
-    let video_uv = fract(in.uv * mat.uv_scale_offset.xy + mat.uv_scale_offset.zw);
+    let video_uv = fract(material_coord * mat.uv_scale_offset.xy + mat.uv_scale_offset.zw);
     let video_dx = dpdx(video_uv);
     let video_dy = dpdy(video_uv);
     let orm_dx = dpdx(orm_uv);
