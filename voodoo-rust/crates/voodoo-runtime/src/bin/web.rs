@@ -1754,14 +1754,20 @@ mod web {
 
     fn poll_video_frame(state: &mut RuntimeState) {
         let Some(source_id) = state.video_source_id.clone() else { return; };
-        copy_video_frame_to_wasm(state, &source_id);
-        let required = state.video_frame_header[4] as usize;
-        if required == 0 {
-            return;
+        let mut required = 0usize;
+        for _ in 0..3 {
+            copy_video_frame_to_wasm(state, &source_id);
+            required = state.video_frame_header[4] as usize;
+            if required == 0 {
+                return;
+            }
+            if required <= state.video_frame_pixels.len() {
+                break;
+            }
+            state.video_frame_pixels.resize(required, 0);
         }
         if required > state.video_frame_pixels.len() {
-            state.video_frame_pixels.resize(required, 0);
-            copy_video_frame_to_wasm(state, &source_id);
+            return;
         }
         let width = state.video_frame_header[0];
         let height = state.video_frame_header[1];
