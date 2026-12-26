@@ -6460,7 +6460,11 @@ impl VoodooEditorApp {
                                 .auto_shrink([false, false])
                                 .show(ui, |ui| {
                                     let content_width = ui.available_width().max(1.0);
+                                    // Constrain the content UI to the actual dock viewport.
+                                    // A min-width alone lets long controls expand the scroll
+                                    // content beyond the resized panel and paint outside it.
                                     ui.set_min_width(content_width);
+                                    ui.set_max_width(content_width);
 
                                     if self.show_render_panel {
                                         let before_render = (
