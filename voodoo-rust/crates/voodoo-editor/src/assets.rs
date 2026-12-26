@@ -395,7 +395,7 @@ impl AssetRegistry {
             })
             .collect();
         let safe_name = if safe_name.is_empty() { "NewPBR".to_string() } else { safe_name };
-        let root = self.root_dir.as_ref()
+        let root = self.root_dir.clone()
             .ok_or_else(|| "Assets folder is unavailable".to_string())?;
         let dir = root.join("materials");
         let mut name = safe_name.clone();
