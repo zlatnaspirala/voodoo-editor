@@ -10,7 +10,6 @@ pub enum AssetKind {
     TerrainJson,
     Texture,
     Material,
-    VideoMaterial,
     AnimBvh,
     Font,
     Other,
@@ -25,7 +24,6 @@ impl AssetKind {
             Self::TerrainJson => "JSON",
             Self::Texture => "TEX",
             Self::Material => "MAT",
-            Self::VideoMaterial => "VIDEO",
             Self::AnimBvh => "BVH",
             Self::Font => "FONT",
             Self::Other => "FILE",
@@ -642,6 +640,24 @@ mod material_asset_tests {
         assert_eq!(material.name, "Stone");
         assert_eq!(material.emissive_factor, [0.0; 3]);
         assert!(material.shader_graph.is_none());
+    }
+
+    #[test]
+    fn video_material_documents_round_trip_source_and_playback_settings() {
+        let mut material = PbrMaterialDocument::new_pbr("Screen");
+        material.video = Some(voodoo_gltf::VideoMaterialAsset {
+            source: Some(voodoo_gltf::VideoMaterialSource::Webcam { device_id: None }),
+            autoplay: false,
+            looping: true,
+            muted: true,
+            fit: voodoo_gltf::VideoMaterialFit::Contain,
+            uv_scale: [1.0, 1.0],
+            uv_offset: [0.0, 0.0],
+        });
+        let json = serde_json::to_string(&material).unwrap();
+        let decoded: PbrMaterialDocument = serde_json::from_str(&json).unwrap();
+        assert!(matches!(decoded.video.unwrap().source,
+            Some(voodoo_gltf::VideoMaterialSource::Webcam { device_id: None })));
     }
 
     #[test]
