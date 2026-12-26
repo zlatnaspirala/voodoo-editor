@@ -3872,6 +3872,8 @@ impl VoodooEditorApp {
     }
 
     fn despawn_entity_full(&mut self, eid: EntityId) {
+        // Restore the source mesh before cleaning per-mesh editor metadata.
+        self.soft_bodies.remove(eid, &mut self.scene);
         for instance in self.scene.instances.iter().filter(|instance| instance.entity == eid) {
             let material_id = instance.material;
             self.hierarchy.material_assets.remove(&(eid, material_id));
@@ -3895,7 +3897,6 @@ impl VoodooEditorApp {
         self.hierarchy_hidden_entities.remove(&eid);
         self.entity_physics_desc.remove(&eid);
         self.hierarchy.soft_body_settings.remove(&eid);
-        self.soft_bodies.remove(eid);
         self.entity_primitives.remove(&eid);
         self.entity_sub_scripts.remove(&eid);
         self.entity_compiled_sub_scripts.remove(&eid);
@@ -4336,31 +4337,41 @@ impl VoodooEditorApp {
 
     fn attach_soft_body_to_entity(&mut self, entity: EntityId, settings: SoftBodySettings) {
         self.scene.transforms.propagate();
-        let Some(mesh) = self.scene.instances.iter()
+        let Some(current_mesh) = self.scene.instances.iter()
             .find(|instance| instance.entity == entity)
             .map(|instance| instance.mesh)
         else {
             self.project.status_message = "XPBD requires a mesh entity.".into();
             return;
         };
-        let Some(geometry) = self.mesh_buckets.get(&mesh) else {
+        let mesh = self.soft_bodies.source_mesh(entity).unwrap_or(current_mesh);
+        let Some(geometry) = self.mesh_buckets.get(&mesh).cloned() else {
             self.project.status_message = "The selected mesh has no editable geometry data.".into();
             return;
         };
         let world = self.scene.transforms.world(entity).unwrap_or(Mat4::IDENTITY);
-        match self.soft_bodies.attach(entity, mesh, geometry, world, settings.clone()) {
-            Ok(()) => {
-                // XPBD deforms vertices beyond the source mesh's static bounds.
-                // Keep this instance visible to the renderer's instance-level culling.
-                if let Some(instance) = self.scene.instances.iter_mut()
-                    .find(|instance| instance.entity == entity)
-                {
-                    instance.local_bounds.radius = 1_000_000.0;
+        match self.soft_bodies.attach(
+            &mut self.scene,
+            &mut self.renderer,
+            entity,
+            mesh,
+            &geometry,
+            world,
+            settings.clone(),
+        ) {
+            Ok(dynamic_mesh) => {
+                // Keep editor-side geometry metadata aligned with the private GPU mesh.
+                self.mesh_buckets.insert(dynamic_mesh, geometry.clone());
+                if let Some(points) = self.mesh_hull_points.get(&mesh).cloned() {
+                    self.mesh_hull_points.insert(dynamic_mesh, points);
+                }
+                if let Some(reference) = self.mesh_asset_refs.get(&mesh).cloned() {
+                    self.mesh_asset_refs.insert(dynamic_mesh, reference);
                 }
                 self.hierarchy.soft_body_settings.insert(entity, settings);
                 self.project.dirty = true;
                 self.has_uncommitted_edit = true;
-                self.project.status_message = "XPBD component attached. Press Play to simulate.".into();
+                self.project.status_message = "XPBD component attached with an isolated mesh. Press Play to simulate.".into();
             }
             Err(error) => {
                 self.project.status_message = format!("Could not attach XPBD component: {error}");
@@ -6234,19 +6245,7 @@ impl VoodooEditorApp {
                                     }
                                     if let Some(entity) = self.hierarchy.pending_remove_soft_body.take() {
                                         self.hierarchy.soft_body_settings.remove(&entity);
-                                        self.soft_bodies.remove(entity);
-                                        if let Some(mesh) = self.scene.instances.iter()
-                                            .find(|instance| instance.entity == entity)
-                                            .map(|instance| instance.mesh)
-                                        {
-                                            if let Some(bounds) = self.mesh_buckets.get(&mesh).map(|geometry| geometry.bounds) {
-                                                if let Some(instance) = self.scene.instances.iter_mut()
-                                                    .find(|instance| instance.entity == entity)
-                                                {
-                                                    instance.local_bounds = bounds;
-                                                }
-                                            }
-                                        }
+                                        self.soft_bodies.remove(entity, &mut self.scene);
                                     }
 
                                     if let Some(asset_path) = self.hierarchy.pending_open_material_graph.take() {
