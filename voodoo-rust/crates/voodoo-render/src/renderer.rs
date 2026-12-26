@@ -438,6 +438,7 @@ pub struct VoodooRenderer {
     camera_pass: CompatForwardPass,
     camera_targets_by_name: HashMap<String, crate::render_target::RenderTargetId>,
     camera_last_update: HashMap<String, f32>,
+    camera_material_targets: HashMap<voodoo_core::MaterialId, String>,
 }
 
 impl VoodooRenderer {
@@ -637,6 +638,7 @@ impl VoodooRenderer {
             camera_pass,
             camera_targets_by_name: HashMap::new(),
             camera_last_update: HashMap::new(),
+            camera_material_targets: HashMap::new(),
         }
     }
 
@@ -670,6 +672,33 @@ impl VoodooRenderer {
 
     pub fn video_texture_view(&self) -> TextureViewHandle {
         self.video_texture.view()
+    }
+
+    /// Assigns a named scene-camera output to a material. The current renderer binds one
+    /// shared camera-target view per frame; materials may share that target.
+    pub fn set_material_camera_target(
+        &mut self,
+        rhi: &mut dyn RhiDevice,
+        mat_id: voodoo_core::MaterialId,
+        target: Option<String>,
+    ) {
+        let Some(material) = self.materials.get_mut(mat_id.0 as usize) else { return; };
+        if let Some(target) = target.filter(|value| !value.trim().is_empty()) {
+            material.extra_texture_flags[3] |= 4;
+            self.camera_material_targets.insert(mat_id, target);
+        } else {
+            material.extra_texture_flags[3] &= !4;
+            self.camera_material_targets.remove(&mat_id);
+        }
+        if let ActiveBackendPath::GpuDriven(gpu) = &self.backend_path {
+            rhi.write_buffer(gpu.materials_buf, 0, cast_slice(&self.materials));
+        }
+    }
+
+    fn camera_material_texture_view(&self) -> TextureViewHandle {
+        self.camera_material_targets.values().next()
+            .and_then(|target| self.camera_render_target_view(target))
+            .unwrap_or_else(|| self.video_texture.view())
     }
 
     /// Toggle live video sampling on a material. Bit 0 of extra_texture_flags.w remains
@@ -844,7 +873,7 @@ impl VoodooRenderer {
                 has_orm,
                 has_displacement,
                 (if matches!(textures.normal_map_type, voodoo_gltf::NormalMapType::DirectX) { 1 } else { 0 })
-                    | (material.extra_texture_flags[3] & 2),
+                    | (material.extra_texture_flags[3] & 6),
             ];
         }
 
@@ -981,6 +1010,7 @@ impl VoodooRenderer {
                 self.sprite_atlas_view,
                 self.material_atlas_view,
                 self.video_texture.view(),
+                self.video_texture.view(),
                 target.color_view,
                 depth_view,
                 self.settings.exposure,
@@ -1014,6 +1044,7 @@ impl VoodooRenderer {
                         self.sprite_atlas_view,
                         self.material_atlas_view,
                         self.video_texture.view(),
+                        self.camera_material_texture_view(),
                         surface_view,
                         compat.depth_view,
                         self.settings.exposure,
@@ -1277,6 +1308,8 @@ impl VoodooRenderer {
                         self.material_atlas_view,
                         self.material_atlas_sampler,
                         self.video_texture.view(),
+                        self.material_atlas_sampler,
+                        self.camera_material_texture_view(),
                         self.material_atlas_sampler,
                         self.geometry.index_buffer,
                         gpu.cull_pass.indirect_buf,
