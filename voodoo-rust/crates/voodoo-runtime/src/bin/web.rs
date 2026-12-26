@@ -1679,6 +1679,7 @@ mod web {
     ) -> Option<String> {
         let mut selected: Option<&voodoo_gltf::VideoMaterialAsset> = None;
         for (_, settings) in materials {
+            if !settings.autoplay { continue; }
             let Some(source) = settings.source.as_ref() else { continue; };
             if let Some(first) = selected.and_then(|settings| settings.source.as_ref()) {
                 if first != source {
@@ -1689,9 +1690,6 @@ mod web {
             }
         }
         let settings = selected?;
-        if !settings.autoplay {
-            return None;
-        }
         let source_id = "runtime-video-0";
         let id_json = serde_json::to_string(source_id).ok()?;
         let options = serde_json::json!({
