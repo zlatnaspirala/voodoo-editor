@@ -4350,6 +4350,13 @@ impl VoodooEditorApp {
         let world = self.scene.transforms.world(entity).unwrap_or(Mat4::IDENTITY);
         match self.soft_bodies.attach(entity, mesh, geometry, world, settings.clone()) {
             Ok(()) => {
+                // XPBD deforms vertices beyond the source mesh's static bounds.
+                // Keep this instance visible to the renderer's instance-level culling.
+                if let Some(instance) = self.scene.instances.iter_mut()
+                    .find(|instance| instance.entity == entity)
+                {
+                    instance.local_bounds.radius = 1_000_000.0;
+                }
                 self.hierarchy.soft_body_settings.insert(entity, settings);
                 self.project.dirty = true;
                 self.has_uncommitted_edit = true;
@@ -6228,6 +6235,18 @@ impl VoodooEditorApp {
                                     if let Some(entity) = self.hierarchy.pending_remove_soft_body.take() {
                                         self.hierarchy.soft_body_settings.remove(&entity);
                                         self.soft_bodies.remove(entity);
+                                        if let Some(mesh) = self.scene.instances.iter()
+                                            .find(|instance| instance.entity == entity)
+                                            .map(|instance| instance.mesh)
+                                        {
+                                            if let Some(bounds) = self.mesh_buckets.get(&mesh).map(|geometry| geometry.bounds) {
+                                                if let Some(instance) = self.scene.instances.iter_mut()
+                                                    .find(|instance| instance.entity == entity)
+                                                {
+                                                    instance.local_bounds = bounds;
+                                                }
+                                            }
+                                        }
                                     }
 
                                     if let Some(asset_path) = self.hierarchy.pending_open_material_graph.take() {
