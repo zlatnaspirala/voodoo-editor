@@ -6423,11 +6423,14 @@ impl VoodooEditorApp {
                     // Keep a comfortable minimum, but do not hard-cap it at 420px:
                     // wide displays and users who need more room for Assets/Render
                     // controls must be able to drag the splitter substantially wider.
-                    let remaining_width = ctx.available_rect().width().max(1.0);
-                    let right_min_width = 180.0_f32.min(remaining_width * 0.22);
-                    let right_max_width = (remaining_width * 0.58).max(right_min_width);
+                    // Derive the dock limits from the stable full viewport, not
+                    // available_rect(): that rectangle shrinks as this SidePanel grows,
+                    // which made the maximum width chase the splitter during dragging.
+                    let viewport_width = ctx.screen_rect().width().max(1.0);
+                    let right_min_width = 180.0_f32.min(viewport_width * 0.22);
+                    let right_max_width = (viewport_width * 0.58).max(right_min_width);
                     let right_default_width =
-                        (remaining_width * 0.30).clamp(right_min_width, right_max_width);
+                        (viewport_width * 0.30).clamp(right_min_width, right_max_width);
                     egui::SidePanel::right("right_inspector_panel")
                         .default_width(right_default_width)
                         .width_range(right_min_width..=right_max_width)
