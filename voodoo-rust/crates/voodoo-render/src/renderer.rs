@@ -1281,6 +1281,8 @@ impl VoodooRenderer {
                         self.sprite_atlas_view,
                         self.material_atlas_view,
                         self.material_atlas_sampler,
+                        self.video_texture.view(),
+                        self.material_atlas_sampler,
                         self.geometry.index_buffer,
                         gpu.cull_pass.indirect_buf,
                         gpu.cull_pass.draw_count_buf,
