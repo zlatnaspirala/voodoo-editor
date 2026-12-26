@@ -15,7 +15,7 @@
     return source;
   }
 
-  async function startWebcam(id, constraints) {
+  async function startWebcam(id, constraints, options) {
     const key = String(id);
     stop(key);
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
@@ -26,9 +26,10 @@
       video: Object.assign({ width: { ideal: 1280 }, height: { ideal: 720 } }, constraints || {})
     });
     const video = document.createElement("video");
-    video.muted = true;
+    video.muted = !options || options.muted !== false;
     video.playsInline = true;
     video.autoplay = true;
+    video.loop = !!(options && options.loop);
     video.srcObject = media;
     const canvas = document.createElement("canvas");
     const context = canvas.getContext("2d", { willReadFrequently: true });
@@ -47,7 +48,7 @@
     return { width: video.videoWidth, height: video.videoHeight };
   }
 
-  async function startFile(id, assetPath) {
+  async function startFile(id, assetPath, options) {
     const key = String(id);
     stop(key);
     if (!globalThis.FS || typeof FS.readFile !== "function") {
@@ -65,10 +66,10 @@
     })[extension] || "application/octet-stream";
     const objectUrl = URL.createObjectURL(new Blob([bytes], { type: mime }));
     const video = document.createElement("video");
-    video.muted = true;
+    video.muted = !options || options.muted !== false;
     video.playsInline = true;
     video.autoplay = true;
-    video.loop = true;
+    video.loop = !options || options.loop !== false;
     video.src = objectUrl;
     const canvas = document.createElement("canvas");
     const context = canvas.getContext("2d", { willReadFrequently: true });
@@ -89,14 +90,14 @@
   }
 
   const pendingWebcams = new Map();
-  function queueWebcam(id, constraints) {
-    pendingWebcams.set(String(id), constraints || {});
+  function queueWebcam(id, constraints, options) {
+    pendingWebcams.set(String(id), { constraints: constraints || {}, options: options || {} });
   }
 
   function startPendingWebcams() {
-    for (const [id, constraints] of pendingWebcams) {
+    for (const [id, pending] of pendingWebcams) {
       if (sources.has(id)) continue;
-      startWebcam(id, constraints).catch(error => {
+      startWebcam(id, pending.constraints, pending.options).catch(error => {
         console.warn("Video webcam could not start:", error);
       });
     }
