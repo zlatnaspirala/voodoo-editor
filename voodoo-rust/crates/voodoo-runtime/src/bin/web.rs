@@ -366,7 +366,7 @@ mod web {
                 Some(voodoo_gltf::VideoMaterialSource::CameraRenderTarget { target }) => {
                     renderer.set_material_camera_target(rhi, material, Some(target.clone()));
                 }
-                Some(_) => {
+                Some(_) if video_settings.autoplay => {
                     let source_is_shared = video_materials.first()
                         .map(|(_, existing)| existing.source == video_settings.source)
                         .unwrap_or(true);
@@ -377,6 +377,7 @@ mod web {
                         log::warn!("[RuntimeVideo] A second distinct source was skipped; this first renderer version supports one shared live video feed.");
                     }
                 }
+                Some(_) | None => {}
                 None => {}
             }
         }
