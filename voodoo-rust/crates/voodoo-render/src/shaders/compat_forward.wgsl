@@ -184,7 +184,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         albedo *= srgb_to_linear(texel.rgb);
     }
     if ((inst.extra_texture_flags.w & 2u) != 0u) {
-        let video_uv = fract(in.uv * inst.uv_scale_offset.xy + inst.uv_scale_offset.zw);
+        let video_uv = fract(material_coord * inst.uv_scale_offset.xy + inst.uv_scale_offset.zw);
         let video_texel = textureSample(video_texture, video_sampler, video_uv);
         albedo *= srgb_to_linear(video_texel.rgb);
     }
