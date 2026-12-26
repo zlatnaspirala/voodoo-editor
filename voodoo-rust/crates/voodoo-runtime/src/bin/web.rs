@@ -1683,10 +1683,10 @@ mod web {
             if let Some(first) = selected.and_then(|settings| settings.source.as_ref()) {
                 if first != source {
                     log::warn!("[RuntimeVideo] This renderer currently shares one live video feed; additional distinct sources are deferred.");
-                    continue;
                 }
+            } else {
+                selected = Some(settings);
             }
-            selected = Some(settings);
         }
         let settings = selected?;
         if !settings.autoplay {
