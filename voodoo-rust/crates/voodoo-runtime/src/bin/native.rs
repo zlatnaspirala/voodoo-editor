@@ -87,6 +87,8 @@ use winit::{application::ApplicationHandler,dpi::{LogicalSize,PhysicalPosition},
         name: String,
         #[serde(default)]
         textures: PbrMaterialTextureSet,
+        #[serde(default)]
+        video: Option<voodoo_gltf::VideoMaterialAsset>,
         #[serde(default = "runtime_material_default_color")]
         base_color_factor: [f32; 4],
         #[serde(default = "runtime_material_default_factor")]
@@ -213,7 +215,7 @@ use winit::{application::ApplicationHandler,dpi::{LogicalSize,PhysicalPosition},
         material_textures: &mut HashMap<voodoo_core::MaterialId, PbrMaterialTextureSet>,
     ) -> voodoo_core::MaterialId {
         let document = material_asset.and_then(load_runtime_material_document);
-        let (material_name, base_color, metallic, roughness, emissive, textures) =
+        let (material_name, base_color, metallic, roughness, emissive, textures, video) =
             if let Some(document) = document {
                 (
                     if document.name.is_empty() { name.clone() } else { document.name },
@@ -222,6 +224,7 @@ use winit::{application::ApplicationHandler,dpi::{LogicalSize,PhysicalPosition},
                     document.roughness_factor,
                     document.emissive_factor,
                     document.textures,
+                    document.video,
                 )
             } else if let Some(inline) = inline {
                 (
@@ -231,6 +234,7 @@ use winit::{application::ApplicationHandler,dpi::{LogicalSize,PhysicalPosition},
                     inline.roughness,
                     inline.emissive,
                     inline.textures.clone(),
+                    inline.video.clone(),
                 )
             } else {
                 (
@@ -240,6 +244,7 @@ use winit::{application::ApplicationHandler,dpi::{LogicalSize,PhysicalPosition},
                     0.35,
                     [0.0; 3],
                     PbrMaterialTextureSet::default(),
+                    None,
                 )
             };
 
@@ -256,6 +261,9 @@ use winit::{application::ApplicationHandler,dpi::{LogicalSize,PhysicalPosition},
             },
         );
         material_textures.insert(material, textures);
+        if video.is_some() {
+            renderer.set_material_video_enabled(rhi, material, true);
+        }
         material
     }
 
