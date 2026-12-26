@@ -430,6 +430,7 @@ pub struct VoodooRenderer {
     material_atlas_width: u32,
     material_atlas_height: u32,
     material_atlas_sampler: SamplerHandle,
+    video_texture: crate::video_texture::VideoTexture,
     prev_view_proj: Mat4,
     backend_path: ActiveBackendPath,
     graph: RenderGraph,
@@ -518,6 +519,7 @@ impl VoodooRenderer {
             address_mode: AddressMode::ClampToEdge,
             compare: None,
         });
+        let video_texture = crate::video_texture::VideoTexture::new(rhi, 1, 1);
 
         let backend_path = if caps.tier() == RenderTier::Tier3DirectCompat {
             let (depth_tex, depth_view) = CompatPipelineState::create_depth(rhi, w, h);
@@ -622,6 +624,7 @@ impl VoodooRenderer {
             material_atlas_width: 1,
             material_atlas_height: 1,
             material_atlas_sampler,
+            video_texture,
             prev_view_proj: Mat4::IDENTITY,
             backend_path,
             graph: RenderGraph::new(),
@@ -642,6 +645,42 @@ impl VoodooRenderer {
     /// Release camera/effect targets before the RHI device is destroyed.
     pub fn clear_render_targets(&mut self, rhi: &mut dyn RhiDevice) {
         self.render_targets.clear(rhi);
+    }
+
+    /// Upload the newest RGBA8 frame for the currently selected video material source.
+    /// The GPU allocation is reused while dimensions remain unchanged.
+    pub fn upload_video_frame(
+        &mut self,
+        rhi: &mut dyn RhiDevice,
+        width: u32,
+        height: u32,
+        sequence: u64,
+        rgba8: &[u8],
+    ) -> bool {
+        self.video_texture.upload_rgba8(rhi, width, height, sequence, rgba8)
+    }
+
+    pub fn video_texture_view(&self) -> TextureViewHandle {
+        self.video_texture.view()
+    }
+
+    /// Toggle live video sampling on a material. Bit 0 of extra_texture_flags.w remains
+    /// reserved for DirectX normal maps; bit 1 selects the shared video texture.
+    pub fn set_material_video_enabled(
+        &mut self,
+        rhi: &mut dyn RhiDevice,
+        mat_id: voodoo_core::MaterialId,
+        enabled: bool,
+    ) {
+        let Some(material) = self.materials.get_mut(mat_id.0 as usize) else { return; };
+        if enabled {
+            material.extra_texture_flags[3] |= 2;
+        } else {
+            material.extra_texture_flags[3] &= !2;
+        }
+        if let ActiveBackendPath::GpuDriven(gpu) = &self.backend_path {
+            rhi.write_buffer(gpu.materials_buf, 0, cast_slice(&self.materials));
+        }
     }
 
     /// Replaces the engine-wide sprite-sheet texture atlas with custom RGBA8 pixel data.
@@ -796,7 +835,8 @@ impl VoodooRenderer {
                 has_ao,
                 has_orm,
                 has_displacement,
-                if matches!(textures.normal_map_type, voodoo_gltf::NormalMapType::DirectX) { 1 } else { 0 },
+                (if matches!(textures.normal_map_type, voodoo_gltf::NormalMapType::DirectX) { 1 } else { 0 })
+                    | (material.extra_texture_flags[3] & 2),
             ];
         }
 
@@ -890,6 +930,7 @@ impl VoodooRenderer {
                         &self.materials,
                         self.sprite_atlas_view,
                         self.material_atlas_view,
+                        self.video_texture.view(),
                         surface_view,
                         compat.depth_view,
                         self.settings.exposure,
@@ -1151,6 +1192,8 @@ impl VoodooRenderer {
                         self.geometry.vertex_buffer,
                         self.sprite_atlas_view,
                         self.material_atlas_view,
+                        self.material_atlas_sampler,
+                        self.video_texture.view(),
                         self.material_atlas_sampler,
                         self.geometry.index_buffer,
                         gpu.cull_pass.indirect_buf,
