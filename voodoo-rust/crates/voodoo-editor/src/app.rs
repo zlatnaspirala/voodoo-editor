@@ -3872,6 +3872,8 @@ impl VoodooEditorApp {
     }
 
     fn despawn_entity_full(&mut self, eid: EntityId) {
+        // Restore the source mesh before cleaning per-mesh editor metadata.
+        self.soft_bodies.remove(eid, &mut self.scene);
         for instance in self.scene.instances.iter().filter(|instance| instance.entity == eid) {
             let material_id = instance.material;
             self.hierarchy.material_assets.remove(&(eid, material_id));
@@ -3895,7 +3897,6 @@ impl VoodooEditorApp {
         self.hierarchy_hidden_entities.remove(&eid);
         self.entity_physics_desc.remove(&eid);
         self.hierarchy.soft_body_settings.remove(&eid);
-        self.soft_bodies.remove(eid);
         self.entity_primitives.remove(&eid);
         self.entity_sub_scripts.remove(&eid);
         self.entity_compiled_sub_scripts.remove(&eid);
