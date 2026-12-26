@@ -33,6 +33,7 @@ pub enum AssetCategoryFilter {
     All,
     Models,
     Textures,
+    Materials,
     AnimBvh,
     Terrains,
     Fonts,
@@ -52,6 +53,7 @@ impl AssetCategoryFilter {
                 matches!(entry.kind, AssetKind::Texture)
                     || entry.folder().contains("texture")
             }
+            Self::Materials => matches!(entry.kind, AssetKind::Material),
             Self::AnimBvh => {
                 matches!(entry.kind, AssetKind::AnimBvh)
                     || entry.folder().starts_with("bvh")
@@ -716,6 +718,11 @@ impl AssetsPanelState {
                     .iter()
                     .filter(|e| AssetCategoryFilter::Textures.matches(e))
                     .count();
+                let count_materials = assets
+                    .entries
+                    .iter()
+                    .filter(|e| AssetCategoryFilter::Materials.matches(e))
+                    .count();
                 let count_bvh = assets
                     .entries
                     .iter()
@@ -736,6 +743,7 @@ impl AssetsPanelState {
                     (AssetCategoryFilter::All, "All", total_all, Color32::from_rgb(180, 195, 215)),
                     (AssetCategoryFilter::Models, "Models", count_models, Color32::from_rgb(56, 189, 248)),
                     (AssetCategoryFilter::Textures, "Textures", count_textures, Color32::from_rgb(244, 63, 94)),
+                    (AssetCategoryFilter::Materials, "Materials", count_materials, Color32::from_rgb(250, 204, 21)),
                     (AssetCategoryFilter::AnimBvh, "BVH / Mocap", count_bvh, Color32::from_rgb(34, 197, 94)),
                     (AssetCategoryFilter::Terrains, "Terrains", count_terrains, Color32::from_rgb(45, 212, 191)),
                     (AssetCategoryFilter::Fonts, "Fonts", count_fonts, Color32::from_rgb(129, 140, 248)),
