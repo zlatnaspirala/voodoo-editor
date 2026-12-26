@@ -259,7 +259,7 @@ pub enum ProjectionMode {
     Orthographic = 1,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct CameraState {
     pub position: Vec3,
     pub forward: Vec3,
@@ -284,6 +284,75 @@ impl Default for CameraState {
             aspect: 16.0 / 9.0,
             near: 0.1,
             far: 400.0,
+        }
+    }
+}
+
+/// Controls when an off-screen scene camera refreshes its render target.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub enum CameraUpdateMode {
+    EveryFrame,
+    Interval { seconds: f32 },
+    Manual,
+}
+
+impl Default for CameraUpdateMode {
+    fn default() -> Self { Self::EveryFrame }
+}
+
+/// Camera component attached to a scene entity. Position and orientation come from the
+/// entity's world transform; projection and target settings are stored here.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SceneCameraData {
+    /// Stable project-local target name consumed by the renderer target manager.
+    pub target: String,
+    pub projection: ProjectionMode,
+    pub fov_y_rad: f32,
+    pub ortho_height: f32,
+    /// 0 means derive aspect from the target dimensions.
+    pub aspect: f32,
+    pub near: f32,
+    pub far: f32,
+    pub enabled: bool,
+    pub update_mode: CameraUpdateMode,
+}
+
+impl Default for SceneCameraData {
+    fn default() -> Self {
+        Self {
+            target: "camera_main".into(),
+            projection: ProjectionMode::Perspective,
+            fov_y_rad: 60.0_f32.to_radians(),
+            ortho_height: 12.0,
+            aspect: 0.0,
+            near: 0.1,
+            far: 400.0,
+            enabled: true,
+            update_mode: CameraUpdateMode::EveryFrame,
+        }
+    }
+}
+
+impl SceneCameraData {
+    /// Build a render camera from the owning entity's world transform.
+    pub fn camera_state(&self, world: Mat4, target_width: u32, target_height: u32) -> CameraState {
+        let (_, rotation, position) = world.to_scale_rotation_translation();
+        let aspect = if self.aspect.is_finite() && self.aspect > 0.0 {
+            self.aspect
+        } else {
+            target_width.max(1) as f32 / target_height.max(1) as f32
+        };
+        CameraState {
+            position,
+            forward: (rotation * Vec3::NEG_Z).normalize_or_zero(),
+            up: (rotation * Vec3::Y).normalize_or_zero(),
+            projection: self.projection,
+            fov_y_rad: self.fov_y_rad.clamp(0.01, std::f32::consts::PI - 0.01),
+            ortho_height: self.ortho_height.max(0.01),
+            aspect,
+            near: self.near.max(0.001),
+            far: self.far.max(self.near + 0.01),
         }
     }
 }
@@ -336,6 +405,8 @@ pub struct Scene {
     /// Audio sources keyed by their owning scene entity. Editor preview stays editor-only.
     pub audio_sources: SecondaryMap<EntityId, AudioSourceData>,
     pub camera: CameraState,
+    /// Additional scene cameras, keyed by their owning entity.
+    pub scene_cameras: SecondaryMap<EntityId, SceneCameraData>,
     pub time_sec: f32,
     pub instances_dirty: bool,
 }
@@ -373,6 +444,7 @@ impl Scene {
             light_stashed_intensity: SecondaryMap::new(),
             audio_sources: SecondaryMap::new(),
             camera: CameraState::default(),
+            scene_cameras: SecondaryMap::new(),
             time_sec: 0.0,
             instances_dirty: true,
         };
@@ -446,6 +518,22 @@ impl Scene {
         }
         let data = self.water.unwrap_or_default();
         self.spawn_water_plane(data)
+    }
+
+    pub fn attach_scene_camera(&mut self, entity: EntityId, camera: SceneCameraData) -> bool {
+        if !self.entities.contains_key(entity) {
+            return false;
+        }
+        self.scene_cameras.insert(entity, camera);
+        true
+    }
+
+    pub fn scene_camera(&self, entity: EntityId) -> Option<&SceneCameraData> {
+        self.scene_cameras.get(entity)
+    }
+
+    pub fn scene_camera_mut(&mut self, entity: EntityId) -> Option<&mut SceneCameraData> {
+        self.scene_cameras.get_mut(entity)
     }
 
     pub fn spawn_audio_source(
@@ -564,6 +652,7 @@ impl Scene {
         }
         self.light_stashed_intensity.remove(id);
         self.audio_sources.remove(id);
+        self.scene_cameras.remove(id);
         self.instances_dirty = true;
     }
 
