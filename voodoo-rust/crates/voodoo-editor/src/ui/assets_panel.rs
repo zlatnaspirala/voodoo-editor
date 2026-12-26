@@ -424,6 +424,15 @@ impl AssetsPanelState {
         ui.horizontal(|ui| {
             ui.heading("Assets");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.small_button("New Video Material").on_hover_text("Create a reusable material that can display a video file, webcam, or camera render target").clicked() {
+                    match assets.create_video_material("NewVideo") {
+                        Ok(path) => {
+                            self.selected_rel_path = Some(path);
+                            self.cached = None;
+                        }
+                        Err(error) => log::warn!("Could not create video material: {error}"),
+                    }
+                }
                 if ui.small_button("Import PBR folder").on_hover_text("Detect maps in the current subfolder and save reusable .material assets").clicked() {
                     let folder = self.subfolder_filter.trim().trim_matches('/').to_string();
                     let documents = crate::assets::detect_pbr_texture_sets(&assets.entries, &folder);
