@@ -23,7 +23,7 @@ use voodoo_runtime::{
 use voodoo_graph::compile_visual_script;
 use voodoo_core::{
     Aabb, EntityId, KinematicCollider, KinematicRole, LightData, LightId, LightKind, MaterialId,
-    MeshId, ProbeId, ProjectionMode, ReflectionProbeData, Scene, SplatId, Transform,
+    MeshId, ProbeId, ProjectionMode, ReflectionProbeData, Scene, SceneCameraData, SplatId, Transform,
     VertexAnimMode, WaterPlaneData,
 };
 use voodoo_gltf::{
@@ -3872,6 +3872,8 @@ impl VoodooEditorApp {
     }
 
     fn despawn_entity_full(&mut self, eid: EntityId) {
+        // Restore the source mesh before cleaning per-mesh editor metadata.
+        self.soft_bodies.remove(eid, &mut self.scene);
         for instance in self.scene.instances.iter().filter(|instance| instance.entity == eid) {
             let material_id = instance.material;
             self.hierarchy.material_assets.remove(&(eid, material_id));
@@ -3895,7 +3897,6 @@ impl VoodooEditorApp {
         self.hierarchy_hidden_entities.remove(&eid);
         self.entity_physics_desc.remove(&eid);
         self.hierarchy.soft_body_settings.remove(&eid);
-        self.soft_bodies.remove(eid);
         self.entity_primitives.remove(&eid);
         self.entity_sub_scripts.remove(&eid);
         self.entity_compiled_sub_scripts.remove(&eid);
@@ -4336,24 +4337,41 @@ impl VoodooEditorApp {
 
     fn attach_soft_body_to_entity(&mut self, entity: EntityId, settings: SoftBodySettings) {
         self.scene.transforms.propagate();
-        let Some(mesh) = self.scene.instances.iter()
+        let Some(current_mesh) = self.scene.instances.iter()
             .find(|instance| instance.entity == entity)
             .map(|instance| instance.mesh)
         else {
             self.project.status_message = "XPBD requires a mesh entity.".into();
             return;
         };
-        let Some(geometry) = self.mesh_buckets.get(&mesh) else {
+        let mesh = self.soft_bodies.source_mesh(entity).unwrap_or(current_mesh);
+        let Some(geometry) = self.mesh_buckets.get(&mesh).cloned() else {
             self.project.status_message = "The selected mesh has no editable geometry data.".into();
             return;
         };
         let world = self.scene.transforms.world(entity).unwrap_or(Mat4::IDENTITY);
-        match self.soft_bodies.attach(entity, mesh, geometry, world, settings.clone()) {
-            Ok(()) => {
+        match self.soft_bodies.attach(
+            &mut self.scene,
+            &mut self.renderer,
+            entity,
+            mesh,
+            &geometry,
+            world,
+            settings.clone(),
+        ) {
+            Ok(dynamic_mesh) => {
+                // Keep editor-side geometry metadata aligned with the private GPU mesh.
+                self.mesh_buckets.insert(dynamic_mesh, geometry.clone());
+                if let Some(points) = self.mesh_hull_points.get(&mesh).cloned() {
+                    self.mesh_hull_points.insert(dynamic_mesh, points);
+                }
+                if let Some(reference) = self.mesh_asset_refs.get(&mesh).cloned() {
+                    self.mesh_asset_refs.insert(dynamic_mesh, reference);
+                }
                 self.hierarchy.soft_body_settings.insert(entity, settings);
                 self.project.dirty = true;
                 self.has_uncommitted_edit = true;
-                self.project.status_message = "XPBD component attached. Press Play to simulate.".into();
+                self.project.status_message = "XPBD component attached with an isolated mesh. Press Play to simulate.".into();
             }
             Err(error) => {
                 self.project.status_message = format!("Could not attach XPBD component: {error}");
@@ -5252,14 +5270,16 @@ impl VoodooEditorApp {
                     });
             }
 
-            egui::TopBottomPanel::top("top_bar").show(ctx, |ui| {
+            egui::TopBottomPanel::top("top_bar")
+            .min_height(40.0)
+            .show(ctx, |ui| {
                 if self.package_build_running
                     && self.package_build_target == Some(PackageTarget::WebEditor)
                 {
                     ui.disable();
                 }
                 ui.horizontal_wrapped(|ui| {
-                    ui.strong("VOODOO RUST");
+                    ui.strong("VOODOO");
                     ui.separator();
 
                     ui.menu_button("File", |ui| {
@@ -5340,10 +5360,14 @@ impl VoodooEditorApp {
                                 ui.close_menu();
                             }
                         });
-                        ui.menu_button("Materials", |ui| {
+                        ui.menu_button("Material", |ui| {
                             if ui.button("PBR Material Asset").clicked() {
                                 match self.assets.create_pbr_material("NewPBR") {
                                     Ok(path) => {
+                                        self.assets.rescan();
+                                        self.assets_panel.invalidate_cache();
+                                        self.assets_panel.selected_rel_path = Some(path.clone());
+                                        self.show_assets_panel = true;
                                         self.project.dirty = true;
                                         self.project.status_message = format!("Created material asset: {path}");
                                     }
@@ -5351,7 +5375,32 @@ impl VoodooEditorApp {
                                 }
                                 ui.close_menu();
                             }
+                            if ui.button("Video material").on_hover_text(
+                                "Create a reusable video material for a video file, webcam, or scene camera target"
+                            ).clicked() {
+                                match self.assets.create_video_material("NewVideo") {
+                                    Ok(path) => {
+                                        self.assets.rescan();
+                                        self.assets_panel.invalidate_cache();
+                                        self.assets_panel.selected_rel_path = Some(path.clone());
+                                        self.show_assets_panel = true;
+                                        self.project.dirty = true;
+                                        self.project.status_message = format!("Created video material: {path}");
+                                    }
+                                    Err(error) => {
+                                        self.project.status_message = format!("Could not create video material: {error}");
+                                        log::warn!("Could not create video material: {error}");
+                                    }
+                                }
+                                ui.close_menu();
+                            }
                         });
+                        if ui.button("Camera target").on_hover_text(
+                            "Create a scene camera that renders into a reusable texture target"
+                        ).clicked() {
+                            self.hierarchy.pending_spawn_object = Some(PendingSpawnKind::CameraTarget);
+                            ui.close_menu();
+                        }
                         ui.menu_button("Geometry", |ui| {
                             for name in ["halfPipe","quad","cube","sphere","pyramid","star","circle","circle2",
                                 "diamond","meteor","rock","thunder","shard","circlePlane","ring","icosahedron",
@@ -6196,7 +6245,7 @@ impl VoodooEditorApp {
                                     }
                                     if let Some(entity) = self.hierarchy.pending_remove_soft_body.take() {
                                         self.hierarchy.soft_body_settings.remove(&entity);
-                                        self.soft_bodies.remove(entity);
+                                        self.soft_bodies.remove(entity, &mut self.scene);
                                     }
 
                                     if let Some(asset_path) = self.hierarchy.pending_open_material_graph.take() {
@@ -6388,12 +6437,15 @@ impl VoodooEditorApp {
                 }
 
                 if self.show_render_panel || self.show_assets_panel {
-                    let remaining_width = ctx.available_rect().width().max(1.0);
-                    let right_min_width = (remaining_width * 0.18).min(220.0);
-                    let right_max_width =
-                        (remaining_width * 0.38).min(420.0).max(right_min_width);
+                    // Match the working Hierarchy dock: one resizable SidePanel with
+                    // one full-height scroll viewport. The old nested Render scroll area
+                    // gave only that subsection a width-responsive viewport; Assets and
+                    // its inner scroll area were laid out independently.
+                    let viewport_width = ctx.screen_rect().width().max(1.0);
+                    let right_min_width = (viewport_width * 0.22).min(300.0);
+                    let right_max_width = (viewport_width * 0.38).min(520.0).max(right_min_width);
                     let right_default_width =
-                        (remaining_width * 0.28).clamp(right_min_width, right_max_width);
+                        (viewport_width * 0.27).clamp(right_min_width, right_max_width);
                     egui::SidePanel::right("right_inspector_panel")
                         .default_width(right_default_width)
                         .width_range(right_min_width..=right_max_width)
@@ -6401,19 +6453,20 @@ impl VoodooEditorApp {
                         .show(ctx, |ui| {
                             let panel_clip = ui.max_rect().intersect(ui.clip_rect());
                             ui.set_clip_rect(panel_clip);
-                            let panel_height = ui.available_height().max(1.0);
+                            let panel_height = panel_clip.height().max(1.0);
+                            egui::ScrollArea::vertical()
+                                .id_salt("right_dock_outer_scroll")
+                                .max_height(panel_height)
+                                .auto_shrink([false, false])
+                                .show(ui, |ui| {
+                                    let content_width = ui.available_width().max(1.0);
+                                    // Constrain the content UI to the actual dock viewport.
+                                    // A min-width alone lets long controls expand the scroll
+                                    // content beyond the resized panel and paint outside it.
+                                    ui.set_min_width(content_width);
+                                    ui.set_max_width(content_width);
 
-                            // Render controls and Assets are separate dock regions.
-                            // Each owns its own bounded vertical scroll viewport so
-                            // the wheel never has to scroll one combined inspector.
-                            if self.show_render_panel && self.show_assets_panel {
-                                let render_height = (panel_height * 0.36)
-                                    .clamp(140.0, (panel_height - 120.0).max(140.0));
-                                egui::ScrollArea::vertical()
-                                    .id_salt("right_render_panel_scroll")
-                                    .max_height(render_height)
-                                    .auto_shrink([false, false])
-                                    .show(ui, |ui| {
+                                    if self.show_render_panel {
                                         let before_render = (
                                             self.renderer.settings.enable_hiz_occlusion,
                                             self.renderer.settings.enable_ssr,
@@ -6447,68 +6500,23 @@ impl VoodooEditorApp {
                                             self.project.dirty = true;
                                             self.has_uncommitted_edit = true;
                                         }
-                                    });
-                                ui.separator();
-                                let act = self.assets_panel.draw(
-                                    ui,
-                                    &mut self.assets,
-                                    &self.cinematic_paths,
-                                    self.active_cinematic_path_id,
-                                );
-                                if !matches!(act, AssetsPanelAction::None) {
-                                    self.pending_asset_action = act;
-                                }
-                            } else if self.show_render_panel {
-                                egui::ScrollArea::vertical()
-                                    .id_salt("right_render_panel_scroll")
-                                    .max_height(panel_height)
-                                    .auto_shrink([false, false])
-                                    .show(ui, |ui| {
-                                        let before_render = (
-                                            self.renderer.settings.enable_hiz_occlusion,
-                                            self.renderer.settings.enable_ssr,
-                                            self.renderer.settings.enable_contact_shadows,
-                                            self.renderer.settings.enable_postfx,
-                                            self.renderer.settings.enable_bloom,
-                                            self.renderer.settings.enable_fxaa,
-                                            self.renderer.settings.enable_motion_blur,
-                                            self.renderer.settings.pcss_softness.to_bits(),
-                                            self.renderer.settings.bloom_strength.to_bits(),
-                                            self.renderer.settings.motion_blur_strength.to_bits(),
-                                            self.renderer.settings.exposure.to_bits(),
-                                            self.renderer.settings.cull_mode,
+                                    }
+
+                                    if self.show_render_panel && self.show_assets_panel {
+                                        ui.separator();
+                                    }
+                                    if self.show_assets_panel {
+                                        let act = self.assets_panel.draw(
+                                            ui,
+                                            &mut self.assets,
+                                            &self.cinematic_paths,
+                                            self.active_cinematic_path_id,
                                         );
-                                        draw_render_controls(ui, &mut self.renderer.settings);
-                                        let after_render = (
-                                            self.renderer.settings.enable_hiz_occlusion,
-                                            self.renderer.settings.enable_ssr,
-                                            self.renderer.settings.enable_contact_shadows,
-                                            self.renderer.settings.enable_postfx,
-                                            self.renderer.settings.enable_bloom,
-                                            self.renderer.settings.enable_fxaa,
-                                            self.renderer.settings.enable_motion_blur,
-                                            self.renderer.settings.pcss_softness.to_bits(),
-                                            self.renderer.settings.bloom_strength.to_bits(),
-                                            self.renderer.settings.motion_blur_strength.to_bits(),
-                                            self.renderer.settings.exposure.to_bits(),
-                                            self.renderer.settings.cull_mode,
-                                        );
-                                        if before_render != after_render {
-                                            self.project.dirty = true;
-                                            self.has_uncommitted_edit = true;
+                                        if !matches!(act, AssetsPanelAction::None) {
+                                            self.pending_asset_action = act;
                                         }
-                                    });
-                            } else if self.show_assets_panel {
-                                let act = self.assets_panel.draw(
-                                    ui,
-                                    &mut self.assets,
-                                    &self.cinematic_paths,
-                                    self.active_cinematic_path_id,
-                                );
-                                if !matches!(act, AssetsPanelAction::None) {
-                                    self.pending_asset_action = act;
-                                }
-                            }
+                                    }
+                                });
                         });
                 }
 
@@ -7735,6 +7743,16 @@ impl VoodooEditorApp {
                         self.entity_primitives.insert(eid, SavedPrimitiveKind::SceneEntity);
                         self.subscript_window.selected_child = Some(eid);
                     }
+                    PendingSpawnKind::CameraTarget => {
+                        let name = format!("{root_name}_ChildCamera_{child_count}");
+                        let eid = self.scene.spawn_entity(&name, tr, Some(root_eid));
+                        self.entity_primitives.insert(eid, SavedPrimitiveKind::SceneEntity);
+                        self.scene.attach_scene_camera(eid, SceneCameraData {
+                            target: format!("{}_camera_{child_count}", root_name.to_ascii_lowercase().replace(' ', "_")),
+                            ..Default::default()
+                        });
+                        self.subscript_window.selected_child = Some(eid);
+                    }
                     PendingSpawnKind::Cube => {
                         let name = format!("{root_name}_ChildCube_{child_count}");
                         let eid = self.scene.spawn_entity(&name, tr, Some(root_eid));
@@ -8084,6 +8102,20 @@ impl VoodooEditorApp {
                 let entity = self.scene.spawn_entity(format!("SceneEntity_{index}"), transform, None);
                 self.entity_primitives.insert(entity, SavedPrimitiveKind::SceneEntity);
                 self.hierarchy.selected_entity = Some(entity);
+            }
+            PendingSpawnKind::CameraTarget => {
+                let index = self.scene.entities.len();
+                let name = format!("CameraTarget_{index}");
+                let target = format!("camera_target_{index}");
+                let transform = Transform::from_position(Vec3::ZERO);
+                let entity = self.scene.spawn_entity(&name, transform, None);
+                self.entity_primitives.insert(entity, SavedPrimitiveKind::SceneEntity);
+                self.scene.attach_scene_camera(entity, SceneCameraData {
+                    target,
+                    ..Default::default()
+                });
+                self.hierarchy.selected_entity = Some(entity);
+                self.project.status_message = format!("Created scene camera target '{name}'. Configure its transform and camera settings in the scene.");
             }
             PendingSpawnKind::PlanarWater => {
                 let eid = self.scene.spawn_water_plane(WaterPlaneData::default());
@@ -8548,6 +8580,7 @@ impl VoodooEditorApp {
                     let material = self.renderer.material_snapshot(instance.material)
                         .map(|(base_color, metallic, roughness, emissive)| SavedMaterial {
                             textures: self.hierarchy.material_textures.get(&instance.material).cloned().unwrap_or_default(),
+                            video: None,
                             base_color,
                             metallic,
                             roughness,
@@ -8576,6 +8609,7 @@ impl VoodooEditorApp {
                     let material = self.renderer.material_snapshot(instance.material)
                         .map(|(base_color, metallic, roughness, emissive)| SavedMaterial {
                             textures: self.hierarchy.material_textures.get(&instance.material).cloned().unwrap_or_default(),
+                            video: None,
                             base_color,
                             metallic,
                             roughness,
@@ -8649,6 +8683,7 @@ impl VoodooEditorApp {
                 physics,
                 soft_body: self.hierarchy.soft_body_settings.get(&eid).cloned(),
                 network,
+                scene_camera: self.scene.scene_camera(eid).cloned(),
                 vertex_anim: inst_opt.map(|i| i.vertex_anim),
                 sprite: inst_opt.map(|i| i.sprite),
                 parent_name,
@@ -8769,6 +8804,7 @@ impl VoodooEditorApp {
         });
         let fallback = SavedMaterial {
             textures: Default::default(),
+            video: None,
             base_color: [0.8, 0.84, 0.9, 1.0],
             metallic: 0.3,
             roughness: 0.35,
@@ -8924,6 +8960,9 @@ impl VoodooEditorApp {
             let eid = self.scene.spawn_entity(&se.name, se.transform, None);
             if let Some(meta) = self.scene.entities.get_mut(eid) {
                 meta.active = se.active;
+            }
+            if let Some(camera) = se.scene_camera.clone() {
+                self.scene.attach_scene_camera(eid, camera);
             }
             if first_entity.is_none() {
                 first_entity = Some(eid);
@@ -9149,10 +9188,27 @@ impl VoodooEditorApp {
                     .find(|instance| instance.entity == entity)
                     .map(|instance| instance.mesh);
                 if let Some(mesh) = mesh {
-                    if let Some(geometry) = self.mesh_buckets.get(&mesh) {
+                    if let Some(geometry) = self.mesh_buckets.get(&mesh).cloned() {
                         let world = self.scene.transforms.world(entity).unwrap_or(Mat4::IDENTITY);
-                        match self.soft_bodies.attach(entity, mesh, geometry, world, settings.clone()) {
-                            Ok(()) => { self.hierarchy.soft_body_settings.insert(entity, settings); }
+                        match self.soft_bodies.attach(
+                            &mut self.scene,
+                            &mut self.renderer,
+                            entity,
+                            mesh,
+                            &geometry,
+                            world,
+                            settings.clone(),
+                        ) {
+                            Ok(dynamic_mesh) => {
+                                self.mesh_buckets.insert(dynamic_mesh, geometry.clone());
+                                if let Some(points) = self.mesh_hull_points.get(&mesh).cloned() {
+                                    self.mesh_hull_points.insert(dynamic_mesh, points);
+                                }
+                                if let Some(reference) = self.mesh_asset_refs.get(&mesh).cloned() {
+                                    self.mesh_asset_refs.insert(dynamic_mesh, reference);
+                                }
+                                self.hierarchy.soft_body_settings.insert(entity, settings);
+                            }
                             Err(error) => log::warn!("[SoftBody] Could not restore '{}': {error}", saved_entity.name),
                         }
                     }

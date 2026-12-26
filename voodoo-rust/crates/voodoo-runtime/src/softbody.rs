@@ -11,7 +11,10 @@ use voodoo_render::VoodooRenderer;
 use voodoo_rhi::RhiDevice;
 
 struct SoftBodyEntry {
+    /// Per-entity dynamic mesh. Never write simulation vertices into a shared asset mesh.
     mesh: MeshId,
+    original_mesh: MeshId,
+    original_bounds: voodoo_core::BoundingSphere,
     solver: SoftBodyMesh,
     vertices: Vec<PackedVertex>,
     settings: SoftBodySettings,
@@ -30,12 +33,14 @@ impl SoftBodyRuntimeSystem {
     /// back to mesh-local coordinates when it is streamed to the renderer.
     pub fn attach(
         &mut self,
+        scene: &mut Scene,
+        renderer: &mut VoodooRenderer,
         entity: EntityId,
         mesh: MeshId,
         geometry: &GeometryBucket,
         world: Mat4,
         settings: SoftBodySettings,
-    ) -> Result<(), String> {
+    ) -> Result<MeshId, String> {
         let positions: Vec<[f32; 3]> = geometry.vertices.iter().map(|vertex| {
             world.transform_point3(Vec3::from_array(vertex.position)).to_array()
         }).collect();
@@ -47,6 +52,24 @@ impl SoftBodyRuntimeSystem {
             return Err("Soft-body mesh contains an out-of-range triangle index".into());
         }
 
+        // Replacing settings must first restore the source mesh. The previous
+        // simulation mesh is intentionally not reused because it contains deformed data.
+        self.remove(entity, scene);
+        let Some(instance) = scene.instances.iter().find(|instance| instance.entity == entity) else {
+            return Err("Soft-body entity has no render mesh instance".into());
+        };
+        let original_bounds = instance.local_bounds;
+
+        // Every simulated entity gets a private GPU vertex range. Scene primitives
+        // and imported assets commonly share MeshIds (especially cubes).
+        let dynamic_mesh = renderer.geometry.push_geometry(geometry);
+        let Some(instance) = scene.instances.iter_mut().find(|instance| instance.entity == entity) else {
+            return Err("Soft-body entity lost its render mesh instance".into());
+        };
+        instance.mesh = dynamic_mesh;
+        instance.local_bounds.radius = 1_000_000.0;
+        scene.instances_dirty = true;
+
         let mut solver = SoftBodyMesh::from_indexed_mesh(
             &positions,
             indices,
@@ -56,16 +79,31 @@ impl SoftBodyRuntimeSystem {
         );
         settings.apply_to(&mut solver);
         self.bodies.insert(entity, SoftBodyEntry {
-            mesh,
+            mesh: dynamic_mesh,
+            original_mesh: mesh,
+            original_bounds,
             solver,
             vertices: geometry.vertices.clone(),
             settings,
         });
-        Ok(())
+        Ok(dynamic_mesh)
     }
 
-    pub fn remove(&mut self, entity: EntityId) {
-        self.bodies.remove(&entity);
+    /// Detach simulation and restore the entity's original shared asset mesh.
+    pub fn remove(&mut self, entity: EntityId, scene: &mut Scene) {
+        let Some(entry) = self.bodies.remove(&entity) else {
+            return;
+        };
+        if let Some(instance) = scene.instances.iter_mut().find(|instance| instance.entity == entity) {
+            instance.mesh = entry.original_mesh;
+            instance.local_bounds = entry.original_bounds;
+            scene.instances_dirty = true;
+        }
+    }
+
+    /// Resolve the source mesh when editor settings are changed on an attached body.
+    pub fn source_mesh(&self, entity: EntityId) -> Option<MeshId> {
+        self.bodies.get(&entity).map(|entry| entry.original_mesh)
     }
 
     pub fn settings(&self, entity: EntityId) -> Option<&SoftBodySettings> {

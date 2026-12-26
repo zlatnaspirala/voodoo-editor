@@ -1,5 +1,5 @@
 use glam::{EulerRot, Quat, Vec3};
-use voodoo_core::{EntityId, LightKind, MaterialId, Scene, VertexAnimMode};
+use voodoo_core::{CameraUpdateMode, EntityId, LightKind, MaterialId, ProjectionMode, Scene, VertexAnimMode};
 use voodoo_render::VoodooRenderer;
 use voodoo_render::texture_atlas::{AtlasImage, build_texture_atlas};
 use voodoo_rhi::RhiDevice;
@@ -14,15 +14,20 @@ use voodoo_gltf::{NormalMapType, PbrMaterialTextureSet};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 fn compact_asset_label(path: &str) -> String {
-    const MAX_CHARS: usize = 26;
-    let mut chars = path.chars();
-    let shortened: String = chars.by_ref().take(MAX_CHARS).collect();
-    if chars.next().is_some() { format!("{shortened}…") } else { shortened }
+    const MAX_CHARS: usize = 34;
+    let chars: Vec<char> = path.chars().collect();
+    if chars.len() <= MAX_CHARS {
+        return path.to_owned();
+    }
+    // Keep the useful end of an asset path visible (folder + filename).
+    let tail: String = chars[chars.len() - (MAX_CHARS - 2)..].iter().collect();
+    format!("…/{tail}")
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PendingSpawnKind {
     SceneEntity,
+    CameraTarget,
     Cube,
     Sphere,
     PlanarWater,
@@ -39,18 +44,21 @@ fn draw_texture_slot(
     let mut changed = false;
     ui.horizontal(|ui| {
         ui.label(label).on_hover_text(tooltip);
+        let combo_width = (ui.available_width() - 4.0).max(140.0);
         egui::ComboBox::from_id_salt((label, material_id))
-            .width(155.0)
+            .width(combo_width)
             .selected_text(selected.as_deref().map(compact_asset_label).unwrap_or_else(|| "None".to_owned()))
             .show_ui(ui, |ui| {
-                ui.set_width(230.0);
-                ui.set_max_width(230.0);
-                if ui.selectable_label(selected.is_none(), "None").clicked() {
+                let popup_width = ui.available_width().max(230.0);
+                ui.set_min_width(popup_width);
+                ui.set_max_width(popup_width);
+                if ui.add_sized([ui.available_width(), 22.0], egui::SelectableLabel::new(selected.is_none(), "None")).clicked() {
                     *selected = None;
                     changed = true;
                 }
                 for entry in assets.entries.iter().filter(|entry| entry.kind == AssetKind::Texture) {
-                    if ui.add_sized([218.0, 22.0], egui::SelectableLabel::new(selected.as_deref() == Some(entry.rel_path.as_str()), compact_asset_label(&entry.rel_path))).on_hover_text(&entry.rel_path).clicked() {
+                    let row_width = ui.available_width();
+                    if ui.add_sized([row_width, 22.0], egui::SelectableLabel::new(selected.as_deref() == Some(entry.rel_path.as_str()), compact_asset_label(&entry.rel_path))).on_hover_text(&entry.rel_path).clicked() {
                         *selected = Some(entry.rel_path.clone());
                         changed = true;
                     }
@@ -656,6 +664,98 @@ impl HierarchyUiState {
                 });
             }
 
+            if let Some(camera) = scene.scene_camera_mut(eid) {
+                ui.separator();
+                ui.strong("Scene Camera Target");
+                let mut camera_changed = false;
+                ui.horizontal(|ui| {
+                    ui.label("Target:");
+                    camera_changed |= ui.text_edit_singleline(&mut camera.target).changed();
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Resolution:");
+                    camera_changed |= ui.add(egui::DragValue::new(&mut camera.width).range(1..=8192).prefix("W ")).changed();
+                    camera_changed |= ui.add(egui::DragValue::new(&mut camera.height).range(1..=8192).prefix("H ")).changed();
+                });
+                ui.horizontal(|ui| {
+                    camera_changed |= ui.checkbox(&mut camera.enabled, "Enabled").changed();
+                    let mut projection = camera.projection as u8;
+                    egui::ComboBox::from_id_salt(("scene_camera_projection", eid))
+                        .selected_text(match camera.projection {
+                            ProjectionMode::Perspective => "Perspective",
+                            ProjectionMode::Orthographic => "Orthographic",
+                        })
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut projection, ProjectionMode::Perspective as u8, "Perspective");
+                            ui.selectable_value(&mut projection, ProjectionMode::Orthographic as u8, "Orthographic");
+                        });
+                    let next_projection = if projection == ProjectionMode::Orthographic as u8 {
+                        ProjectionMode::Orthographic
+                    } else {
+                        ProjectionMode::Perspective
+                    };
+                    if next_projection != camera.projection {
+                        camera.projection = next_projection;
+                        camera_changed = true;
+                    }
+                });
+                match camera.projection {
+                    ProjectionMode::Perspective => {
+                        let mut fov_degrees = camera.fov_y_rad.to_degrees();
+                        ui.horizontal(|ui| {
+                            ui.label("FOV:");
+                            if ui.add(egui::DragValue::new(&mut fov_degrees).range(1.0..=179.0).suffix("°")).changed() {
+                                camera.fov_y_rad = fov_degrees.to_radians();
+                                camera_changed = true;
+                            }
+                        });
+                    }
+                    ProjectionMode::Orthographic => {
+                        ui.horizontal(|ui| {
+                            ui.label("Ortho height:");
+                            camera_changed |= ui.add(egui::DragValue::new(&mut camera.ortho_height).range(0.01..=10000.0)).changed();
+                        });
+                    }
+                }
+                ui.horizontal(|ui| {
+                    ui.label("Update:");
+                    let current_update_mode = match &camera.update_mode {
+                        CameraUpdateMode::EveryFrame => 0,
+                        CameraUpdateMode::Interval { .. } => 1,
+                        CameraUpdateMode::Manual => 2,
+                    };
+                    let mut update_mode = current_update_mode;
+                    egui::ComboBox::from_id_salt(("scene_camera_update_mode", eid))
+                        .selected_text(match update_mode {
+                            1 => "Interval",
+                            2 => "Manual",
+                            _ => "Every frame",
+                        })
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut update_mode, 0, "Every frame");
+                            ui.selectable_value(&mut update_mode, 1, "Interval");
+                            ui.selectable_value(&mut update_mode, 2, "Manual");
+                        });
+                    if update_mode != current_update_mode {
+                        camera.update_mode = match update_mode {
+                            1 => CameraUpdateMode::Interval { seconds: 0.25 },
+                            2 => CameraUpdateMode::Manual,
+                            _ => CameraUpdateMode::EveryFrame,
+                        };
+                        camera_changed = true;
+                    }
+                });
+                if let CameraUpdateMode::Interval { seconds } = &mut camera.update_mode {
+                    ui.horizontal(|ui| {
+                        ui.label("Interval:");
+                        camera_changed |= ui.add(egui::DragValue::new(seconds).range(0.01..=60.0).suffix(" s")).changed();
+                    });
+                }
+                if camera_changed {
+                    self.scene_modified = true;
+                }
+            }
+
             if let Some(mut tr) = scene.transforms.local(eid) {
                 ui.label("Transform");
                 let mut changed = false;
@@ -754,18 +854,20 @@ impl HierarchyUiState {
                                 let selected_asset = self.material_assets.get(&(eid, material_id));
                                 let selected_label = selected_asset.map_or("Inline material", String::as_str);
                                 ui.horizontal(|ui| {
-                                    ui.add_space((ui.available_width() - 190.0).max(0.0));
+                                    let combo_width = (ui.available_width() - 4.0).max(150.0);
                                     egui::ComboBox::from_id_salt(("material_asset_picker", eid, index))
                                         .selected_text(compact_asset_label(selected_label))
-                                        .width(190.0)
+                                        .width(combo_width)
                                         .show_ui(ui, |ui| {
-                                            ui.set_width(230.0);
-                                            ui.set_max_width(230.0);
-                                            if ui.selectable_label(selected_asset.is_none(), "Inline material").clicked() {
+                                            let popup_width = ui.available_width().max(230.0);
+                                            ui.set_min_width(popup_width);
+                                            ui.set_max_width(popup_width);
+                                            if ui.add_sized([ui.available_width(), 22.0], egui::SelectableLabel::new(selected_asset.is_none(), "Inline material")).clicked() {
                                                 self.pending_material_assignments.push((eid, material_id, String::new()));
                                             }
                                             for entry in assets.entries.iter().filter(|entry| entry.kind == AssetKind::Material) {
-                                                if ui.add_sized([218.0, 22.0], egui::SelectableLabel::new(selected_asset.map(String::as_str) == Some(entry.rel_path.as_str()), compact_asset_label(&entry.rel_path))).on_hover_text(&entry.rel_path).clicked() {
+                                                let row_width = ui.available_width();
+                                                if ui.add_sized([row_width, 22.0], egui::SelectableLabel::new(selected_asset.map(String::as_str) == Some(entry.rel_path.as_str()), compact_asset_label(&entry.rel_path))).on_hover_text(&entry.rel_path).clicked() {
                                                     self.pending_material_assignments.push((eid, material_id, entry.rel_path.clone()));
                                                 }
                                             }

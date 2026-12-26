@@ -1,4 +1,4 @@
-use crate::assets::{AssetEntry, AssetKind, AssetRegistry};
+use crate::assets::{AssetEntry, AssetKind, AssetRegistry, PbrMaterialDocument};
 use crate::project::SavedCinematicPath;
 use egui::{Color32, FontId, Pos2, Rect, RichText, Shape, Stroke, Vec2};
 use std::collections::HashMap;
@@ -33,6 +33,7 @@ pub enum AssetCategoryFilter {
     All,
     Models,
     Textures,
+    Materials,
     AnimBvh,
     Terrains,
     Fonts,
@@ -52,6 +53,7 @@ impl AssetCategoryFilter {
                 matches!(entry.kind, AssetKind::Texture)
                     || entry.folder().contains("texture")
             }
+            Self::Materials => matches!(entry.kind, AssetKind::Material),
             Self::AnimBvh => {
                 matches!(entry.kind, AssetKind::AnimBvh)
                     || entry.folder().starts_with("bvh")
@@ -66,6 +68,137 @@ impl AssetCategoryFilter {
             }
         }
     }
+}
+
+fn edit_video_material_settings(
+    ui: &mut egui::Ui,
+    assets: &mut AssetRegistry,
+    rel_path: &str,
+) -> Option<String> {
+    let bytes = assets.read_bytes(rel_path)?;
+    let mut document: PbrMaterialDocument = serde_json::from_slice(&bytes).ok()?;
+    ui.separator();
+    ui.strong("Video Material");
+    if document.video.is_none() {
+        if ui.button("Enable Video Source").clicked() {
+            document.video = Some(voodoo_gltf::VideoMaterialAsset::default());
+            return Some(match assets.save_material_document(rel_path, &document) {
+                Ok(()) => "Enabled video material settings".into(),
+                Err(error) => error,
+            });
+        }
+        return None;
+    }
+
+    let video = document.video.as_mut()?;
+    // This inspector reloads the material document from disk every frame, so
+    // every edited field must be persisted immediately or the next frame
+    // restores the previous value (often "No Source").
+    let mut changed = false;
+    let mut source_kind = match video.source.as_ref() {
+        Some(voodoo_gltf::VideoMaterialSource::File { .. }) => 1,
+        Some(voodoo_gltf::VideoMaterialSource::Webcam { .. }) => 2,
+        Some(voodoo_gltf::VideoMaterialSource::CameraRenderTarget { .. }) => 3,
+        None => 0,
+    };
+    egui::ComboBox::from_id_salt(("video_material_source", rel_path))
+        .selected_text(match source_kind {
+            1 => "Video File",
+            2 => "Webcam",
+            3 => "Camera Render Target",
+            _ => "No Source",
+        })
+        .show_ui(ui, |ui| {
+            ui.selectable_value(&mut source_kind, 0, "No Source");
+            ui.selectable_value(&mut source_kind, 1, "Video File");
+            ui.selectable_value(&mut source_kind, 2, "Webcam");
+            ui.selectable_value(&mut source_kind, 3, "Camera Render Target");
+        });
+    if source_kind != (match video.source.as_ref() {
+        Some(voodoo_gltf::VideoMaterialSource::File { .. }) => 1,
+        Some(voodoo_gltf::VideoMaterialSource::Webcam { .. }) => 2,
+        Some(voodoo_gltf::VideoMaterialSource::CameraRenderTarget { .. }) => 3,
+        None => 0,
+    }) {
+        changed = true;
+        video.source = match source_kind {
+            1 => Some(voodoo_gltf::VideoMaterialSource::File { asset: String::new() }),
+            2 => Some(voodoo_gltf::VideoMaterialSource::Webcam { device_id: None }),
+            3 => Some(voodoo_gltf::VideoMaterialSource::CameraRenderTarget { target: "camera_main".into() }),
+            _ => None,
+        };
+    }
+
+    match video.source.as_mut() {
+        Some(voodoo_gltf::VideoMaterialSource::File { asset }) => {
+            // Video files are selected from the project's Assets registry, just like
+            // other asset references. Keep this picker focused on supported MP4 files.
+            let video_files: Vec<String> = assets.entries.iter()
+                .filter(|entry| {
+                    Path::new(&entry.rel_path)
+                        .extension()
+                        .and_then(|extension| extension.to_str())
+                        .is_some_and(|extension| extension.eq_ignore_ascii_case("mp4"))
+                })
+                .map(|entry| entry.rel_path.clone())
+                .collect();
+
+            ui.label("Video file (MP4)");
+            let mut selected_asset = asset.clone();
+            egui::ComboBox::from_id_salt(("video_material_file", rel_path))
+                .width(ui.available_width().max(1.0))
+                .selected_text(if asset.trim().is_empty() {
+                    "Select an MP4 video…"
+                } else {
+                    asset.as_str()
+                })
+                .show_ui(ui, |ui| {
+                    if video_files.is_empty() {
+                        ui.label("No MP4 files found in Assets");
+                    }
+                    for path in &video_files {
+                        let response = ui.selectable_value(
+                            &mut selected_asset,
+                            path.clone(),
+                            path.as_str(),
+                        );
+                        response.on_hover_text(path);
+                    }
+                });
+            if selected_asset != *asset {
+                *asset = selected_asset;
+                changed = true;
+            }
+        }
+        Some(voodoo_gltf::VideoMaterialSource::Webcam { device_id }) => {
+            let mut id = device_id.clone().unwrap_or_default();
+            ui.label("Device ID (optional)");
+            if ui.text_edit_singleline(&mut id).changed() {
+                *device_id = if id.trim().is_empty() { None } else { Some(id) };
+                changed = true;
+            }
+        }
+        Some(voodoo_gltf::VideoMaterialSource::CameraRenderTarget { target }) => {
+            ui.label("Scene camera target");
+            changed |= ui.text_edit_singleline(target).changed();
+        }
+        None => {}
+    }
+
+    ui.horizontal_wrapped(|ui| {
+        changed |= ui.checkbox(&mut video.autoplay, "Autoplay").changed();
+        changed |= ui.checkbox(&mut video.looping, "Loop").changed();
+        changed |= ui.checkbox(&mut video.muted, "Muted").changed();
+    });
+    ui.label("UV fit: Stretch (Contain/Cover rendering is not active yet)");
+
+    if changed || ui.button("Save Video Settings").clicked() {
+        return Some(match assets.save_material_document(rel_path, &document) {
+            Ok(()) => format!("Saved video settings: {rel_path}"),
+            Err(error) => error,
+        });
+    }
+    None
 }
 
 fn contains_ascii_case_insensitive(haystack: &str, needle: &str) -> bool {
@@ -351,10 +484,13 @@ pub fn paint_asset_icon(
 }
 
 fn compact_asset_folder_label(path: &str) -> String {
-    const MAX_CHARS: usize = 22;
-    let mut chars = path.chars();
-    let shortened: String = chars.by_ref().take(MAX_CHARS).collect();
-    if chars.next().is_some() { format!("{shortened}…") } else { shortened }
+    const MAX_CHARS: usize = 30;
+    let chars: Vec<char> = path.chars().collect();
+    if chars.len() <= MAX_CHARS {
+        return path.to_owned();
+    }
+    let tail: String = chars[chars.len() - (MAX_CHARS - 2)..].iter().collect();
+    format!("…/{tail}")
 }
 
 #[derive(Default)]
@@ -420,58 +556,71 @@ impl AssetsPanelState {
         ui.set_clip_rect(ui.clip_rect().intersect(ui.max_rect()));
         let mut action = AssetsPanelAction::None;
 
-        // Top Header
+        // Compact header: keep the common information visible and move the
+        // less-frequent actions into one menu so narrow right docks do not overflow.
         ui.horizontal(|ui| {
             ui.heading("Assets");
+            ui.label(RichText::new(format!("{}", assets.entries.len())).weak().small());
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.small_button("Import PBR folder").on_hover_text("Detect maps in the current subfolder and save reusable .material assets").clicked() {
-                    let folder = self.subfolder_filter.trim().trim_matches('/').to_string();
-                    let documents = crate::assets::detect_pbr_texture_sets(&assets.entries, &folder);
-                    if let Some(root) = assets.root_dir.as_ref() {
-                        let dir = root.join("materials");
-                        let result = std::fs::create_dir_all(&dir).and_then(|_| {
-                            for doc in &documents {
-                                let safe_name: String = doc.name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect();
-                                let path = dir.join(format!("{safe_name}.material"));
-                                let bytes = serde_json::to_vec_pretty(doc).map_err(std::io::Error::other)?;
-                                std::fs::write(path, bytes)?;
+                ui.menu_button("⋯", |ui| {
+                    if ui.button("New video material").clicked() {
+                        match assets.create_video_material("NewVideo") {
+                            Ok(path) => {
+                                self.selected_rel_path = Some(path);
+                                self.cached = None;
                             }
-                            Ok(())
-                        });
-                        if let Err(error) = result {
-                            log::warn!("PBR texture folder import failed: {error}");
-                        } else {
-                            assets.rescan();
+                            Err(error) => log::warn!("Could not create video material: {error}"),
                         }
+                        ui.close_menu();
                     }
-                }
-                if ui.small_button("Open in folder")
-                    .on_hover_text("Open the selected asset's folder in the operating system file explorer")
-                    .clicked()
-                {
-                    if let Some(root) = assets.root_dir.as_ref() {
-                        let folder = self.selected_rel_path.as_deref()
-                            .and_then(|relative| Path::new(relative).parent())
-                            .filter(|parent| !parent.as_os_str().is_empty())
-                            .map(|parent| root.join(parent))
-                            .unwrap_or_else(|| root.clone());
-                        #[cfg(target_os = "windows")]
-                        let result = Command::new("explorer").arg(&folder).spawn();
-                        #[cfg(target_os = "macos")]
-                        let result = Command::new("open").arg(&folder).spawn();
-                        #[cfg(all(unix, not(target_os = "macos"), not(target_os = "emscripten")))]
-                        let result = Command::new("xdg-open").arg(&folder).spawn();
-                        #[cfg(not(target_os = "emscripten"))]
-                        if let Err(error) = result {
-                            log::warn!("Could not open asset folder {}: {error}", folder.display());
+                    if ui.button("Import PBR folder").clicked() {
+                        let folder = self.subfolder_filter.trim().trim_matches('/').to_string();
+                        let documents = crate::assets::detect_pbr_texture_sets(&assets.entries, &folder);
+                        if let Some(root) = assets.root_dir.as_ref() {
+                            let dir = root.join("materials");
+                            let result = std::fs::create_dir_all(&dir).and_then(|_| {
+                                for doc in &documents {
+                                    let safe_name: String = doc.name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect();
+                                    let path = dir.join(format!("{safe_name}.material"));
+                                    let bytes = serde_json::to_vec_pretty(doc).map_err(std::io::Error::other)?;
+                                    std::fs::write(path, bytes)?;
+                                }
+                                Ok(())
+                            });
+                            if let Err(error) = result {
+                                log::warn!("PBR texture folder import failed: {error}");
+                            } else {
+                                assets.rescan();
+                            }
                         }
+                        ui.close_menu();
                     }
-                }
-                if ui.small_button("Rescan").clicked() {
-                    assets.rescan();
-                    self.cached = None;
-                }
-                ui.label(format!("{} total assets", assets.entries.len()));
+                    if ui.button("Open selected folder").clicked() {
+                        if let Some(root) = assets.root_dir.as_ref() {
+                            let folder = self.selected_rel_path.as_deref()
+                                .and_then(|relative| Path::new(relative).parent())
+                                .filter(|parent| !parent.as_os_str().is_empty())
+                                .map(|parent| root.join(parent))
+                                .unwrap_or_else(|| root.clone());
+                            #[cfg(target_os = "windows")]
+                            let result = Command::new("explorer").arg(&folder).spawn();
+                            #[cfg(target_os = "macos")]
+                            let result = Command::new("open").arg(&folder).spawn();
+                            #[cfg(all(unix, not(target_os = "macos"), not(target_os = "emscripten")))]
+                            let result = Command::new("xdg-open").arg(&folder).spawn();
+                            #[cfg(not(target_os = "emscripten"))]
+                            if let Err(error) = result {
+                                log::warn!("Could not open asset folder {}: {error}", folder.display());
+                            }
+                        }
+                        ui.close_menu();
+                    }
+                    if ui.button("Rescan assets").clicked() {
+                        assets.rescan();
+                        self.cached = None;
+                        ui.close_menu();
+                    }
+                }).response.on_hover_text("Asset actions");
             });
         });
 
@@ -573,6 +722,11 @@ impl AssetsPanelState {
                     .iter()
                     .filter(|e| AssetCategoryFilter::Textures.matches(e))
                     .count();
+                let count_materials = assets
+                    .entries
+                    .iter()
+                    .filter(|e| AssetCategoryFilter::Materials.matches(e))
+                    .count();
                 let count_bvh = assets
                     .entries
                     .iter()
@@ -593,6 +747,7 @@ impl AssetsPanelState {
                     (AssetCategoryFilter::All, "All", total_all, Color32::from_rgb(180, 195, 215)),
                     (AssetCategoryFilter::Models, "Models", count_models, Color32::from_rgb(56, 189, 248)),
                     (AssetCategoryFilter::Textures, "Textures", count_textures, Color32::from_rgb(244, 63, 94)),
+                    (AssetCategoryFilter::Materials, "Materials", count_materials, Color32::from_rgb(250, 204, 21)),
                     (AssetCategoryFilter::AnimBvh, "BVH / Mocap", count_bvh, Color32::from_rgb(34, 197, 94)),
                     (AssetCategoryFilter::Terrains, "Terrains", count_terrains, Color32::from_rgb(45, 212, 191)),
                     (AssetCategoryFilter::Fonts, "Fonts", count_fonts, Color32::from_rgb(129, 140, 248)),
@@ -632,40 +787,45 @@ impl AssetsPanelState {
                     assets.entries[*left].folder() == assets.entries[*right].folder()
                 });
 
-                ui.horizontal(|ui| {
-                    ui.label("Folder:");
+                // Give the folder selector its own adaptive row and let search
+                // consume the full remaining width. This avoids minimum-width
+                // combinations overflowing when the inspector is dragged narrow.
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("Folder");
+                    let available = ui.available_width().max(1.0);
+                    let folder_width = (available - 8.0).clamp(64.0, 260.0);
                     let display_folder = if self.subfolder_filter.is_empty() { "All Subfolders" } else { self.subfolder_filter.as_str() };
                     egui::ComboBox::from_id_salt("assets_subfolder_cb")
-                        .width(180.0)
+                        .width(folder_width)
                         .selected_text(compact_asset_folder_label(display_folder))
                         .show_ui(ui, |ui| {
-                            ui.set_width(230.0);
-                            ui.set_max_width(230.0);
-                            if ui.selectable_label(self.subfolder_filter.is_empty(), "All Subfolders").clicked() {
+                            let popup_width = ui.available_width().max(230.0);
+                            ui.set_min_width(popup_width);
+                            ui.set_max_width(popup_width);
+                            if ui.add_sized([ui.available_width(), 22.0], egui::SelectableLabel::new(self.subfolder_filter.is_empty(), "All Subfolders")).clicked() {
                                 self.subfolder_filter.clear();
                             }
                             for &folder_index in &self.folder_index_scratch {
                                 let folder = assets.entries[folder_index].folder();
                                 let is_sel = self.subfolder_filter == folder;
-                                if ui.add_sized([218.0, 22.0], egui::SelectableLabel::new(is_sel, compact_asset_folder_label(folder))).on_hover_text(folder).clicked() {
+                                let row_width = ui.available_width();
+                                if ui.add_sized([row_width, 22.0], egui::SelectableLabel::new(is_sel, compact_asset_folder_label(folder))).on_hover_text(folder).clicked() {
                                     self.subfolder_filter.clear();
                                     self.subfolder_filter.push_str(folder);
                                 }
                             }
                         });
-
-                    if !self.subfolder_filter.is_empty() && ui.small_button("Clear").clicked() {
+                    if !self.subfolder_filter.is_empty() && ui.small_button("×").on_hover_text("Clear folder filter").clicked() {
                         self.subfolder_filter.clear();
                     }
-
-                    ui.separator();
-                    ui.label("Search:");
+                });
+                ui.horizontal(|ui| {
                     ui.add(
                         egui::TextEdit::singleline(&mut self.filter)
-                            .hint_text("glb, zombie, mutant...")
-                            .desired_width(120.0),
+                            .hint_text("Search assets…")
+                            .desired_width(ui.available_width().max(1.0)),
                     );
-                    if !self.filter.is_empty() && ui.small_button("×").clicked() {
+                    if !self.filter.is_empty() && ui.small_button("×").on_hover_text("Clear search").clicked() {
                         self.filter.clear();
                     }
                 });
@@ -832,6 +992,7 @@ impl AssetsPanelState {
                 // Selected Asset Preview Card
                 let mut request_delete: Option<String> = None;
                 let mut request_rename: Option<String> = None;
+                let mut video_status_message = None;
                 if let Some(selected_path) = self.selected_rel_path.clone() {
                     let needs_refresh = self
                         .cached
@@ -900,6 +1061,10 @@ impl AssetsPanelState {
                                     }
                                 }
 
+                                if preview.kind == AssetKind::Material {
+                                    video_status_message = edit_video_material_settings(ui, assets, &preview.rel_path);
+                                }
+
                                 let can_spawn = matches!(
                                     preview.kind,
                                     AssetKind::ModelGlb | AssetKind::ModelObj | AssetKind::TerrainJson
@@ -926,13 +1091,11 @@ impl AssetsPanelState {
                                         );
                                     }
                                     let is_bundled = assets.is_bundled_asset(&preview.rel_path);
-                                    if preview.kind == AssetKind::Material
-                                        && ui.add_enabled(!is_bundled, egui::Button::new("Rename")).clicked()
-                                    {
+                                    if ui.add_enabled(!is_bundled, egui::Button::new("Rename")).clicked() {
                                         self.rename_name = Path::new(&preview.rel_path)
                                             .file_stem()
                                             .and_then(|stem| stem.to_str())
-                                            .unwrap_or("Material")
+                                            .unwrap_or("Asset")
                                             .to_string();
                                         request_rename = Some(preview.rel_path.clone());
                                     }
@@ -952,6 +1115,9 @@ impl AssetsPanelState {
                 } else {
                     ui.label("No assets found matching current filters.");
                 }
+                if let Some(message) = video_status_message {
+                    self.status_message = Some(message);
+                }
 
                 if let Some(path) = request_rename {
                     self.rename_target = Some(path);
@@ -960,7 +1126,7 @@ impl AssetsPanelState {
                     let mut open = true;
                     let mut confirm_rename = false;
                     let mut cancel_rename = false;
-                    egui::Window::new("Rename material asset")
+                    egui::Window::new("Rename asset")
                         .collapsible(false)
                         .resizable(false)
                         .open(&mut open)
@@ -969,7 +1135,9 @@ impl AssetsPanelState {
                             ui.horizontal(|ui| {
                                 ui.label("Name:");
                                 ui.add(egui::TextEdit::singleline(&mut self.rename_name).desired_width(190.0));
-                                ui.label(".material");
+                                if let Some(extension) = Path::new(&path).extension().and_then(|ext| ext.to_str()) {
+                                    ui.label(format!(".{extension}"));
+                                }
                             });
                             ui.horizontal(|ui| {
                                 if ui.button("Rename").clicked() {
@@ -981,11 +1149,11 @@ impl AssetsPanelState {
                             });
                         });
                     if confirm_rename {
-                        match assets.rename_material_asset(&path, &self.rename_name) {
+                        match assets.rename_asset(&path, &self.rename_name) {
                             Ok(new_path) => {
                                 self.selected_rel_path = Some(new_path.clone());
                                 self.cached = None;
-                                self.status_message = Some(format!("Renamed material to {new_path}"));
+                                self.status_message = Some(format!("Renamed asset to {new_path}"));
                             }
                             Err(error) => self.status_message = Some(error),
                         }
