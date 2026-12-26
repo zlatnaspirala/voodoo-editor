@@ -74,6 +74,8 @@ struct ClusterMask {
 @group(0) @binding(12) var sprite_atlas_tex: texture_2d<f32>;
 @group(0) @binding(13) var material_atlas_tex: texture_2d<f32>;
 @group(0) @binding(14) var material_atlas_sampler: sampler;
+@group(0) @binding(15) var video_texture: texture_2d<f32>;
+@group(0) @binding(16) var video_sampler: sampler;
 
 struct VsIn {
     @location(0) position: vec3<f32>,
@@ -155,7 +157,7 @@ fn mapped_normal(mat: GpuMaterial, uv: vec2<f32>, world_normal: vec3<f32>, world
         normal_dx,
         normal_dy
     ).xyz * 2.0 - 1.0;
-    if (mat.extra_texture_flags.w != 0u) {
+    if ((mat.extra_texture_flags.w & 1u) != 0u) {
         tangent_normal.y = -tangent_normal.y;
     }
     let n = normalize(world_normal);
@@ -310,6 +312,9 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     // can vary between neighboring fragments, so implicit-derivative sampling is invalid.
     let base_dx = dpdx(base_uv);
     let base_dy = dpdy(base_uv);
+    let video_uv = fract(in.uv * mat.uv_scale_offset.xy + mat.uv_scale_offset.zw);
+    let video_dx = dpdx(video_uv);
+    let video_dy = dpdy(video_uv);
     let orm_dx = dpdx(orm_uv);
     let orm_dy = dpdy(orm_uv);
     let roughness_dx = dpdx(roughness_uv);
@@ -323,6 +328,11 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         let base_sample = textureSampleGrad(material_atlas_tex, material_atlas_sampler,
             base_uv, base_dx, base_dy);
         albedo *= srgb_to_linear(base_sample.rgb);
+    }
+    if ((mat.extra_texture_flags.w & 2u) != 0u) {
+        let video_sample = textureSampleGrad(video_texture, video_sampler,
+            video_uv, video_dx, video_dy);
+        albedo *= srgb_to_linear(video_sample.rgb);
     }
     let n = mapped_normal(mat, material_coord, in.world_normal, in.world_tangent);
     var sprite_emissive = vec3<f32>(0.0);
