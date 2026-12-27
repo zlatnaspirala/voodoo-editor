@@ -73,24 +73,27 @@ impl FluidRuntimeSystem {
         renderer: &mut VoodooRenderer,
         encoder: &mut dyn RhiCommandEncoder,
         frame_delta: f32,
+        simulate: bool,
     ) {
         for (&key, instance) in &mut self.instances {
             if !instance.enabled {
                 continue;
             }
-            instance.accumulator += frame_delta.clamp(0.0, 0.1);
-            let mut steps = 0;
-            while instance.accumulator >= instance.fixed_time_step
-                && steps < instance.max_substeps
-            {
-                instance.solver.record_step(rhi, encoder, instance.fixed_time_step);
-                instance.accumulator -= instance.fixed_time_step;
-                steps += 1;
-            }
-            // Drop excess whole steps instead of spiralling after a long frame.
-            if instance.accumulator >= instance.fixed_time_step {
-                let dropped = (instance.accumulator / instance.fixed_time_step).floor();
-                instance.accumulator -= dropped * instance.fixed_time_step;
+            if simulate {
+                instance.accumulator += frame_delta.clamp(0.0, 0.1);
+                let mut steps = 0;
+                while instance.accumulator >= instance.fixed_time_step
+                    && steps < instance.max_substeps
+                {
+                    instance.solver.record_step(rhi, encoder, instance.fixed_time_step);
+                    instance.accumulator -= instance.fixed_time_step;
+                    steps += 1;
+                }
+                // Drop excess whole steps instead of spiralling after a long frame.
+                if instance.accumulator >= instance.fixed_time_step {
+                    let dropped = (instance.accumulator / instance.fixed_time_step).floor();
+                    instance.accumulator -= dropped * instance.fixed_time_step;
+                }
             }
             renderer.set_fluid_particles(
                 rhi,
