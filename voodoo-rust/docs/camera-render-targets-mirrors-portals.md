@@ -11,15 +11,15 @@ The first runtime foundations are now implemented on `dev`:
 - `voodoo-render::RenderTargetManager` creates sampleable color targets with optional depth, stable handles for unchanged descriptors, resize/release operations, and an attachment feedback-loop guard. `VoodooRenderer` owns the manager.
 - `SceneCameraData` is an entity component with target name, resolution, projection, clipping planes, enable state, and every-frame/interval/manual update modes. Runtime project entities can serialize and restore this component.
 - `VoodooRenderer` renders enabled scene cameras into their named targets before the main view, using the existing compatibility forward pass as a shared cross-backend camera pass. Targets are resized and removed with their scene-camera lifecycle.
-- A material can select a named camera target through `VideoMaterialSource::CameraRenderTarget`; the target output is sampleable in the WebGPU PBR and WebGL2 compatibility shaders.
+- A material can select a named camera target through `VideoMaterialSource::CameraRenderTarget`; the target output is sampleable in the WebGPU PBR and WebGL2 compatibility shaders. The Windows Editor Assets inspector now lists the active scene-camera target names for selection.
 - Video material settings are serializable in `.material` assets. The Assets panel can create a Video Material and edit its source (file, webcam, or camera target), autoplay, loop, and mute settings.
 - Browser file/webcam frames are copied from the browser bridge into WASM memory and uploaded to a persistent RGBA8 GPU texture. Both WebGPU PBR and WebGL2 compatibility shaders sample it.
 
 **Current first-pass limitations:**
 - The current renderer binds one shared live video feed and one shared camera-target output per frame. Additional distinct sources/targets are deliberately skipped or warned about rather than silently routed to the wrong material.
 - Camera target rendering currently uses the compatibility forward pass (basic PBR/material sampling); it does not yet run the full deferred, shadow, SSR, water, and post-processing pipeline.
-- Browser video playback is implemented; native file/webcam decoding is not yet connected. Video material currently uses Stretch UV sampling; Contain/Cover settings are reserved but not yet applied.
-- Scene-camera data is supported by the runtime project schema, but the Editor scene-component authoring UI and full VM node workflows are still outstanding.
+- Browser video playback and native Windows MP4 decoding are implemented. Native Windows webcam capture is now connected through Media Foundation and the shared VideoTexture upload path; Windows CI and physical-device verification are still required. Video material currently uses Stretch UV sampling; Contain/Cover settings are reserved but not yet applied.
+- Scene-camera data is supported by the runtime project schema and the Editor can create scene-camera entities and select their named outputs in Video Material settings. Full VM node workflows are still outstanding.
 - Mirror reflection cameras, portal camera mapping/traversal, recursion, and end-to-end native/WebGPU/WebGL2 verification are not implemented yet.
 
 
