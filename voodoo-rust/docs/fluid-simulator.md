@@ -1,6 +1,6 @@
 # GPU Fluid Simulator
 
-Status: Milestone 1 GPU solver scaffold plus deterministic falling-block seed are in `dev`; native shader/build validation and runtime preview are still pending.
+Status: GPU SPH solver and first depth-aware GPU particle renderer are implemented on `dev`; native Windows validation is pending.
 
 ## Technology decision
 
@@ -43,7 +43,7 @@ Use a cell size at least the SPH smoothing radius and search the 27 adjacent cel
 
 The first smoke scene uses `FluidParticleBlock::falling_block(&FluidSettings::default(), [8, 8, 8], 0.14, [0.0, 2.0, 0.0])`. It produces 512 particles arranged as a centered lattice block, initially at rest and above the center of the bounded simulation domain. The helper estimates the equilibrium rest density for that lattice so the block is not initialized with an arbitrary 1,000-unit pressure target.
 
-The native compute smoke example is `cargo run -p voodoo-editor --example 11_gpu_fluid_falling_block`. It creates the block, constructs the GPU solver and records fixed substeps into the frame's existing command encoder. The simulation domain currently supplies six boundary planes; a separate floor mesh/render pass is not part of this smoke test. The CPU helper only creates initial data; it does not simulate particles. The example reports solver/step diagnostics, but does not draw the particle positions yet.
+The native compute smoke example is `cargo run -p voodoo-editor --example 11_gpu_fluid_falling_block`. It creates the block, constructs the GPU solver and records fixed substeps into the frame's existing command encoder. The simulation domain currently supplies six boundary planes; a separate floor mesh/render pass is not part of this smoke test. The CPU helper only creates initial data; it does not simulate particles. The example renders the live positions as depth-correct sphere impostors directly from the solver's ping-pong storage buffers. The renderer creates the two bind groups once, switches the active state without rebuilding resources, and draws into the scene HDR/depth targets before post-processing. There is no CPU readback or per-frame GPU resource creation.
 
 ## Adaptive performance
 
@@ -70,13 +70,14 @@ The selected Fluid Simulator entity will expose General, Particles, Fluid, Simul
 - The demo seed is generated on the CPU once; all per-step neighbor search and simulation work remains on the GPU.
 - Device storage-binding limits and total-memory budget are checked before allocations.
 - Added an Editor frame-encoder compute hook and a fixed-step smoke example so SPH dispatches run in the same command buffer as the frame.
-- Pending: native WGPU shader validation and particle rendering so the falling motion is visible in the viewport. 
+- Added a GPU-driven particle render pass with depth-correct sphere impostors, persistent bind groups for both ping-pong states, and direct reads from solver storage buffers.
+- Pending: native Windows shader/build validation, soft particle intersections and higher-quality surface reconstruction. 
 
 
 ### Milestone 2 — particle rendering
-- Render from GPU-resident particle data without readback.
-- Depth-aware particles and soft intersections.
-- Optional surface reconstruction at higher quality; particles remain the fallback.
+- [x] Render from GPU-resident particle data without readback.
+- [x] Depth-aware sphere impostors integrated before scene post-processing.
+- [ ] Soft intersections and optional surface reconstruction at higher quality; particles remain the fallback.
 
 ### Milestone 3 — scene/editor integration
 - Backwards-compatible optional fluid component on saved entities.
