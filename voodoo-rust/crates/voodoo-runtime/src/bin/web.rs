@@ -783,7 +783,7 @@ mod web {
         physics: &'a mut PhysicsWorld,
         renderer: &'a mut VoodooRenderer,
         rhi: &'a mut dyn RhiDevice,
-        fluid_runtime: &'a mut crate::FluidRuntimeSystem,
+        fluid_runtime: &'a mut FluidRuntimeSystem,
         net: &'a mut NetworkSession,
         animations: &'a mut Vec<RuntimeAnimation>,
         cinematic_paths: &'a [SavedCinematicPath],
