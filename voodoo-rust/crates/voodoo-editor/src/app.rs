@@ -2197,6 +2197,40 @@ impl<'a> EngineScriptHost for AppScriptHost<'a> {
         }
     }
 
+    fn fluid_get_float(&self, slot: usize, property: &str) -> f32 {
+        self.fluid_runtime.get_float_property(slot as u64, property).unwrap_or(0.0)
+    }
+
+    fn fluid_set_float(&mut self, slot: usize, property: &str, value: f32) {
+        if let Err(error) = self.fluid_runtime.set_float_property(slot as u64, property, value) {
+            log::warn!("[Fluid] Could not set '{property}' on entity slot {slot}: {error:?}");
+        }
+    }
+
+    fn fluid_get_vec3(&self, slot: usize, property: &str) -> Vec3 {
+        self.fluid_runtime.get_vec3_property(slot as u64, property)
+            .map(Vec3::from_array)
+            .unwrap_or(Vec3::ZERO)
+    }
+
+    fn fluid_set_vec3(&mut self, slot: usize, property: &str, value: Vec3) {
+        if let Err(error) = self.fluid_runtime.set_vec3_property(slot as u64, property, value.to_array()) {
+            log::warn!("[Fluid] Could not set '{property}' on entity slot {slot}: {error:?}");
+        }
+    }
+
+    fn fluid_set_enabled(&mut self, slot: usize, enabled: bool) {
+        if let Err(error) = self.fluid_runtime.set_enabled(slot as u64, enabled) {
+            log::warn!("[Fluid] Could not change enabled state for entity slot {slot}: {error:?}");
+        }
+    }
+
+    fn fluid_reset(&mut self, slot: usize) {
+        if let Err(error) = self.fluid_runtime.reset(self.rhi, self.renderer, slot as u64) {
+            log::warn!("[Fluid] Could not reset simulation for entity slot {slot}: {error:?}");
+        }
+    }
+
     fn add_kinematic_box(&mut self, slot: usize, role: u32, half_extents: Vec3) {
         if slot >= self.scene.transforms.len() {
             return;
