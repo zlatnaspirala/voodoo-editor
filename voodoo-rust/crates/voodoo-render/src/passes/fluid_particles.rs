@@ -172,3 +172,19 @@ impl FluidParticlePass {
         rhi.destroy_shader(self.shader);
     }
 }
+
+#[cfg(test)]
+mod shader_tests {
+    #[test]
+    fn fluid_particle_shader_validates_both_stages() {
+        let module = naga::front::wgsl::parse_str(include_str!("../shaders/fluid_particles.wgsl"))
+            .expect("fluid particle WGSL must parse");
+        let mut validator = naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::all(),
+        );
+        validator.validate(&module).expect("fluid particle WGSL must validate");
+        assert!(module.entry_points.iter().any(|entry| entry.name == "vs_main"));
+        assert!(module.entry_points.iter().any(|entry| entry.name == "fs_main"));
+    }
+}
