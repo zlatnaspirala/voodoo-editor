@@ -121,7 +121,6 @@ fn compute_forces(@builtin(global_invocation_id) gid: vec3<u32>) {
                             pressure_force += -params.params1.y * params.params1.y * pressure_scale
                                 * grad * (delta / distance);
                             let laplacian = 45.0 / (PI * pow(h, 6.0)) * (h - distance);
-                            viscosity_force += params.params0.x * vec3<f32>(0.0);
                             viscosity_force += params.params1.x * params.params1.y * params.params1.y
                                 * (velocities_in[j].xyz - v_i) / rho_j * laplacian;
                         }
