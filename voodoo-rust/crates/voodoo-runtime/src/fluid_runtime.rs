@@ -196,7 +196,8 @@ impl FluidRuntimeSystem {
 
     /// Reads a live scalar property from a running fluid instance.
     pub fn get_float_property(&self, key: u64, property: &str) -> Option<f32> {
-        let settings = &self.instances.get(&key)?.settings;
+        let instance = self.instances.get(&key)?;
+        let settings = &instance.settings;
         match property.trim().to_ascii_lowercase().as_str() {
             "pressure_stiffness" => Some(settings.pressure_stiffness),
             "viscosity" => Some(settings.viscosity),
@@ -205,7 +206,7 @@ impl FluidRuntimeSystem {
             "particle_mass" => Some(settings.particle_mass),
             "fixed_time_step" => Some(settings.fixed_time_step),
             "max_substeps" => Some(settings.max_substeps as f32),
-            "particle_count" => Some(settings.particle_count as f32),
+            "particle_count" => Some(instance.solver.active_particle_count() as f32),
             "max_particles" => Some(settings.max_particles as f32),
             "smoothing_radius" => Some(settings.smoothing_radius),
             _ => None,
