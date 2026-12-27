@@ -664,6 +664,7 @@ use winit::{application::ApplicationHandler,dpi::{LogicalSize,PhysicalPosition},
         scene: &'a mut Scene,
         renderer: &'a mut VoodooRenderer,
         rhi: &'a mut dyn RhiDevice,
+        fluid_runtime: &'a mut crate::FluidRuntimeSystem,
         physics: &'a mut PhysicsWorld,
         net: &'a mut NetworkSession,
         animations: &'a mut Vec<RuntimeAnimation>,
@@ -1132,6 +1133,34 @@ use winit::{application::ApplicationHandler,dpi::{LogicalSize,PhysicalPosition},
             }
         }
 
+        fn fluid_get_float(&self, slot: usize, property: &str) -> f32 {
+            self.fluid_runtime.get_float_property(slot as u64, property).unwrap_or(0.0)
+        }
+        fn fluid_set_float(&mut self, slot: usize, property: &str, value: f32) {
+            if let Err(error) = self.fluid_runtime.set_float_property(slot as u64, property, value) {
+                log::warn!("[Fluid] Could not set '{property}' on runtime entity slot {slot}: {error:?}");
+            }
+        }
+        fn fluid_get_vec3(&self, slot: usize, property: &str) -> Vec3 {
+            self.fluid_runtime.get_vec3_property(slot as u64, property)
+                .map(Vec3::from_array).unwrap_or(Vec3::ZERO)
+        }
+        fn fluid_set_vec3(&mut self, slot: usize, property: &str, value: Vec3) {
+            if let Err(error) = self.fluid_runtime.set_vec3_property(slot as u64, property, value.to_array()) {
+                log::warn!("[Fluid] Could not set '{property}' on runtime entity slot {slot}: {error:?}");
+            }
+        }
+        fn fluid_set_enabled(&mut self, slot: usize, enabled: bool) {
+            if let Err(error) = self.fluid_runtime.set_enabled(slot as u64, enabled) {
+                log::warn!("[Fluid] Could not change enabled state for runtime entity slot {slot}: {error:?}");
+            }
+        }
+        fn fluid_reset(&mut self, slot: usize) {
+            if let Err(error) = self.fluid_runtime.reset(self.rhi, self.renderer, slot as u64) {
+                log::warn!("[Fluid] Could not reset runtime simulation for entity slot {slot}: {error:?}");
+            }
+        }
+
         fn add_mesh(
             &mut self,
             name: &str,
@@ -1361,7 +1390,7 @@ fn frame(s:&mut RuntimeState,dt:f32){
    });
   }
   let has_net_events=!incoming_net.is_empty();
-  {let mut host=RuntimeScriptHost{scene:&mut s.scene,renderer:&mut s.renderer,rhi:&mut s.rhi,physics:&mut s.physics,net:&mut s.net,animations:&mut s.animations,cinematic_paths:&s.cinematic_paths,cinematic_playback:&mut s.cinematic_playback,active_script_entity:None,dt};execute_main_script_frame(&mut s.vm,&s.script,&mut s.started,has_collisions,has_net_events,&mut host)}
+  {let mut host=RuntimeScriptHost{scene:&mut s.scene,renderer:&mut s.renderer,rhi:&mut s.rhi,physics:&mut s.physics,net:&mut s.net,animations:&mut s.animations,cinematic_paths:&s.cinematic_paths,cinematic_playback:&mut s.cinematic_playback,fluid_runtime:&mut s.fluid_runtime,active_script_entity:None,dt};execute_main_script_frame(&mut s.vm,&s.script,&mut s.started,has_collisions,has_net_events,&mut host)}
   // Collect after main-script events so entities spawned during OnStart/OnTick are included.
   s.active_sub_script_ids.clear();
   for &entity in s.entity_sub_scripts.keys(){if s.scene.entities.contains_key(entity){s.active_sub_script_ids.push(entity)}}
@@ -1390,7 +1419,7 @@ fn frame(s:&mut RuntimeState,dt:f32){
   }
   s.net_entities_scratch.sort_unstable();
   s.net_entities_scratch.dedup();
-  {let mut host=RuntimeScriptHost{scene:&mut s.scene,renderer:&mut s.renderer,rhi:&mut s.rhi,physics:&mut s.physics,net:&mut s.net,animations:&mut s.animations,cinematic_paths:&s.cinematic_paths,cinematic_playback:&mut s.cinematic_playback,active_script_entity:None,dt};execute_sub_script_frame(&s.entity_sub_scripts,&mut s.entity_sub_script_vms,&mut s.sub_scripts_dispatched_loaded,&s.active_sub_script_ids,&s.collision_entities_scratch,&s.net_entities_scratch,&mut host)}
+  {let mut host=RuntimeScriptHost{scene:&mut s.scene,renderer:&mut s.renderer,rhi:&mut s.rhi,physics:&mut s.physics,net:&mut s.net,animations:&mut s.animations,cinematic_paths:&s.cinematic_paths,cinematic_playback:&mut s.cinematic_playback,fluid_runtime:&mut s.fluid_runtime,active_script_entity:None,dt};execute_sub_script_frame(&s.entity_sub_scripts,&mut s.entity_sub_script_vms,&mut s.sub_scripts_dispatched_loaded,&s.active_sub_script_ids,&s.collision_entities_scratch,&s.net_entities_scratch,&mut host)}
   for (slot_u32, _) in s.net.tracked_slots() {
    if !s.net.owns_entity(slot_u32) { continue; }
    let slot = slot_u32 as usize;
