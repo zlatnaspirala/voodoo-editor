@@ -217,6 +217,8 @@ impl WgpuRhiDevice {
             compute_supported: has_compute,
             indirect_draw_supported: has_indirect,
             storage_buffers_in_vertex: has_vs_storage,
+            max_storage_buffer_binding_size: limits.max_storage_buffer_binding_size as u64,
+            max_storage_buffers_per_shader_stage: limits.max_storage_buffers_per_shader_stage,
             backend_name,
             surface_format: convert::from_wgpu_format(format),
         };
@@ -865,6 +867,22 @@ impl RhiDevice for WgpuRhiDevice {
         if let Some(b) = res.bind_groups.remove(bg) {
             res.retired_bind_groups.push(b);
         }
+    }
+
+    fn destroy_bind_group_layout(&mut self, layout: BindGroupLayoutHandle) {
+        self.resources.write().unwrap().bg_layouts.remove(layout);
+    }
+
+    fn destroy_shader(&mut self, shader: ShaderHandle) {
+        self.resources.write().unwrap().shaders.remove(shader);
+    }
+
+    fn destroy_render_pipeline(&mut self, pipeline: RenderPipelineHandle) {
+        self.resources.write().unwrap().render_pipelines.remove(pipeline);
+    }
+
+    fn destroy_compute_pipeline(&mut self, pipeline: ComputePipelineHandle) {
+        self.resources.write().unwrap().compute_pipelines.remove(pipeline);
     }
 
     fn create_render_pipeline(&mut self, desc: &RenderPipelineDescriptor<'_>) -> RenderPipelineHandle {
