@@ -6304,18 +6304,20 @@ impl VoodooEditorApp {
                                     }
 
                                     for entity in std::mem::take(&mut self.hierarchy.pending_fluid_updates) {
-                                        if let (Some(settings), Some(slot)) = (
-                                            self.entity_fluid_settings.get(&entity).cloned(),
-                                            self.scene.transforms.slot_of(entity),
-                                        ) {
-                                            if let Err(error) = self.fluid_runtime.attach(
-                                                rhi,
-                                                &mut self.renderer,
-                                                slot as u64,
-                                                &settings,
+                                        if self.node_canvas.script_running {
+                                            if let (Some(settings), Some(slot)) = (
+                                                self.entity_fluid_settings.get(&entity).cloned(),
+                                                self.scene.transforms.slot_of(entity),
                                             ) {
-                                                self.project.status_message = format!("Fluid Simulation update failed: {error:?}");
-                                                log::warn!("[Fluid] Could not rebuild solver for {:?}: {error:?}", entity);
+                                                if let Err(error) = self.fluid_runtime.attach(
+                                                    rhi,
+                                                    &mut self.renderer,
+                                                    slot as u64,
+                                                    &settings,
+                                                ) {
+                                                    self.project.status_message = format!("Fluid Simulation update failed: {error:?}");
+                                                    log::warn!("[Fluid] Could not rebuild solver for {:?}: {error:?}", entity);
+                                                }
                                             }
                                         }
                                     }
@@ -7511,8 +7513,18 @@ impl VoodooEditorApp {
             );
             self.node_canvas.script_running = true;
             self.node_canvas.script_status = "VM running".into();
+            let fluid_entities: Vec<(u64, voodoo_runtime::fluid::FluidSettings)> =
+                self.entity_fluid_settings.iter().filter_map(|(entity, settings)| {
+                    self.scene.transforms.slot_of(*entity).map(|slot| (slot as u64, settings.clone()))
+                }).collect();
+            for (key, settings) in fluid_entities {
+                if let Err(error) = self.fluid_runtime.attach(rhi, &mut self.renderer, key, &settings) {
+                    log::warn!("[Fluid] Could not start simulation entity {key}: {error:?}");
+                }
+            }
         }
         if self.node_canvas.stop_requested {
+            self.fluid_runtime.clear(rhi, &mut self.renderer);
             self.node_canvas.stop_requested = false;
             self.node_canvas.script_running = false;
             self.script_vm = ScriptVm::new();
@@ -7945,11 +7957,6 @@ impl VoodooEditorApp {
                         settings.particle_count = 512;
                         settings.max_particles = 2048;
                         self.entity_fluid_settings.insert(eid, settings.clone());
-                        if let Some(slot) = self.scene.transforms.slot_of(eid) {
-                            if let Err(error) = self.fluid_runtime.attach(rhi, &mut self.renderer, slot as u64, &settings) {
-                                log::warn!("[Fluid] Could not create child simulation: {error:?}");
-                            }
-                        }
                         self.subscript_window.selected_child = Some(eid);
                     }
                     PendingSpawnKind::PlanarWater => {
@@ -8267,14 +8274,10 @@ impl VoodooEditorApp {
                 settings.particle_count = 512;
                 settings.max_particles = 2048;
                 self.entity_fluid_settings.insert(entity, settings.clone());
-                let init_result = self.scene.transforms.slot_of(entity)
-                    .ok_or(voodoo_runtime::FluidRuntimeError::Gpu(voodoo_runtime::fluid::FluidGpuError::ResourceCreation))
-                    .and_then(|slot| self.fluid_runtime.attach(rhi, &mut self.renderer, slot as u64, &settings));
                 self.hierarchy.selected_entity = Some(entity);
-                self.project.status_message = match init_result {
-                    Ok(()) => format!("Created GPU Fluid Simulation '{name}'. Configure its SPH component in the Inspector; particle state is transient."),
-                    Err(error) => format!("Created Fluid Simulation '{name}', but GPU initialization failed: {error:?}"),
-                };
+                self.project.status_message = format!(
+                    "Created Fluid Simulation '{name}'. Press Play to initialize its GPU solver; particle state is transient."
+                );
             }
             PendingSpawnKind::PlanarWater => {
                 let eid = self.scene.spawn_water_plane(WaterPlaneData::default());
@@ -9285,12 +9288,7 @@ impl VoodooEditorApp {
             }
             self.entity_primitives.insert(eid, se.primitive);
             if let Some(fluid) = se.fluid.clone() {
-                self.entity_fluid_settings.insert(eid, fluid.clone());
-                if let Some(slot) = self.scene.transforms.slot_of(eid) {
-                    if let Err(error) = self.fluid_runtime.attach(rhi, &mut self.renderer, slot as u64, &fluid) {
-                        log::warn!("[Fluid] Could not restore '{}': {error:?}", se.name);
-                    }
-                }
+                self.entity_fluid_settings.insert(eid, fluid);
             }
             name_to_eid.insert(se.name.clone(), eid);
             restored_entity_ids.push(eid);
