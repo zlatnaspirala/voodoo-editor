@@ -63,6 +63,8 @@ pub enum SavedPrimitiveKind {
     Plane,
     PlanarWater,
     Light,
+    /// GPU-driven SPH simulation component; particle data remains transient.
+    FluidSimulation,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -298,6 +300,10 @@ pub struct SavedEntity {
     /// Optional XPBD cloth / volumetric soft-body simulation attached to a mesh slot.
     #[serde(default)]
     pub soft_body: Option<SoftBodySettings>,
+    /// Small authored SPH configuration. GPU buffers and particle state are never serialized.
+    #[cfg(feature = "fluid-simulation")]
+    #[serde(default)]
+    pub fluid: Option<voodoo_fluid::FluidSettings>,
     /// Per-entity automatic replication channels; legacy projects default to disabled.
     #[serde(default)]
     pub network: SavedNetworkSettings,
