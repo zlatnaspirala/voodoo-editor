@@ -43,6 +43,9 @@ path = "../../examples/09_softbody_physics.rs"
 [[example]]
 name = "10_kinematic_custom_aabb"
 path = "../../examples/10_kinematic_custom_aabb.rs"
+[[example]]
+name = "11_gpu_fluid_falling_block"
+path = "../../examples/11_gpu_fluid_falling_block.rs"
 
 [dependencies]
 voodoo-runtime = { path = "../voodoo-runtime", features = ["fluid-simulation"] }
