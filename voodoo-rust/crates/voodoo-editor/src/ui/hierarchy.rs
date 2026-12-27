@@ -308,6 +308,7 @@ impl HierarchyUiState {
                         if scene.kinematic.bodies.values().any(|body| body.entity == Some(id)) { ui.weak("kinematic"); }
                         if scene.instances.iter().any(|instance| instance.entity == id) { ui.weak("mesh"); }
                         if scene.splat_instances.iter().any(|splat| splat.entity == id) { ui.weak("splat"); }
+                        if fluid_settings.contains_key(&id) { ui.weak("fluid"); }
                         if imported_animations.iter().any(|(_, entities, _, _, _, _, _)| entities.contains(&id)) { ui.weak("animation"); }
                         if let Some(ss) = sub_scripts.get(&id) { ui.weak(if ss.is_controller { "controller" } else { "sub" }); }
                     });

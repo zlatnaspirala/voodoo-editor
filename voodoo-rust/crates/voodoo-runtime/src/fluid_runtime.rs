@@ -84,6 +84,11 @@ impl FluidRuntimeSystem {
         if !settings.enabled {
             return Ok(());
         }
+        if !rhi.caps().storage_buffers_in_vertex {
+            return Err(FluidRuntimeError::Render(
+                "The selected GPU backend cannot read storage buffers in the vertex stage.".into(),
+            ));
+        }
         let spacing = (settings.smoothing_radius * 0.28)
             .max(settings.particle_radius * 2.2);
         let block = FluidParticleBlock::falling_block(

@@ -46,7 +46,7 @@ The deterministic compute/render smoke example is `cargo run -p voodoo-editor --
 
 ## Adaptive performance
 
-Quality presets are starting points, not locks: Low 2,048; Medium 8,192; High 32,768; Ultra 65,536. The component starts at 4,096 particles with 8,192 capacity.
+Quality presets are starting points, not locks: Low 2,048; Medium 8,192; High 32,768; Ultra 65,536. The generic `FluidSettings` default is 4,096 particles with 8,192 capacity. The Stage 1 falling-block entity deliberately starts with 512 particles and 2,048 capacity for predictable first-run testing.
 
 Keep allocation capacity stable and adapt the active particle count using smoothed simulation timing. Reduce active count/substeps when over budget and restore gradually after sustained headroom. Track simulation cost separately from particle rendering cost. Expose active count, capacity, simulation milliseconds, capped steps and selected backend as diagnostics.
 
