@@ -99,7 +99,10 @@ impl FluidGpuSolver {
             return Err(FluidGpuError::MemoryBudgetExceeded);
         }
         let capacity = settings.max_particles;
-        if initial_positions.len() > capacity as usize || initial_velocities.len() > capacity as usize {
+        if initial_positions.len() != settings.particle_count as usize
+            || (!initial_velocities.is_empty()
+                && initial_velocities.len() != settings.particle_count as usize)
+        {
             return Err(FluidGpuError::InvalidSettings);
         }
 
@@ -264,6 +267,13 @@ impl FluidGpuSolver {
 
     pub fn capacity(&self) -> u32 { self.capacity }
     pub fn active_particle_count(&self) -> u32 { self.settings.particle_count.min(self.capacity) }
+    pub fn set_active_particle_count(&mut self, count: u32) -> Result<(), FluidGpuError> {
+        if count > self.capacity {
+            return Err(FluidGpuError::InvalidSettings);
+        }
+        self.settings.particle_count = count;
+        Ok(())
+    }
     pub fn current_position_buffer(&self) -> BufferHandle { self.states[self.active_state].positions }
     pub fn current_velocity_buffer(&self) -> BufferHandle { self.states[self.active_state].velocities }
 
