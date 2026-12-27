@@ -6291,6 +6291,7 @@ impl VoodooEditorApp {
                                         &self.entity_sub_scripts,
                                         &self.hierarchy_hidden_entities,
                                         &self.imported_animations,
+                                        &mut self.entity_fluid_settings,
                                     );
                                     for entity in std::mem::take(&mut self.hierarchy.pending_soft_body_updates) {
                                         if let Some(settings) = self.hierarchy.soft_body_settings.get(&entity).cloned() {
@@ -6300,6 +6301,32 @@ impl VoodooEditorApp {
                                     if let Some(entity) = self.hierarchy.pending_remove_soft_body.take() {
                                         self.hierarchy.soft_body_settings.remove(&entity);
                                         self.soft_bodies.remove(entity, &mut self.scene);
+                                    }
+
+                                    for entity in std::mem::take(&mut self.hierarchy.pending_fluid_updates) {
+                                        if let (Some(settings), Some(slot)) = (
+                                            self.entity_fluid_settings.get(&entity).cloned(),
+                                            self.scene.transforms.slot_of(entity),
+                                        ) {
+                                            if let Err(error) = self.fluid_runtime.attach(
+                                                rhi,
+                                                &mut self.renderer,
+                                                slot as u64,
+                                                &settings,
+                                            ) {
+                                                self.project.status_message = format!("Fluid Simulation update failed: {error:?}");
+                                                log::warn!("[Fluid] Could not rebuild solver for {:?}: {error:?}", entity);
+                                            }
+                                        }
+                                    }
+                                    if let Some(entity) = self.hierarchy.pending_remove_fluid.take() {
+                                        if let Some(slot) = self.scene.transforms.slot_of(entity) {
+                                            self.fluid_runtime.remove(rhi, &mut self.renderer, slot as u64);
+                                        }
+                                        self.entity_fluid_settings.remove(&entity);
+                                        self.entity_primitives.insert(entity, SavedPrimitiveKind::SceneEntity);
+                                        self.project.dirty = true;
+                                        self.has_uncommitted_edit = true;
                                     }
 
                                     if let Some(asset_path) = self.hierarchy.pending_open_material_graph.take() {
