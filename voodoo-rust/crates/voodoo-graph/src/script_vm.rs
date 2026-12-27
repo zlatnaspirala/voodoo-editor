@@ -1700,9 +1700,9 @@ mod fluid_vm_tests {
         vm.execute(&program, EventKind::OnStart, &mut host);
 
         assert!((host.viscosity - 0.24).abs() < f32::EPSILON);
-        assert!(matches!(vm.registers[3], Value::Float(value) if (value - 0.24).abs() < f32::EPSILON));
+        assert!(matches!(&vm.registers[3], Value::Float(value) if (*value - 0.24).abs() < f32::EPSILON));
         assert_eq!(host.gravity, Vec3::new(0.0, -3.0, 0.5));
-        assert!(matches!(vm.registers[6], Value::Vec3(value) if value == host.gravity));
+        assert!(matches!(&vm.registers[6], Value::Vec3(value) if *value == host.gravity));
         assert!(!host.enabled);
         assert_eq!(host.resets, 1);
     }
