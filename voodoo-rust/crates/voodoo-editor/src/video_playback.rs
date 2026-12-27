@@ -374,7 +374,7 @@ fn webcam_capture_loop(
             buffer.Lock(&mut data_ptr, None, Some(&mut current_length))
                 .map_err(|error| format!("Could not lock webcam frame: {error}"))?;
             let expected = width as usize * height as usize * 4;
-            let rgba_result = if data_ptr.is_null() || current_length as usize < expected {
+            let rgba_result = if data_ptr.is_null() || (current_length as usize) < expected {
                 Err(format!("Webcam frame buffer is too small ({} bytes; expected {expected})", current_length))
             } else {
                 let source_bytes = std::slice::from_raw_parts(data_ptr, expected);
