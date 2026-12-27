@@ -20,6 +20,8 @@ pub struct VoodooDeviceCapsC {
     pub storage_buffers_in_vertex: bool,
     pub is_webgl2: bool,
     pub surface_format: u32,
+    pub max_storage_buffer_binding_size: u32,
+    pub max_storage_buffers_per_shader_stage: u32,
 }
 
 #[cfg(target_os = "emscripten")]
@@ -117,6 +119,10 @@ unsafe extern "C" {
         count: u32,
     ) -> u64;
     pub fn voodoo_emdawn_destroy_bg(ctx: *mut VoodooEmdawnCtx, bg_id: u64);
+    pub fn voodoo_emdawn_destroy_bgl(ctx: *mut VoodooEmdawnCtx, bgl_id: u64);
+    pub fn voodoo_emdawn_destroy_shader(ctx: *mut VoodooEmdawnCtx, shader_id: u64);
+    pub fn voodoo_emdawn_destroy_compute_pipeline(ctx: *mut VoodooEmdawnCtx, pipeline_id: u64);
+    pub fn voodoo_emdawn_destroy_render_pipeline(ctx: *mut VoodooEmdawnCtx, pipeline_id: u64);
     pub fn voodoo_emdawn_create_compute_pipeline(
         ctx: *mut VoodooEmdawnCtx,
         bgl_ids: *const u64,
