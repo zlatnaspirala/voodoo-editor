@@ -125,7 +125,9 @@ fn edit_video_material_settings(
         video.source = match source_kind {
             1 => Some(voodoo_gltf::VideoMaterialSource::File { asset: String::new() }),
             2 => Some(voodoo_gltf::VideoMaterialSource::Webcam { device_id: None }),
-            3 => Some(voodoo_gltf::VideoMaterialSource::CameraRenderTarget { target: "camera_main".into() }),
+            3 => Some(voodoo_gltf::VideoMaterialSource::CameraRenderTarget {
+                target: camera_targets.first().cloned().unwrap_or_default(),
+            }),
             _ => None,
         };
     }
@@ -173,7 +175,7 @@ fn edit_video_material_settings(
         }
         Some(voodoo_gltf::VideoMaterialSource::Webcam { device_id }) => {
             let mut id = device_id.clone().unwrap_or_default();
-            ui.label("Device ID (optional)");
+            ui.label("Device index or name (blank = first camera)");
             if ui.text_edit_singleline(&mut id).changed() {
                 *device_id = if id.trim().is_empty() { None } else { Some(id) };
                 changed = true;
