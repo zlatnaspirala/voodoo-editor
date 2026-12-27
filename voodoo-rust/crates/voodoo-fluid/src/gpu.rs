@@ -4,7 +4,6 @@ use voodoo_rhi::*;
 use crate::FluidSettings;
 
 const WORKGROUP_SIZE: u32 = 64;
-const INVALID_PARTICLE: u32 = u32::MAX;
 const MAX_GRID_CELLS: u32 = 1_048_576;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -65,6 +64,21 @@ pub struct FluidGpuSolver {
     settings: FluidSettings,
 }
 
+fn validate_memory_limits(
+    largest_binding: u64,
+    total_bytes: u64,
+    max_storage_binding: u64,
+    memory_budget: u64,
+) -> Result<(), FluidGpuError> {
+    if largest_binding > max_storage_binding {
+        return Err(FluidGpuError::StorageLimitTooSmall);
+    }
+    if total_bytes > memory_budget {
+        return Err(FluidGpuError::MemoryBudgetExceeded);
+    }
+    Ok(())
+}
+
 impl FluidGpuSolver {
     pub fn new(
         rhi: &mut dyn RhiDevice,
@@ -78,8 +92,11 @@ impl FluidGpuSolver {
         if !caps.compute_supported {
             return Err(FluidGpuError::ComputeUnsupported);
         }
-        if limits.max_storage_buffer_binding_size == 0 || limits.memory_budget_bytes == 0 {
+        if limits.max_storage_buffer_binding_size == 0 {
             return Err(FluidGpuError::StorageLimitTooSmall);
+        }
+        if limits.memory_budget_bytes == 0 {
+            return Err(FluidGpuError::MemoryBudgetExceeded);
         }
         let capacity = settings.max_particles;
         if initial_positions.len() > capacity as usize || initial_velocities.len() > capacity as usize {
@@ -117,12 +134,12 @@ impl FluidGpuSolver {
             .and_then(|v| v.checked_add(256)) // uniforms and alignment headroom
             .ok_or(FluidGpuError::MemoryBudgetExceeded)?;
         let largest_binding = particle_bytes.max(density_bytes).max(cell_bytes);
-        if largest_binding > limits.max_storage_buffer_binding_size {
-            return Err(FluidGpuError::StorageLimitTooSmall);
-        }
-        if total_bytes > limits.memory_budget_bytes {
-            return Err(FluidGpuError::MemoryBudgetExceeded);
-        }
+        validate_memory_limits(
+            largest_binding,
+            total_bytes,
+            limits.max_storage_buffer_binding_size,
+            limits.memory_budget_bytes,
+        )?;
 
         let shader = rhi
             .try_create_shader_wgsl("voodoo-fluid-sph", include_str!("../shaders/fluid_sph.wgsl"))
@@ -353,7 +370,14 @@ mod tests {
 
     #[test]
     fn invalid_adapter_limit_is_rejected() {
-        let limits = FluidGpuLimits { max_storage_buffer_binding_size: 0, memory_budget_bytes: 1024 };
-        assert_eq!(limits.max_storage_buffer_binding_size, 0);
+        assert_eq!(
+            validate_memory_limits(4096, 8192, 2048, 16384),
+            Err(FluidGpuError::StorageLimitTooSmall)
+        );
+        assert_eq!(
+            validate_memory_limits(4096, 8192, 8192, 4096),
+            Err(FluidGpuError::MemoryBudgetExceeded)
+        );
+        assert_eq!(validate_memory_limits(4096, 8192, 8192, 8192), Ok(()));
     }
 }
