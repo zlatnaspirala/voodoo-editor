@@ -99,12 +99,16 @@ fn decode_worker(
     }
 }
 
-unsafe fn decode_loop(
+fn decode_loop(
     path: &PathBuf,
     looping: bool,
     stop: &AtomicBool,
     sender: &SyncSender<Result<VideoFrame, String>>,
 ) -> Result<(), String> {
+    // SAFETY: this worker has initialized COM and Media Foundation. The UTF-16
+    // path is NUL-terminated, and decoded buffer memory is copied only while its
+    // Media Foundation buffer remains locked and after its reported length is checked.
+    unsafe {
     loop {
         if stop.load(Ordering::Acquire) {
             break;
@@ -214,4 +218,5 @@ unsafe fn decode_loop(
         }
     }
     Ok(())
+    }
 }
