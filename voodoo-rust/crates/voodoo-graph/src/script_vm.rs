@@ -166,6 +166,14 @@ pub trait EngineScriptHost {
         (0, false, false)
     }
 
+    // GPU Fluid Simulation controls. Property names are stable snake_case strings.
+    fn fluid_get_float(&self, _slot: usize, _property: &str) -> f32 { 0.0 }
+    fn fluid_set_float(&mut self, _slot: usize, _property: &str, _value: f32) {}
+    fn fluid_get_vec3(&self, _slot: usize, _property: &str) -> Vec3 { Vec3::ZERO }
+    fn fluid_set_vec3(&mut self, _slot: usize, _property: &str, _value: Vec3) {}
+    fn fluid_set_enabled(&mut self, _slot: usize, _enabled: bool) {}
+    fn fluid_reset(&mut self, _slot: usize) {}
+
     // Core Non-Physics Custom AABB Collision (KinematicCustomSystem)
     fn add_kinematic_box(&mut self, _slot: usize, _role: u32, _half_extents: Vec3) {}
     fn kinematic_move_and_slide(&mut self, _slot: usize, _delta: Vec3) -> (bool, bool) {
@@ -905,6 +913,37 @@ impl ScriptVm {
                     self.registers[*dst_motion as usize] = Value::Float(m as f32);
                     self.registers[*dst_is_kinematic as usize] = Value::Bool(is_kin);
                     self.registers[*dst_is_rigidbody as usize] = Value::Bool(is_rb);
+                }
+                OpCode::FluidGetFloat { dst, slot_reg, property_reg } => {
+                    let slot = self.registers[*slot_reg as usize].as_usize();
+                    let property = self.registers[*property_reg as usize].as_str();
+                    self.registers[*dst as usize] = Value::Float(host.fluid_get_float(slot, &property));
+                }
+                OpCode::FluidSetFloat { slot_reg, property_reg, value_reg } => {
+                    let slot = self.registers[*slot_reg as usize].as_usize();
+                    let property = self.registers[*property_reg as usize].as_str();
+                    let value = self.registers[*value_reg as usize].as_f32();
+                    host.fluid_set_float(slot, &property, value);
+                }
+                OpCode::FluidGetVec3 { dst, slot_reg, property_reg } => {
+                    let slot = self.registers[*slot_reg as usize].as_usize();
+                    let property = self.registers[*property_reg as usize].as_str();
+                    self.registers[*dst as usize] = Value::Vec3(host.fluid_get_vec3(slot, &property));
+                }
+                OpCode::FluidSetVec3 { slot_reg, property_reg, value_reg } => {
+                    let slot = self.registers[*slot_reg as usize].as_usize();
+                    let property = self.registers[*property_reg as usize].as_str();
+                    let value = self.registers[*value_reg as usize].as_vec3();
+                    host.fluid_set_vec3(slot, &property, value);
+                }
+                OpCode::FluidSetEnabled { slot_reg, enabled_reg } => {
+                    let slot = self.registers[*slot_reg as usize].as_usize();
+                    let enabled = self.registers[*enabled_reg as usize].as_bool();
+                    host.fluid_set_enabled(slot, enabled);
+                }
+                OpCode::FluidReset { slot_reg } => {
+                    let slot = self.registers[*slot_reg as usize].as_usize();
+                    host.fluid_reset(slot);
                 }
                 OpCode::AddKinematicBox {
                     slot_reg,
