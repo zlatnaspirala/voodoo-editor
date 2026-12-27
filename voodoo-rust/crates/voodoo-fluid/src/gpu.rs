@@ -292,7 +292,7 @@ impl FluidGpuSolver {
         }
         let params = GpuParams {
             counts: [count, self.cell_count, self.grid[0], self.grid[1]],
-            grid: [self.grid[2], 0, 0, 0],
+            grid: [self.grid[2], self.settings.particle_radius.to_bits(), 0, 0],
             params0: [
                 delta_seconds.min(self.settings.fixed_time_step),
                 self.settings.smoothing_radius,
