@@ -27,7 +27,8 @@ cargo run -p voodoo-editor --example 06_visual_script_multiplayer
 cargo run -p voodoo-editor --example 07_first_person_controller
 cargo run -p voodoo-editor --example 08_pseudo2d_spritesheet
 cargo run -p voodoo-editor --example 09_softbody_physics
-cargo run -p voodoo-editor --example 10_kinematic_custom_aabb\ncargo run -p voodoo-editor --example 11_gpu_fluid_falling_block
+cargo run -p voodoo-editor --example 10_kinematic_custom_aabb
+cargo run -p voodoo-editor --example 11_gpu_fluid_falling_block
 ```
 
 ## Build for Browser WebGPU (Emscripten)
