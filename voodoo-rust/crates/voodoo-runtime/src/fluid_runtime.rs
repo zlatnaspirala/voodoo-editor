@@ -266,6 +266,18 @@ impl FluidRuntimeSystem {
         enabled: bool,
     ) -> Result<(), FluidRuntimeError> {
         if let Some(instance) = self.instances.get_mut(&key) {
+            if enabled {
+                renderer.set_fluid_particles(
+                    rhi,
+                    key,
+                    instance.solver.position_buffers(),
+                    instance.solver.active_position_index(),
+                    instance.solver.active_particle_count(),
+                    instance.solver.particle_radius(),
+                ).map_err(|error| FluidRuntimeError::Render(format!("{error:?}")))?;
+            } else {
+                renderer.clear_fluid_particles(rhi, key);
+            }
             instance.enabled = enabled;
             instance.settings.enabled = enabled;
             if let Some(settings) = self.definitions.get_mut(&key) {
