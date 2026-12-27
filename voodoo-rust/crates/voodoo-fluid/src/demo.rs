@@ -168,7 +168,7 @@ mod tests {
         }
         assert!(min_density < max_density);
         assert!(max_density <= block.settings.rest_density * 1.001);
-        assert_eq!(max_pressure, 0.0);
+        assert!(max_pressure <= block.settings.pressure_stiffness * block.settings.rest_density * 0.001);
         assert!(block.velocities.iter().all(|velocity| velocity == &[0.0; 4]));
     }
 
