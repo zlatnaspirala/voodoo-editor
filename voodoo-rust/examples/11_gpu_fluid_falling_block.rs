@@ -75,6 +75,7 @@ fn main() {
             }
             _ed.renderer.set_fluid_particles(
                 rhi,
+                0,
                 solver.position_buffers(),
                 solver.active_position_index(),
                 solver.active_particle_count(),
