@@ -3,7 +3,7 @@
 //! frames cross to the editor/render thread.
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError, TrySendError};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
@@ -12,6 +12,8 @@ use std::time::{Duration, Instant};
 use windows::core::PCWSTR;
 use windows::Win32::Media::MediaFoundation::*;
 use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
+
+static NEXT_VIDEO_SEQUENCE: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Debug)]
 pub struct VideoFrame {
@@ -103,7 +105,6 @@ unsafe fn decode_loop(
     stop: &AtomicBool,
     sender: &SyncSender<Result<VideoFrame, String>>,
 ) -> Result<(), String> {
-    let mut sequence = 0u64;
     loop {
         if stop.load(Ordering::Acquire) {
             break;
@@ -189,7 +190,7 @@ unsafe fn decode_loop(
                 thread::sleep(Duration::from_millis(2).min(target.saturating_sub(playback_clock.elapsed())));
             }
 
-            sequence = sequence.wrapping_add(1).max(1);
+            let sequence = NEXT_VIDEO_SEQUENCE.fetch_add(1, Ordering::Relaxed).max(1);
             let frame = VideoFrame { width, height, sequence, rgba8 };
             match sender.try_send(Ok(frame)) {
                 Ok(()) | Err(TrySendError::Full(_)) => {}
