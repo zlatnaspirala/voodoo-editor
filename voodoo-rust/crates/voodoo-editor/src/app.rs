@@ -695,6 +695,7 @@ fn run_platform_package_build(
             command.env("ANDROID_NDK_ROOT", &ndk);
             command.env("NDK_HOME", &ndk);
             let mut ndk_command = Command::new("cargo");
+            ndk_command.arg("ndk");
             ndk_command.current_dir(&workspace);
             ndk_command.env("CARGO_TARGET_DIR", &target_dir);
             if !config.android_sdk_path.trim().is_empty() {
