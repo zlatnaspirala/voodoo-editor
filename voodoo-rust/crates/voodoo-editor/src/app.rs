@@ -8192,7 +8192,7 @@ impl VoodooEditorApp {
             hook(self, rhi, encoder.as_mut(), dt);
             self.gpu_compute_hook = Some(hook);
         }
-        self.fluid_runtime.record_frame(rhi, &mut self.renderer, encoder.as_mut(), dt);
+        self.fluid_runtime.record_frame(rhi, &mut self.renderer, encoder.as_mut(), dt, self.node_canvas.script_running);
         self.renderer
             .render_frame(rhi, &self.scene, surface_view, encoder.as_mut());
 
@@ -8267,15 +8267,14 @@ impl VoodooEditorApp {
                 settings.particle_count = 512;
                 settings.max_particles = 2048;
                 self.entity_fluid_settings.insert(entity, settings.clone());
-                if let Some(slot) = self.scene.transforms.slot_of(entity) {
-                    if let Err(error) = self.fluid_runtime.attach(rhi, &mut self.renderer, slot as u64, &settings) {
-                        self.project.status_message = format!("Fluid Simulation created but GPU initialization failed: {error:?}");
-                    }
-                }
+                let init_result = self.scene.transforms.slot_of(entity)
+                    .ok_or(voodoo_runtime::FluidRuntimeError::Gpu(voodoo_runtime::fluid::FluidGpuError::ResourceCreation))
+                    .and_then(|slot| self.fluid_runtime.attach(rhi, &mut self.renderer, slot as u64, &settings));
                 self.hierarchy.selected_entity = Some(entity);
-                self.project.status_message = format!(
-                    "Created GPU Fluid Simulation '{name}'. Configure the component settings; particle state is transient."
-                );
+                self.project.status_message = match init_result {
+                    Ok(()) => format!("Created GPU Fluid Simulation '{name}'. Configure its SPH component in the Inspector; particle state is transient."),
+                    Err(error) => format!("Created Fluid Simulation '{name}', but GPU initialization failed: {error:?}"),
+                };
             }
             PendingSpawnKind::PlanarWater => {
                 let eid = self.scene.spawn_water_plane(WaterPlaneData::default());
