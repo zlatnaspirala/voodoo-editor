@@ -8986,42 +8986,46 @@ impl VoodooEditorApp {
             }
             return;
         };
+
+        let stop_unused_source = |app: &mut Self, rhi: &mut dyn RhiDevice| {
+            app.active_video_materials.retain(|id| *id != material_id);
+            if app.active_video_materials.is_empty() {
+                app.video_playback.take();
+                app.active_video_asset = None;
+            }
+            app.renderer.set_material_video_enabled(rhi, material_id, false);
+        };
+
         match video.source.as_ref() {
             Some(VideoMaterialSource::File { asset }) => {
                 self.renderer.set_material_camera_target(rhi, material_id, None);
                 if !video.autoplay || asset.trim().is_empty() {
-                    self.renderer.set_material_video_enabled(rhi, material_id, false);
-                    self.active_video_materials.retain(|id| *id != material_id);
-                    if self.active_video_materials.is_empty() {
-                        self.video_playback.take();
-                        self.active_video_asset = None;
-                    }
+                    stop_unused_source(self, rhi);
                     return;
                 }
                 let Some(root) = self.assets.root_dir.as_ref() else {
                     log::warn!("[EditorVideo] Cannot resolve '{asset}' because the project Assets directory is not open.");
-                    self.renderer.set_material_video_enabled(rhi, material_id, false);
+                    stop_unused_source(self, rhi);
                     return;
                 };
                 let source_path = root.join(asset.replace('/', std::path::MAIN_SEPARATOR_STR));
                 if !source_path.is_file() {
                     log::warn!("[EditorVideo] Video asset does not exist: {}", source_path.display());
-                    self.renderer.set_material_video_enabled(rhi, material_id, false);
+                    stop_unused_source(self, rhi);
                     return;
                 }
-                let source_key = source_path.to_string_lossy().into_owned();
+                // Include playback settings in source identity. Changing file OR loop mode
+                // must create a fresh provider instead of leaving the previous stream alive.
+                let source_key = format!("file:{}|loop={}", source_path.to_string_lossy(), video.looping);
                 if self.active_video_asset.as_deref() != Some(source_key.as_str()) {
                     self.video_playback.take();
                     for previous in self.active_video_materials.drain(..) {
                         self.renderer.set_material_video_enabled(rhi, previous, false);
                     }
-                    match crate::video_playback::VideoPlayback::start(
-                        source_path.clone(),
-                        video.looping,
-                    ) {
+                    match crate::video_playback::VideoPlayback::start(source_path.clone(), video.looping) {
                         Ok(playback) => {
                             self.video_playback = Some(playback);
-                            self.active_video_asset = Some(source_key.clone());
+                            self.active_video_asset = Some(source_key);
                             self.video_first_frame_uploaded = false;
                             log::info!("[EditorVideo] Started native MP4 playback: {}", source_path.display());
                         }
@@ -9039,32 +9043,56 @@ impl VoodooEditorApp {
                 }
                 log::debug!("[EditorVideo] Material {material_id:?} uses video asset '{asset_path}'.");
             }
-            Some(VideoMaterialSource::CameraRenderTarget { target }) => {
-                self.renderer.set_material_video_enabled(rhi, material_id, false);
-                self.active_video_materials.retain(|id| *id != material_id);
-                if self.active_video_materials.is_empty() {
-                    self.video_playback.take();
-                    self.active_video_asset = None;
-                }
-                self.renderer.set_material_camera_target(rhi, material_id, Some(target.clone()));
-            }
-            Some(VideoMaterialSource::Webcam { .. }) => {
-                self.renderer.set_material_video_enabled(rhi, material_id, false);
-                self.active_video_materials.retain(|id| *id != material_id);
-                if self.active_video_materials.is_empty() {
-                    self.video_playback.take();
-                    self.active_video_asset = None;
-                }
+            Some(VideoMaterialSource::Webcam { device_id }) => {
                 self.renderer.set_material_camera_target(rhi, material_id, None);
-                log::warn!("[EditorVideo] Webcam sources are not implemented in the Windows Editor yet.");
+                if !video.autoplay {
+                    stop_unused_source(self, rhi);
+                    return;
+                }
+                let normalized_device = device_id.as_deref().map(str::trim).filter(|id| !id.is_empty());
+                let source_key = format!("webcam:{}", normalized_device.unwrap_or("<default>"));
+                if self.active_video_asset.as_deref() != Some(source_key.as_str()) {
+                    self.video_playback.take();
+                    for previous in self.active_video_materials.drain(..) {
+                        self.renderer.set_material_video_enabled(rhi, previous, false);
+                    }
+                    match crate::video_playback::VideoPlayback::start_webcam(
+                        normalized_device.map(str::to_owned),
+                    ) {
+                        Ok(playback) => {
+                            self.video_playback = Some(playback);
+                            self.active_video_asset = Some(source_key);
+                            self.video_first_frame_uploaded = false;
+                            log::info!("[EditorVideo] Started native webcam capture.");
+                        }
+                        Err(error) => {
+                            self.active_video_asset = None;
+                            log::error!("[EditorVideo] Could not start webcam: {error}");
+                            self.renderer.set_material_video_enabled(rhi, material_id, false);
+                            return;
+                        }
+                    }
+                }
+                self.renderer.set_material_video_enabled(rhi, material_id, true);
+                if !self.active_video_materials.contains(&material_id) {
+                    self.active_video_materials.push(material_id);
+                }
+            }
+            Some(VideoMaterialSource::CameraRenderTarget { target }) => {
+                stop_unused_source(self, rhi);
+                self.renderer.set_material_camera_target(
+                    rhi,
+                    material_id,
+                    Some(target.trim().to_owned()),
+                );
+                if target.trim().is_empty() {
+                    log::warn!("[EditorVideo] Camera render target is empty for material {material_id:?}.");
+                } else {
+                    log::debug!("[EditorVideo] Material {material_id:?} samples scene camera target '{}'.", target.trim());
+                }
             }
             None => {
-                self.renderer.set_material_video_enabled(rhi, material_id, false);
-                self.active_video_materials.retain(|id| *id != material_id);
-                if self.active_video_materials.is_empty() {
-                    self.video_playback.take();
-                    self.active_video_asset = None;
-                }
+                stop_unused_source(self, rhi);
                 self.renderer.set_material_camera_target(rhi, material_id, None);
             }
         }
@@ -9085,20 +9113,20 @@ impl VoodooEditorApp {
                 if uploaded {
                     if !self.video_first_frame_uploaded {
                         log::info!(
-                            "[EditorVideo] First frame uploaded to GPU ({}x{}).",
+                            "[EditorVideo] First source frame uploaded to GPU ({}x{}).",
                             frame.width, frame.height
                         );
                         self.video_first_frame_uploaded = true;
                     }
                     log::trace!(
-                        "[EditorVideo] Uploaded frame {} ({}x{}).",
+                        "[EditorVideo] Uploaded source frame {} ({}x{}).",
                         frame.sequence, frame.width, frame.height
                     );
                 }
             }
             Ok(None) => {}
             Err(error) => {
-                log::error!("[EditorVideo] Playback stopped: {error}");
+                log::error!("[EditorVideo] Source stopped: {error}");
                 self.video_playback.take();
                 self.active_video_asset = None;
                 for material in self.active_video_materials.drain(..) {
