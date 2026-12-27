@@ -332,6 +332,21 @@ impl FluidGpuSolver {
         self.active_state = 1 - self.active_state;
     }
 
+    /// Applies live, non-structural settings without reallocating GPU resources.
+    /// Grid dimensions, smoothing radius and allocation capacity remain fixed.
+    pub fn update_runtime_settings(&mut self, settings: &FluidSettings) -> Result<(), FluidGpuError> {
+        settings.validate().map_err(|_| FluidGpuError::InvalidSettings)?;
+        if settings.max_particles != self.capacity
+            || settings.particle_count > self.max_live_particles
+            || settings.smoothing_radius != self.settings.smoothing_radius
+            || settings.bounds != self.settings.bounds
+        {
+            return Err(FluidGpuError::InvalidSettings);
+        }
+        self.settings = settings.clone();
+        Ok(())
+    }
+
     /// Releases all solver-owned GPU resources. Call only after its last recorded
     /// command buffer has been submitted.
     pub fn destroy(self, rhi: &mut dyn RhiDevice) {
