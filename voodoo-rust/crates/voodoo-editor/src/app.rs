@@ -1824,6 +1824,7 @@ impl<'a> EngineScriptHost for AppScriptHost<'a> {
         }
         let eid = self.scene.transforms.entity_at_slot(slot);
         self.physics.remove_entity(eid);
+        self.entity_fluid_settings.remove(&eid);
         self.scene.despawn_entity(eid);
     }
 
@@ -3501,6 +3502,7 @@ pub struct VoodooEditorApp {
     pub entity_primitives: HashMap<EntityId, SavedPrimitiveKind>,
     pub entity_physics_desc: HashMap<EntityId, BodyDesc>,
     pub soft_bodies: SoftBodyRuntimeSystem,
+    pub entity_fluid_settings: HashMap<EntityId, voodoo_runtime::fluid::FluidSettings>,
     pub net: NetworkSession,
     pub imported_animations: Vec<(AnimationClip, Vec<EntityId>, bool, f32, f32, f32, bool)>,
     pub cinematic_paths: Vec<SavedCinematicPath>,
@@ -4455,6 +4457,7 @@ impl VoodooEditorApp {
             entity_primitives: HashMap::new(),
             entity_physics_desc: HashMap::new(),
             soft_bodies: SoftBodyRuntimeSystem::default(),
+            entity_fluid_settings: HashMap::new(),
             net: NetworkSession::new(),
             imported_animations: Vec::new(),
             cinematic_paths: Vec::new(),
@@ -5399,6 +5402,12 @@ impl VoodooEditorApp {
                                 ui.close_menu();
                             }
                         });
+                        if ui.button("Fluid simulation").on_hover_text(
+                            "Create a GPU SPH simulation component. Particle buffers are runtime-only; settings are saved with the entity."
+                        ).clicked() {
+                            self.hierarchy.pending_spawn_object = Some(PendingSpawnKind::FluidSimulation);
+                            ui.close_menu();
+                        }
                         ui.menu_button("Material", |ui| {
                             if ui.button("PBR Material Asset").clicked() {
                                 match self.assets.create_pbr_material("NewPBR") {
@@ -7895,6 +7904,16 @@ impl VoodooEditorApp {
                         self.entity_physics_desc.insert(eid, desc);
                         self.subscript_window.selected_child = Some(eid);
                     }
+                    PendingSpawnKind::FluidSimulation => {
+                        let name = format!("{root_name}_ChildFluid_{child_count}");
+                        let eid = self.scene.spawn_entity(&name, tr, Some(root_eid));
+                        self.entity_primitives.insert(eid, SavedPrimitiveKind::FluidSimulation);
+                        let mut settings = voodoo_runtime::fluid::FluidSettings::default();
+                        settings.particle_count = 512;
+                        settings.max_particles = 2048;
+                        self.entity_fluid_settings.insert(eid, settings);
+                        self.subscript_window.selected_child = Some(eid);
+                    }
                     PendingSpawnKind::PlanarWater => {
                         let name = format!("{root_name}_ChildWater_{child_count}");
                         let eid = self.scene.spawn_entity(&name, tr, Some(root_eid));
@@ -8196,6 +8215,24 @@ impl VoodooEditorApp {
                 self.hierarchy.selected_entity = Some(entity);
                 self.project.status_message = format!("Created scene camera target '{name}'. Configure its transform and camera settings in the scene.");
             }
+            PendingSpawnKind::FluidSimulation => {
+                let index = self.scene.entities.len();
+                let name = format!("FluidSimulation_{index}");
+                let entity = self.scene.spawn_entity(
+                    &name,
+                    Transform::from_position(Vec3::ZERO),
+                    None,
+                );
+                self.entity_primitives.insert(entity, SavedPrimitiveKind::FluidSimulation);
+                let mut settings = voodoo_runtime::fluid::FluidSettings::default();
+                settings.particle_count = 512;
+                settings.max_particles = 2048;
+                self.entity_fluid_settings.insert(entity, settings);
+                self.hierarchy.selected_entity = Some(entity);
+                self.project.status_message = format!(
+                    "Created GPU Fluid Simulation '{name}'. Configure the component settings; particle state is transient."
+                );
+            }
             PendingSpawnKind::PlanarWater => {
                 let eid = self.scene.spawn_water_plane(WaterPlaneData::default());
                 self.entity_primitives
@@ -8278,6 +8315,7 @@ impl VoodooEditorApp {
         self.imported_animations.clear();
         self.hierarchy_hidden_entities.clear();
         self.entity_primitives.clear();
+        self.entity_fluid_settings.clear();
         self.entity_physics_desc.clear();
         self.hierarchy.soft_body_settings.clear();
         self.soft_bodies = SoftBodyRuntimeSystem::default();
@@ -8761,6 +8799,7 @@ impl VoodooEditorApp {
                 mesh_slots,
                 physics,
                 soft_body: self.hierarchy.soft_body_settings.get(&eid).cloned(),
+                fluid: self.entity_fluid_settings.get(&eid).cloned(),
                 network,
                 scene_camera: self.scene.scene_camera(eid).cloned(),
                 vertex_anim: inst_opt.map(|i| i.vertex_anim),
@@ -9201,6 +9240,9 @@ impl VoodooEditorApp {
                 first_entity = Some(eid);
             }
             self.entity_primitives.insert(eid, se.primitive);
+            if let Some(fluid) = se.fluid.clone() {
+                self.entity_fluid_settings.insert(eid, fluid);
+            }
             name_to_eid.insert(se.name.clone(), eid);
             restored_entity_ids.push(eid);
             if let Some(ss) = &se.sub_script {
@@ -9308,7 +9350,8 @@ impl VoodooEditorApp {
                     SavedPrimitiveKind::Empty
                     | SavedPrimitiveKind::SceneEntity
                     | SavedPrimitiveKind::PlanarWater
-                    | SavedPrimitiveKind::Light => None,
+                    | SavedPrimitiveKind::Light
+                    | SavedPrimitiveKind::FluidSimulation => None,
                 };
                 if let Some(bucket) = geom {
                     let mesh = self.renderer.geometry.push_geometry(&bucket);
