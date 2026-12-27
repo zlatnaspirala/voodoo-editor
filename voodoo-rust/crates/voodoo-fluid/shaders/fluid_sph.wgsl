@@ -83,7 +83,8 @@ fn compute_density_pressure(@builtin(global_invocation_id) gid: vec3<u32>) {
         }
     }
     density = max(density, 0.0001);
-    let pressure = params.params0.w * (density - params.params0.z);
+    // Clamp tensile pressure to avoid unphysical attraction at the free surface.
+    let pressure = max(params.params0.w * (density - params.params0.z), 0.0);
     density_pressure[i] = vec2<f32>(density, pressure);
 }
 
