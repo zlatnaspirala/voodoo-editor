@@ -20,6 +20,50 @@ struct FluidInstance {
     enabled: bool,
 }
 
+fn advance_fixed_clock(
+    accumulator: &mut f32,
+    frame_delta: f32,
+    fixed_time_step: f32,
+    max_substeps: u32,
+) -> u32 {
+    if !frame_delta.is_finite() || frame_delta <= 0.0
+        || !fixed_time_step.is_finite() || fixed_time_step <= 0.0
+        || max_substeps == 0
+    {
+        return 0;
+    }
+    *accumulator += frame_delta.min(0.1);
+    let available = (*accumulator / fixed_time_step).floor() as u32;
+    let steps = available.min(max_substeps);
+    *accumulator -= steps as f32 * fixed_time_step;
+    // Drop excess whole steps instead of spiralling after a long frame.
+    if *accumulator >= fixed_time_step {
+        let dropped = (*accumulator / fixed_time_step).floor();
+        *accumulator -= dropped * fixed_time_step;
+    }
+    steps
+}
+
+#[cfg(test)]
+mod tests {
+    use super::advance_fixed_clock;
+
+    #[test]
+    fn fixed_clock_caps_substeps_and_discards_backlog() {
+        let mut accumulator = 0.0;
+        let steps = advance_fixed_clock(&mut accumulator, 0.1, 1.0 / 60.0, 2);
+        assert_eq!(steps, 2);
+        assert!(accumulator >= 0.0 && accumulator < 1.0 / 60.0);
+    }
+
+    #[test]
+    fn fixed_clock_ignores_invalid_delta() {
+        let mut accumulator = 0.01;
+        assert_eq!(advance_fixed_clock(&mut accumulator, f32::NAN, 1.0 / 60.0, 2), 0);
+        assert_eq!(accumulator, 0.01);
+    }
+}
+
 /// Owns one GPU SPH solver per Fluid Simulation scene entity and advances each
 /// from the runtime's fixed-step accumulator. Rendering consumes the live GPU
 /// position buffers directly; no particle readback or per-frame allocation.
@@ -80,19 +124,14 @@ impl FluidRuntimeSystem {
                 continue;
             }
             if simulate {
-                instance.accumulator += frame_delta.clamp(0.0, 0.1);
-                let mut steps = 0;
-                while instance.accumulator >= instance.fixed_time_step
-                    && steps < instance.max_substeps
-                {
+                let steps = advance_fixed_clock(
+                    &mut instance.accumulator,
+                    frame_delta,
+                    instance.fixed_time_step,
+                    instance.max_substeps,
+                );
+                for _ in 0..steps {
                     instance.solver.record_step(rhi, encoder, instance.fixed_time_step);
-                    instance.accumulator -= instance.fixed_time_step;
-                    steps += 1;
-                }
-                // Drop excess whole steps instead of spiralling after a long frame.
-                if instance.accumulator >= instance.fixed_time_step {
-                    let dropped = (instance.accumulator / instance.fixed_time_step).floor();
-                    instance.accumulator -= dropped * instance.fixed_time_step;
                 }
             }
             renderer.set_fluid_particles(
