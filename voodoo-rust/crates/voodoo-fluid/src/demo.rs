@@ -135,6 +135,44 @@ mod tests {
     }
 
     #[test]
+    fn finite_block_density_and_clamped_pressure_are_finite_and_stable() {
+        let base = FluidSettings::default();
+        let block = FluidParticleBlock::falling_block(
+            &base, [8, 8, 8], 0.14, [0.0, 2.0, 0.0],
+        ).unwrap();
+        let h = block.settings.smoothing_radius;
+        let h2 = h * h;
+        let kernel_scale = 315.0 / (64.0 * std::f32::consts::PI * h.powi(9));
+        let mut min_density = f32::INFINITY;
+        let mut max_density = 0.0_f32;
+        let mut max_pressure = 0.0_f32;
+        for particle in &block.positions {
+            let mut density = 0.0_f32;
+            for neighbor in &block.positions {
+                let dx = particle[0] - neighbor[0];
+                let dy = particle[1] - neighbor[1];
+                let dz = particle[2] - neighbor[2];
+                let r2 = dx * dx + dy * dy + dz * dz;
+                if r2 < h2 {
+                    density += block.settings.particle_mass * kernel_scale * (h2 - r2).powi(3);
+                }
+            }
+            assert!(density.is_finite() && density > 0.0);
+            min_density = min_density.min(density);
+            max_density = max_density.max(density);
+            // Tensile (negative) pressure is clamped to zero by the GPU solver.
+            let pressure = (block.settings.pressure_stiffness
+                * (density - block.settings.rest_density)).max(0.0);
+            assert!(pressure.is_finite());
+            max_pressure = max_pressure.max(pressure);
+        }
+        assert!(min_density < max_density);
+        assert!(max_density <= block.settings.rest_density * 1.001);
+        assert_eq!(max_pressure, 0.0);
+        assert!(block.velocities.iter().all(|velocity| velocity == &[0.0; 4]));
+    }
+
+    #[test]
     fn falling_block_rejects_seed_outside_domain() {
         let result = FluidParticleBlock::falling_block(
             &FluidSettings::default(),
