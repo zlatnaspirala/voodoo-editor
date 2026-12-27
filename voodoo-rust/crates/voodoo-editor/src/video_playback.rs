@@ -162,7 +162,7 @@ unsafe fn decode_loop(
             buffer.Lock(&mut data_ptr, None, Some(&mut current_length))
                 .map_err(|error| format!("Could not lock decoded video frame: {error}"))?;
             let expected = width as usize * height as usize * 4;
-            let rgba_result = if data_ptr.is_null() || current_length as usize < expected {
+            let rgba_result = if data_ptr.is_null() || (current_length as usize) < expected {
                 Err(format!(
                     "Decoded RGB32 frame buffer is too small ({} bytes; expected at least {expected})",
                     current_length
