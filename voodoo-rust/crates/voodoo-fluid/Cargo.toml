@@ -9,3 +9,6 @@ description = "Optional GPU SPH fluid simulation for Voodoo Rust"
 bytemuck.workspace = true
 serde.workspace = true
 voodoo-rhi = { path = "../voodoo-rhi" }
+
+[dev-dependencies]
+naga = { version = "24.0", features = ["wgsl-in"] }
