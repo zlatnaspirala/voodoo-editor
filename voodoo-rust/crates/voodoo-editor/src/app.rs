@@ -6556,7 +6556,7 @@ impl VoodooEditorApp {
                                                         .iter()
                                                         .filter_map(|((_, id), path)| (path == &asset_path).then_some(*id))
                                                         .collect();
-                                                    material_ids.sort_unstable();
+                                                    material_ids.sort_unstable_by_key(|id| id.0);
                                                     material_ids.dedup();
                                                     for material_id in material_ids {
                                                         self.activate_video_material(
@@ -9052,11 +9052,6 @@ impl VoodooEditorApp {
             }
             self.active_video_asset = None;
         }
-        &mut self,
-        rhi: &mut dyn RhiDevice,
-        doc: &SavedProjectFile,
-        preserve_project_meta: bool,
-    ) {
         // Network tracks are keyed by transform-pool slot. Clear the previous
         // project's tracks before rebuilding the scene so reused slots cannot inherit flags.
         for (slot, _) in self.net.tracked_slots() {
