@@ -3503,6 +3503,7 @@ pub struct VoodooEditorApp {
     pub entity_physics_desc: HashMap<EntityId, BodyDesc>,
     pub soft_bodies: SoftBodyRuntimeSystem,
     pub entity_fluid_settings: HashMap<EntityId, voodoo_runtime::fluid::FluidSettings>,
+    pub fluid_runtime: voodoo_runtime::FluidRuntimeSystem,
     pub net: NetworkSession,
     pub imported_animations: Vec<(AnimationClip, Vec<EntityId>, bool, f32, f32, f32, bool)>,
     pub cinematic_paths: Vec<SavedCinematicPath>,
@@ -3890,7 +3891,7 @@ impl VoodooEditorApp {
         }
     }
 
-    fn despawn_entity_full(&mut self, eid: EntityId) {
+    fn despawn_entity_full(&mut self, rhi: &mut dyn RhiDevice, eid: EntityId) {
         // Restore the source mesh before cleaning per-mesh editor metadata.
         self.soft_bodies.remove(eid, &mut self.scene);
         for instance in self.scene.instances.iter().filter(|instance| instance.entity == eid) {
@@ -3912,11 +3913,15 @@ impl VoodooEditorApp {
                 self.mesh_buckets.remove(&mesh_id);
             }
         }
+        if let Some(slot) = self.scene.transforms.slot_of(eid) {
+            self.fluid_runtime.remove(rhi, &mut self.renderer, slot as u64);
+        }
         self.physics.remove_entity(eid);
         self.hierarchy_hidden_entities.remove(&eid);
         self.entity_physics_desc.remove(&eid);
         self.hierarchy.soft_body_settings.remove(&eid);
         self.entity_primitives.remove(&eid);
+        self.entity_fluid_settings.remove(&eid);
         self.entity_sub_scripts.remove(&eid);
         self.entity_compiled_sub_scripts.remove(&eid);
         self.entity_sub_script_vms.remove(&eid);
@@ -4458,6 +4463,7 @@ impl VoodooEditorApp {
             entity_physics_desc: HashMap::new(),
             soft_bodies: SoftBodyRuntimeSystem::default(),
             entity_fluid_settings: HashMap::new(),
+            fluid_runtime: voodoo_runtime::FluidRuntimeSystem::default(),
             net: NetworkSession::new(),
             imported_animations: Vec::new(),
             cinematic_paths: Vec::new(),
@@ -7494,7 +7500,7 @@ impl VoodooEditorApp {
                     .filter(|entity| !baseline.contains(entity))
                     .collect();
                 for entity in spawned {
-                    self.despawn_entity_full(entity);
+                    self.despawn_entity_full(rhi, entity);
                 }
                 self.imported_animations.retain(|(_, entities, _, _, _, _, _)| {
                     entities.iter().any(|entity| self.scene.entities.contains_key(*entity))
@@ -7802,7 +7808,7 @@ impl VoodooEditorApp {
         }
 
         if let Some(eid) = self.hierarchy.pending_delete_entity.take() {
-            self.despawn_entity_full(eid);
+            self.despawn_entity_full(rhi, eid);
             self.hierarchy.selected_entity = self.scene.entities.keys().next();
             self.project.dirty = true;
             self.has_uncommitted_edit = true;
@@ -7911,7 +7917,12 @@ impl VoodooEditorApp {
                         let mut settings = voodoo_runtime::fluid::FluidSettings::default();
                         settings.particle_count = 512;
                         settings.max_particles = 2048;
-                        self.entity_fluid_settings.insert(eid, settings);
+                        self.entity_fluid_settings.insert(eid, settings.clone());
+                        if let Some(slot) = self.scene.transforms.slot_of(eid) {
+                            if let Err(error) = self.fluid_runtime.attach(rhi, &mut self.renderer, slot as u64, &settings) {
+                                log::warn!("[Fluid] Could not create child simulation: {error:?}");
+                            }
+                        }
                         self.subscript_window.selected_child = Some(eid);
                     }
                     PendingSpawnKind::PlanarWater => {
@@ -7964,7 +7975,7 @@ impl VoodooEditorApp {
         }
 
         if let Some(child_eid) = self.subscript_window.pending_delete_child.take() {
-            self.despawn_entity_full(child_eid);
+            self.despawn_entity_full(rhi, child_eid);
             self.subscript_window.selected_child = self.subscript_window.active_root_entity;
             self.project.dirty = true;
             self.has_uncommitted_edit = true;
@@ -8154,6 +8165,7 @@ impl VoodooEditorApp {
             hook(self, rhi, encoder.as_mut(), dt);
             self.gpu_compute_hook = Some(hook);
         }
+        self.fluid_runtime.record_frame(rhi, &mut self.renderer, encoder.as_mut(), dt);
         self.renderer
             .render_frame(rhi, &self.scene, surface_view, encoder.as_mut());
 
@@ -8227,7 +8239,12 @@ impl VoodooEditorApp {
                 let mut settings = voodoo_runtime::fluid::FluidSettings::default();
                 settings.particle_count = 512;
                 settings.max_particles = 2048;
-                self.entity_fluid_settings.insert(entity, settings);
+                self.entity_fluid_settings.insert(entity, settings.clone());
+                if let Some(slot) = self.scene.transforms.slot_of(entity) {
+                    if let Err(error) = self.fluid_runtime.attach(rhi, &mut self.renderer, slot as u64, &settings) {
+                        self.project.status_message = format!("Fluid Simulation created but GPU initialization failed: {error:?}");
+                    }
+                }
                 self.hierarchy.selected_entity = Some(entity);
                 self.project.status_message = format!(
                     "Created GPU Fluid Simulation '{name}'. Configure the component settings; particle state is transient."
@@ -8310,6 +8327,7 @@ impl VoodooEditorApp {
     }
 
     fn reset_to_new_project(&mut self, rhi: &mut dyn RhiDevice) {
+        self.fluid_runtime.clear(rhi, &mut self.renderer);
         self.scene = Scene::new();
         self.physics.clear();
         self.imported_animations.clear();
@@ -9241,7 +9259,12 @@ impl VoodooEditorApp {
             }
             self.entity_primitives.insert(eid, se.primitive);
             if let Some(fluid) = se.fluid.clone() {
-                self.entity_fluid_settings.insert(eid, fluid);
+                self.entity_fluid_settings.insert(eid, fluid.clone());
+                if let Some(slot) = self.scene.transforms.slot_of(eid) {
+                    if let Err(error) = self.fluid_runtime.attach(rhi, &mut self.renderer, slot as u64, &fluid) {
+                        log::warn!("[Fluid] Could not restore '{}': {error:?}", se.name);
+                    }
+                }
             }
             name_to_eid.insert(se.name.clone(), eid);
             restored_entity_ids.push(eid);
