@@ -252,7 +252,17 @@ impl FluidRuntimeSystem {
         let settings = self.instances.get(&key)
             .map(|instance| instance.settings.clone())
             .ok_or(FluidRuntimeError::MissingInstance)?;
-        self.attach(rhi, renderer, key, &settings)
+        self.attach(rhi, renderer, key, &settings)?;
+        // The falling-block seed helper estimates an equilibrium density for
+        // fresh authored settings. A runtime Reset must preserve any live
+        // rest-density override made by a VM Set node.
+        if let Some(instance) = self.instances.get_mut(&key) {
+            let mut restored = instance.settings.clone();
+            restored.rest_density = settings.rest_density;
+            instance.solver.update_runtime_settings(&restored).map_err(FluidRuntimeError::Gpu)?;
+            instance.settings = restored;
+        }
+        Ok(())
     }
 
     pub fn len(&self) -> usize {
