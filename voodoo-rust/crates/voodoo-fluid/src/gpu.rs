@@ -24,7 +24,7 @@ pub struct FluidGpuLimits {
     pub memory_budget_bytes: u64,
 }
 
-#[repr(C)]
+#[repr(C, align(16))]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct GpuParams {
     counts: [u32; 4],
@@ -355,7 +355,7 @@ mod tests {
     #[test]
     fn params_layout_is_uniform_aligned() {
         assert_eq!(std::mem::size_of::<GpuParams>(), 96);
-        assert_eq!(std::mem::align_of::<GpuParams>(), 4);
+        assert_eq!(std::mem::align_of::<GpuParams>(), 16);
     }
 
     #[test]
