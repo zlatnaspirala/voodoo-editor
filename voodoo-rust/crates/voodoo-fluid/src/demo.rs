@@ -34,7 +34,11 @@ impl FluidParticleBlock {
         if dimensions.iter().any(|&v| v == 0) {
             return Err(FluidDemoError::InvalidDimensions);
         }
-        if !spacing.is_finite() || spacing <= 0.0 || spacing < base.particle_radius * 2.0 {
+        if !spacing.is_finite()
+            || spacing <= 0.0
+            || spacing < base.particle_radius * 2.0
+            || base.smoothing_radius / spacing > 64.0
+        {
             return Err(FluidDemoError::InvalidSpacing);
         }
         if center.iter().any(|v| !v.is_finite()) {
