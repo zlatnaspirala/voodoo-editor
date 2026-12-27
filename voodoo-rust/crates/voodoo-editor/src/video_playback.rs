@@ -44,6 +44,19 @@ impl VideoPlayback {
         Ok(Self { receiver, stop, worker: Some(worker) })
     }
 
+    /// Start native Windows webcam capture. An optional device ID accepts a numeric
+    /// device index or a case-insensitive friendly-name match; None selects the first camera.
+    pub fn start_webcam(device_id: Option<String>) -> Result<Self, String> {
+        let (sender, receiver) = mpsc::sync_channel(2);
+        let stop = Arc::new(AtomicBool::new(false));
+        let worker_stop = Arc::clone(&stop);
+        let worker = thread::Builder::new()
+            .name("voodoo-webcam-capture".into())
+            .spawn(move || webcam_worker(device_id, worker_stop, sender))
+            .map_err(|error| format!("Could not create webcam capture thread: {error}"))?;
+        Ok(Self { receiver, stop, worker: Some(worker) })
+    }
+
     /// Drain queued frames and return only the newest one, keeping GPU uploads bounded.
     pub fn try_latest_frame(&mut self) -> Result<Option<VideoFrame>, String> {
         let mut newest = None;
@@ -217,6 +230,170 @@ fn decode_loop(
                 break;
             }
         }
+        Ok(())
+    }
+}
+
+fn webcam_worker(
+    device_id: Option<String>,
+    stop: Arc<AtomicBool>,
+    sender: SyncSender<Result<VideoFrame, String>>,
+) {
+    unsafe {
+        if let Err(error) = CoInitializeEx(None, COINIT_MULTITHREADED).ok() {
+            send_error(&sender, format!("COM initialization failed: {error}"));
+            return;
+        }
+        if let Err(error) = MFStartup(MF_VERSION, MFSTARTUP_FULL) {
+            send_error(&sender, format!("Media Foundation startup failed: {error}"));
+            CoUninitialize();
+            return;
+        }
+        if let Err(error) = webcam_capture_loop(device_id.as_deref(), &stop, &sender) {
+            send_error(&sender, error);
+        }
+        let _ = MFShutdown();
+        CoUninitialize();
+    }
+}
+
+fn webcam_capture_loop(
+    device_id: Option<&str>,
+    stop: &AtomicBool,
+    sender: &SyncSender<Result<VideoFrame, String>>,
+) -> Result<(), String> {
+    use windows::core::PWSTR;
+    use windows::Win32::System::Com::CoTaskMemFree;
+
+    unsafe {
+        let mut device_attributes = None;
+        MFCreateAttributes(&mut device_attributes, 1)
+            .map_err(|error| format!("Could not create webcam device attributes: {error}"))?;
+        let device_attributes = device_attributes
+            .ok_or_else(|| "Media Foundation returned no webcam attributes".to_string())?;
+        device_attributes.SetGUID(
+            &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE,
+            &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_GUID,
+        ).map_err(|error| format!("Could not select video-capture devices: {error}"))?;
+
+        let mut devices: *mut Option<IMFActivate> = std::ptr::null_mut();
+        let mut device_count = 0u32;
+        MFEnumDeviceSources(&device_attributes, &mut devices, &mut device_count)
+            .map_err(|error| format!("Could not enumerate webcam devices: {error}"))?;
+        if device_count == 0 || devices.is_null() {
+            return Err("No webcam devices are available. Check Windows camera privacy permissions and device connection.".into());
+        }
+
+        let requested_index = device_id.and_then(|value| value.trim().parse::<usize>().ok());
+        let mut selected_index = requested_index.unwrap_or(0).min(device_count as usize - 1);
+        let mut selected_name = String::new();
+        for index in 0..device_count as usize {
+            let Some(activation) = (*devices.add(index)).as_ref() else { continue; };
+            let mut friendly_name = PWSTR::null();
+            let mut name_len = 0u32;
+            if activation.GetAllocatedString(
+                &MF_DEVSOURCE_ATTRIBUTE_FRIENDLY_NAME,
+                &mut friendly_name,
+                &mut name_len,
+            ).is_ok() {
+                let name = String::from_utf16_lossy(std::slice::from_raw_parts(friendly_name.0, name_len as usize));
+                CoTaskMemFree(Some(friendly_name.0 as *const _));
+                if index == selected_index {
+                    selected_name = name.clone();
+                }
+                if let Some(requested) = device_id {
+                    if requested_index.is_none() && name.eq_ignore_ascii_case(requested.trim()) {
+                        selected_index = index;
+                        selected_name = name;
+                        break;
+                    }
+                }
+            }
+        }
+
+        let activation = (*devices.add(selected_index)).as_ref()
+            .ok_or_else(|| "Selected webcam device could not be activated.".to_string())?
+            .clone();
+        for index in 0..device_count as usize {
+            (*devices.add(index)).take();
+        }
+        CoTaskMemFree(Some(devices as *const _));
+
+        let source: IMFMediaSource = activation.ActivateObject()
+            .map_err(|error| format!("Could not activate webcam '{}': {error}", selected_name))?;
+        let mut reader_attributes = None;
+        MFCreateAttributes(&mut reader_attributes, 1)
+            .map_err(|error| format!("Could not create webcam reader attributes: {error}"))?;
+        let reader_attributes = reader_attributes
+            .ok_or_else(|| "Media Foundation returned no webcam reader attributes".to_string())?;
+        reader_attributes.SetUINT32(&MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, 1)
+            .map_err(|error| format!("Could not enable webcam RGB conversion: {error}"))?;
+        let reader = MFCreateSourceReaderFromMediaSource(&source, &reader_attributes)
+            .map_err(|error| format!("Could not create webcam frame reader: {error}"))?;
+
+        let output_type = MFCreateMediaType()
+            .map_err(|error| format!("Could not create webcam output type: {error}"))?;
+        output_type.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)
+            .map_err(|error| format!("Could not select webcam video stream: {error}"))?;
+        output_type.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_RGB32)
+            .map_err(|error| format!("Could not request webcam RGB32 frames: {error}"))?;
+        output_type.SetUINT32(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32)
+            .map_err(|error| format!("Could not set webcam interlace mode: {error}"))?;
+        reader.SetCurrentMediaType(MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32, None, &output_type)
+            .map_err(|error| format!("Could not configure webcam RGB32 output: {error}"))?;
+        let current_type = reader.GetCurrentMediaType(MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32)
+            .map_err(|error| format!("Could not query webcam dimensions: {error}"))?;
+        let packed_size = current_type.GetUINT64(&MF_MT_FRAME_SIZE)
+            .map_err(|error| format!("Webcam has no frame-size metadata: {error}"))?;
+        let width = (packed_size >> 32) as u32;
+        let height = packed_size as u32;
+        if width == 0 || height == 0 || width > 8192 || height > 8192 {
+            return Err(format!("Unsupported webcam dimensions: {width}x{height}"));
+        }
+
+        log::info!("[EditorVideo] Capturing webcam '{}' ({}x{}).", selected_name, width, height);
+        while !stop.load(Ordering::Acquire) {
+            let mut stream_flags = 0u32;
+            let mut sample = None;
+            reader.ReadSample(
+                MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32,
+                0,
+                None,
+                Some(&mut stream_flags),
+                None,
+                Some(&mut sample),
+            ).map_err(|error| format!("Webcam frame capture failed: {error}"))?;
+            if (stream_flags & MF_SOURCE_READERF_ENDOFSTREAM.0 as u32) != 0 {
+                break;
+            }
+            let Some(sample) = sample else { continue; };
+            let buffer = sample.ConvertToContiguousBuffer()
+                .map_err(|error| format!("Could not access webcam frame: {error}"))?;
+            let mut data_ptr = std::ptr::null_mut();
+            let mut current_length = 0u32;
+            buffer.Lock(&mut data_ptr, None, Some(&mut current_length))
+                .map_err(|error| format!("Could not lock webcam frame: {error}"))?;
+            let expected = width as usize * height as usize * 4;
+            let rgba_result = if data_ptr.is_null() || current_length as usize < expected {
+                Err(format!("Webcam frame buffer is too small ({} bytes; expected {expected})", current_length))
+            } else {
+                let source_bytes = std::slice::from_raw_parts(data_ptr, expected);
+                let mut rgba = Vec::with_capacity(expected);
+                for pixel in source_bytes.chunks_exact(4) {
+                    rgba.extend_from_slice(&[pixel[2], pixel[1], pixel[0], 255]);
+                }
+                Ok(rgba)
+            };
+            let unlock_result = buffer.Unlock();
+            let rgba8 = rgba_result?;
+            unlock_result.map_err(|error| format!("Could not unlock webcam frame: {error}"))?;
+            let sequence = NEXT_VIDEO_SEQUENCE.fetch_add(1, Ordering::Relaxed).max(1);
+            match sender.try_send(Ok(VideoFrame { width, height, sequence, rgba8 })) {
+                Ok(()) | Err(TrySendError::Full(_)) => {}
+                Err(TrySendError::Disconnected(_)) => break,
+            }
+        }
+        let _ = source.Shutdown();
         Ok(())
     }
 }
