@@ -48,6 +48,16 @@ fn main() {
             }
         };
         let solver = Rc::new(RefCell::new(solver));
+        if let Some(solver) = solver.borrow().as_ref() {
+            app.renderer.set_fluid_particles(
+                rhi,
+                0,
+                solver.position_buffers(),
+                solver.active_position_index(),
+                solver.active_particle_count(),
+                solver.particle_radius(),
+            );
+        }
 
         let compute_solver = Rc::clone(&solver);
         let compute_stats = Rc::clone(&stats);
