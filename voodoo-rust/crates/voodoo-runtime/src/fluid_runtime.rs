@@ -99,6 +99,16 @@ impl FluidRuntimeSystem {
             &block.positions,
             &block.velocities,
         ).map_err(FluidRuntimeError::Gpu)?;
+        // Allocate the particle render pipeline and both ping-pong bind groups
+        // at component creation, never lazily during a simulation frame.
+        renderer.set_fluid_particles(
+            rhi,
+            key,
+            solver.position_buffers(),
+            solver.active_position_index(),
+            solver.active_particle_count(),
+            solver.particle_radius(),
+        );
         self.instances.insert(key, FluidInstance {
             solver,
             accumulator: 0.0,
