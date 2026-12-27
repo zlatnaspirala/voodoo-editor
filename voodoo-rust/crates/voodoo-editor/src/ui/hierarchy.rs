@@ -204,6 +204,8 @@ pub struct HierarchyUiState {
     pub soft_body_settings: HashMap<EntityId, SoftBodySettings>,
     pub pending_soft_body_updates: Vec<EntityId>,
     pub pending_remove_soft_body: Option<EntityId>,
+    pub pending_fluid_updates: Vec<EntityId>,
+    pub pending_remove_fluid: Option<EntityId>,
 }
 
 impl Default for HierarchyUiState {
@@ -238,6 +240,8 @@ impl Default for HierarchyUiState {
             soft_body_settings: HashMap::new(),
             pending_soft_body_updates: Vec::new(),
             pending_remove_soft_body: None,
+            pending_fluid_updates: Vec::new(),
+            pending_remove_fluid: None,
         }
     }
 }
@@ -958,6 +962,36 @@ impl HierarchyUiState {
                 }
                 if remove_soft_body {
                     self.pending_remove_soft_body = Some(eid);
+                    self.scene_modified = true;
+                }
+
+                let mut fluid_changed = false;
+                let mut remove_fluid = false;
+                if let Some(settings) = fluid_settings.get_mut(&eid) {
+                    ui.add_space(8.0);
+                    ui.separator();
+                    ui.label("GPU Fluid Simulation (SPH)");
+                    fluid_changed |= ui.checkbox(&mut settings.enabled, "Simulation Enabled").changed();
+                    fluid_changed |= ui.add(egui::Slider::new(&mut settings.pressure_stiffness, 0.0..=20.0).text("Pressure Stiffness")).changed();
+                    fluid_changed |= ui.add(egui::Slider::new(&mut settings.viscosity, 0.0..=2.0).text("Viscosity")).changed();
+                    fluid_changed |= ui.add(egui::Slider::new(&mut settings.smoothing_radius, 0.2..=1.2).text("Smoothing Radius")).changed();
+                    fluid_changed |= ui.add(egui::Slider::new(&mut settings.particle_radius, 0.02..=0.12).text("Particle Radius")).changed();
+                    ui.horizontal(|ui| {
+                        ui.label("Gravity Y:");
+                        fluid_changed |= ui.add(egui::DragValue::new(&mut settings.gravity[1]).speed(0.1).range(-30.0..=0.0)).changed();
+                    });
+                    fluid_changed |= ui.add(egui::Slider::new(&mut settings.fixed_time_step, 0.004..=0.033).text("Fixed Time Step")).changed();
+                    fluid_changed |= ui.add(egui::Slider::new(&mut settings.max_substeps, 1..=8).text("Max Substeps")).changed();
+                    if ui.button("Remove Fluid Simulation Component").clicked() {
+                        remove_fluid = true;
+                    }
+                }
+                if fluid_changed {
+                    self.pending_fluid_updates.push(eid);
+                    self.scene_modified = true;
+                }
+                if remove_fluid {
+                    self.pending_remove_fluid = Some(eid);
                     self.scene_modified = true;
                 }
 
