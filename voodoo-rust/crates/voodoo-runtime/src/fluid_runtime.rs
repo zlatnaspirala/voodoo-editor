@@ -71,6 +71,7 @@ mod tests {
 #[derive(Default)]
 pub struct FluidRuntimeSystem {
     instances: BTreeMap<u64, FluidInstance>,
+    definitions: BTreeMap<u64, FluidSettings>,
 }
 
 impl FluidRuntimeSystem {
@@ -82,6 +83,7 @@ impl FluidRuntimeSystem {
         settings: &FluidSettings,
     ) -> Result<(), FluidRuntimeError> {
         self.remove(rhi, renderer, key);
+        self.definitions.insert(key, settings.clone());
         if !settings.enabled {
             return Ok(());
         }
@@ -173,6 +175,7 @@ impl FluidRuntimeSystem {
         renderer: &mut VoodooRenderer,
         key: u64,
     ) {
+        self.definitions.remove(&key);
         if let Some(instance) = self.instances.remove(&key) {
             renderer.clear_fluid_particles(rhi, key);
             instance.solver.destroy(rhi);
@@ -241,9 +244,28 @@ impl FluidRuntimeSystem {
         }
     }
 
-    pub fn set_enabled(&mut self, key: u64, enabled: bool) -> Result<(), FluidRuntimeError> {
-        let instance = self.instances.get_mut(&key).ok_or(FluidRuntimeError::MissingInstance)?;
-        instance.enabled = enabled;
+    pub fn set_enabled(
+        &mut self,
+        rhi: &mut dyn RhiDevice,
+        renderer: &mut VoodooRenderer,
+        key: u64,
+        enabled: bool,
+    ) -> Result<(), FluidRuntimeError> {
+        if let Some(instance) = self.instances.get_mut(&key) {
+            instance.enabled = enabled;
+            instance.settings.enabled = enabled;
+            if let Some(settings) = self.definitions.get_mut(&key) {
+                settings.enabled = enabled;
+            }
+            return Ok(());
+        }
+        let mut settings = self.definitions.get(&key).cloned()
+            .ok_or(FluidRuntimeError::MissingInstance)?;
+        settings.enabled = enabled;
+        self.definitions.insert(key, settings.clone());
+        if enabled {
+            self.attach(rhi, renderer, key, &settings)?;
+        }
         Ok(())
     }
 
