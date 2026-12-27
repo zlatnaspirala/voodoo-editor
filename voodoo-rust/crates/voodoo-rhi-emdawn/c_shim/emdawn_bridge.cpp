@@ -231,8 +231,8 @@ VoodooEmdawnCtx* voodoo_emdawn_create(const char* canvas_selector, uint32_t widt
     sconfig.alphaMode = WGPUCompositeAlphaMode_Opaque;
     wgpuSurfaceConfigure(ctx->surface, &sconfig);
 
-    WGPUSupportedLimits adapter_limits = {};
-    wgpuAdapterGetLimits(ctx->adapter, &adapter_limits);
+    WGPUSupportedLimits device_limits = {};
+    wgpuDeviceGetLimits(ctx->device, &device_limits);
 
     if (out_caps) {
         out_caps->subgroups = has_subgroups;
@@ -246,8 +246,8 @@ VoodooEmdawnCtx* voodoo_emdawn_create(const char* canvas_selector, uint32_t widt
         out_caps->indirect_draw_supported = true;
         out_caps->storage_buffers_in_vertex = true;
         out_caps->is_webgl2 = false;
-        out_caps->max_storage_buffer_binding_size = adapter_limits.limits.maxStorageBufferBindingSize;
-        out_caps->max_storage_buffers_per_shader_stage = adapter_limits.limits.maxStorageBuffersPerShaderStage;
+        out_caps->max_storage_buffer_binding_size = device_limits.limits.maxStorageBufferBindingSize;
+        out_caps->max_storage_buffers_per_shader_stage = device_limits.limits.maxStorageBuffersPerShaderStage;
         switch (ctx->surface_format) {
             case WGPUTextureFormat_RGBA8UnormSrgb: out_caps->surface_format = 1; break;
             case WGPUTextureFormat_RGBA8Unorm: out_caps->surface_format = 2; break;
