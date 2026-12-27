@@ -1,6 +1,6 @@
 # GPU Fluid Simulator
 
-Status: Milestone 0 — isolated component settings and runtime feature boundary.
+Status: Milestone 1 implementation scaffold — GPU SPH passes and persistent state are in `dev`; native shader/build validation is still pending.
 
 ## Technology decision
 
@@ -90,6 +90,6 @@ The selected Fluid Simulator entity will expose General, Particles, Fluid, Simul
 - Invalid settings fail before GPU allocation.
 - GPU neighbor search is spatial, not all-pairs.
 - No per-frame GPU resource allocation.
-- Capacity is bounded by settings and device limits.
+- Capacity is bounded by settings, caller-supplied device storage limits and memory budget.
 - Unsupported hardware reports a clear status.
 - Entity removal releases resources and VM references.
