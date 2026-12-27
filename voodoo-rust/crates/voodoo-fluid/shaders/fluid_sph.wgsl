@@ -1,5 +1,4 @@
 const INVALID: u32 = 0xffffffffu;
-const WG: u32 = 64u;
 const PI: f32 = 3.141592653589793;
 
 struct Params {
@@ -118,10 +117,12 @@ fn compute_forces(@builtin(global_invocation_id) gid: vec3<u32>) {
                             let pressure_j = density_pressure[j].y;
                             let grad = -45.0 / (PI * pow(h, 6.0)) * pow(h - distance, 2.0);
                             let pressure_scale = pressure_i / (rho_i * rho_i) + pressure_j / (rho_j * rho_j);
-                            pressure_force += -params.params1.y * params.params1.y * pressure_scale
+                            // SPH pressure acceleration: -sum(m_j * pressure_term * grad W).
+                            pressure_force += -params.params1.y * pressure_scale
                                 * grad * (delta / distance);
                             let laplacian = 45.0 / (PI * pow(h, 6.0)) * (h - distance);
-                            viscosity_force += params.params1.x * params.params1.y * params.params1.y
+                            // Viscosity acceleration: sum(m_j * nu / rho_j * dv * laplacian W).
+                            viscosity_force += params.params1.x * params.params1.y
                                 * (velocities_in[j].xyz - v_i) / rho_j * laplacian;
                         }
                     }
@@ -139,15 +140,14 @@ fn integrate_particles(@builtin(global_invocation_id) gid: vec3<u32>) {
     let i = gid.x;
     if (i >= params.counts.x) { return; }
     let dt = params.params0.x;
-    let rho = max(density_pressure[i].x, 0.0001);
     var p = positions_in[i].xyz;
     var v = velocities_in[i].xyz;
-    let acceleration = forces[i].xyz / rho + params.gravity.xyz;
+    let acceleration = forces[i].xyz + params.gravity.xyz;
     v += acceleration * dt;
     p += v * dt;
 
     let half_bounds = params.bounds.xyz * 0.5;
-    let radius = 0.5 * params.params0.y;
+    let radius = params.grid.y;
     for (var axis = 0u; axis < 3u; axis++) {
         let limit = max(half_bounds[axis] - radius, 0.001);
         if (p[axis] < -limit) {
