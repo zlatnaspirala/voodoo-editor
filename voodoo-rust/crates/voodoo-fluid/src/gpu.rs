@@ -277,6 +277,11 @@ impl FluidGpuSolver {
         Ok(())
     }
     pub fn current_position_buffer(&self) -> BufferHandle { self.states[self.active_state].positions }
+    pub fn position_buffers(&self) -> [BufferHandle; 2] {
+        [self.states[0].positions, self.states[1].positions]
+    }
+    pub fn active_position_index(&self) -> usize { self.active_state }
+    pub fn particle_radius(&self) -> f32 { self.settings.particle_radius }
     pub fn current_velocity_buffer(&self) -> BufferHandle { self.states[self.active_state].velocities }
 
     /// Records one fixed simulation step. Call once per fixed substep.
