@@ -2846,8 +2846,8 @@ dependencies = [
  "voodoo-rhi-wgpu",
  "voodoo-runtime",
  "voodoo-ui",
- "winit",
  "windows",
+ "winit",
 ]
 
 [[package]]

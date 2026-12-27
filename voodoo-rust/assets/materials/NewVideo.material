@@ -22,8 +22,8 @@
   },
   "video": {
     "source": {
-      "kind": "file",
-      "asset": "videos/space.mp4"
+      "kind": "camera_render_target",
+      "target": "camera_main"
     },
     "autoplay": true,
     "looping": true,
@@ -38,8 +38,8 @@
       0.0
     ]
   },
-  "metallic_factor": 1.0,
-  "roughness_factor": 1.0,
+  "metallic_factor": 0.0,
+  "roughness_factor": 0.35,
   "base_color_factor": [
     1.0,
     1.0,
