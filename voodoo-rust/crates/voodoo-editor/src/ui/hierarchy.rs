@@ -260,6 +260,7 @@ impl HierarchyUiState {
         sub_scripts: &std::collections::HashMap<EntityId, crate::project::SubScriptData>,
         hidden_entities: &std::collections::HashSet<EntityId>,
         imported_animations: &[(voodoo_gltf::AnimationClip, Vec<EntityId>, bool, f32, f32, f32, bool)],
+        fluid_settings: &mut HashMap<EntityId, voodoo_runtime::fluid::FluidSettings>,
     ) {
         ui.horizontal(|ui| {
             ui.heading("Scene Hierarchy");
