@@ -5227,11 +5227,17 @@ impl VoodooEditorApp {
             }
 
             if self.output_panel_open && !self.node_canvas_fullscreen {
+                let output_max_height = (ctx.screen_rect().height() * 0.42).max(150.0);
                 egui::TopBottomPanel::bottom("output_panel")
                     .resizable(true)
+                    .height_range(90.0..=output_max_height)
                     .default_height(190.0)
-                    .min_height(90.0)
                     .show(ctx, |ui| {
+                        // Output owns only the bottom dock viewport. Clip all descendants
+                        // to this region so long log messages or scroll content cannot
+                        // paint over the Hierarchy / Inspector docks.
+                        let output_clip = ui.max_rect().intersect(ui.clip_rect());
+                        ui.set_clip_rect(output_clip);
                         ui.horizontal(|ui| {
                             ui.strong("Output");
                             ui.label(format!("{} captured", voodoo_core::logging::snapshot().len()));
@@ -5271,9 +5277,14 @@ impl VoodooEditorApp {
                         ui.separator();
                         let entries = voodoo_core::logging::snapshot();
                         egui::ScrollArea::vertical()
+                            .id_salt("output_log_viewport")
+                            .max_height(ui.available_height().max(1.0))
                             .stick_to_bottom(true)
                             .auto_shrink([false, false])
                             .show(ui, |ui| {
+                                let log_width = ui.available_width().max(1.0);
+                                ui.set_min_width(log_width);
+                                ui.set_max_width(log_width);
                                 for entry in &entries {
                                     if entry.level.to_level_filter() > self.output_level {
                                         continue;
@@ -6490,7 +6501,10 @@ impl VoodooEditorApp {
                         .show(ctx, |ui| {
                             let panel_clip = ui.max_rect().intersect(ui.clip_rect());
                             ui.set_clip_rect(panel_clip);
-                            let panel_height = panel_clip.height().max(1.0);
+                            // SidePanel is laid out after the bottom Output dock.
+                            // Use the remaining available height, not the full screen
+                            // height, so Inspector content can never occupy Output space.
+                            let panel_height = ui.available_height().min(panel_clip.height()).max(1.0);
                             egui::ScrollArea::vertical()
                                 .id_salt("right_dock_outer_scroll")
                                 .max_height(panel_height)
