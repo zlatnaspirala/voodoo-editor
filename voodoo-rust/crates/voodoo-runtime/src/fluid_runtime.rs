@@ -276,18 +276,28 @@ impl FluidRuntimeSystem {
 
     /// Re-seeds the deterministic particle block while preserving live settings.
     pub fn reset(&mut self, rhi: &mut dyn RhiDevice, renderer: &mut VoodooRenderer, key: u64) -> Result<(), FluidRuntimeError> {
-        let settings = self.instances.get(&key)
-            .map(|instance| instance.settings.clone())
+        let was_enabled = self.instances.get(&key)
+            .map(|instance| instance.enabled)
+            .or_else(|| self.definitions.get(&key).map(|settings| settings.enabled))
             .ok_or(FluidRuntimeError::MissingInstance)?;
+        let mut settings = self.instances.get(&key)
+            .map(|instance| instance.settings.clone())
+            .or_else(|| self.definitions.get(&key).cloned())
+            .ok_or(FluidRuntimeError::MissingInstance)?;
+        // Build the deterministic seed even when the authored component is
+        // disabled; restore its paused state after the resources are recreated.
+        settings.enabled = true;
         self.attach(rhi, renderer, key, &settings)?;
-        // The falling-block seed helper estimates an equilibrium density for
-        // fresh authored settings. A runtime Reset must preserve any live
-        // rest-density override made by a VM Set node.
+        // The falling-block seed helper estimates equilibrium density for a
+        // fresh block. Reset preserves any live rest-density override.
         if let Some(instance) = self.instances.get_mut(&key) {
             let mut restored = instance.settings.clone();
             restored.rest_density = settings.rest_density;
             instance.solver.update_runtime_settings(&restored).map_err(FluidRuntimeError::Gpu)?;
             instance.settings = restored;
+        }
+        if !was_enabled {
+            self.set_enabled(rhi, renderer, key, false)?;
         }
         Ok(())
     }
