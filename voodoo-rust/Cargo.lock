@@ -2847,6 +2847,7 @@ dependencies = [
  "voodoo-runtime",
  "voodoo-ui",
  "winit",
+ "windows",
 ]
 
 [[package]]
