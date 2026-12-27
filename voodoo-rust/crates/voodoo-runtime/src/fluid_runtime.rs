@@ -194,10 +194,11 @@ impl FluidRuntimeSystem {
         }
     }
 
-    /// Reads a live scalar property from a running fluid instance.
+    /// Reads a scalar property from an active or authored-disabled fluid entity.
     pub fn get_float_property(&self, key: u64, property: &str) -> Option<f32> {
-        let instance = self.instances.get(&key)?;
-        let settings = &instance.settings;
+        let instance = self.instances.get(&key);
+        let settings = instance.map(|instance| &instance.settings)
+            .or_else(|| self.definitions.get(&key))?;
         match property.trim().to_ascii_lowercase().as_str() {
             "pressure_stiffness" => Some(settings.pressure_stiffness),
             "viscosity" => Some(settings.viscosity),
@@ -206,18 +207,22 @@ impl FluidRuntimeSystem {
             "particle_mass" => Some(settings.particle_mass),
             "fixed_time_step" => Some(settings.fixed_time_step),
             "max_substeps" => Some(settings.max_substeps as f32),
-            "particle_count" => Some(instance.solver.active_particle_count() as f32),
+            "particle_count" => Some(instance.map(|i| i.solver.active_particle_count())
+                .unwrap_or(settings.particle_count) as f32),
             "max_particles" => Some(settings.max_particles as f32),
             "smoothing_radius" => Some(settings.smoothing_radius),
             _ => None,
         }
     }
 
-    /// Updates a live scalar property without rebuilding persistent GPU resources.
+    /// Updates a live or authored-disabled scalar property.
+    /// Structural allocation settings remain read-only while the solver is running.
     pub fn set_float_property(&mut self, key: u64, property: &str, value: f32) -> Result<(), FluidRuntimeError> {
-        let instance = self.instances.get_mut(&key).ok_or(FluidRuntimeError::MissingInstance)?;
         if !value.is_finite() { return Err(FluidRuntimeError::InvalidProperty); }
-        let mut settings = instance.settings.clone();
+        let mut settings = self.instances.get(&key)
+            .map(|instance| instance.settings.clone())
+            .or_else(|| self.definitions.get(&key).cloned())
+            .ok_or(FluidRuntimeError::MissingInstance)?;
         match property.trim().to_ascii_lowercase().as_str() {
             "pressure_stiffness" => settings.pressure_stiffness = value.max(0.0),
             "viscosity" => settings.viscosity = value.max(0.0),
@@ -229,15 +234,19 @@ impl FluidRuntimeSystem {
             _ => return Err(FluidRuntimeError::UnknownProperty),
         }
         settings.validate().map_err(|_| FluidRuntimeError::InvalidProperty)?;
-        instance.solver.update_runtime_settings(&settings).map_err(FluidRuntimeError::Gpu)?;
-        instance.fixed_time_step = settings.fixed_time_step;
-        instance.max_substeps = settings.max_substeps;
-        instance.settings = settings;
+        if let Some(instance) = self.instances.get_mut(&key) {
+            instance.solver.update_runtime_settings(&settings).map_err(FluidRuntimeError::Gpu)?;
+            instance.fixed_time_step = settings.fixed_time_step;
+            instance.max_substeps = settings.max_substeps;
+            instance.settings = settings.clone();
+        }
+        self.definitions.insert(key, settings);
         Ok(())
     }
 
     pub fn get_vec3_property(&self, key: u64, property: &str) -> Option<[f32; 3]> {
-        let settings = &self.instances.get(&key)?.settings;
+        let settings = self.instances.get(&key).map(|instance| &instance.settings)
+            .or_else(|| self.definitions.get(&key))?;
         match property.trim().to_ascii_lowercase().as_str() {
             "gravity" => Some(settings.gravity),
             _ => None,
@@ -245,17 +254,21 @@ impl FluidRuntimeSystem {
     }
 
     pub fn set_vec3_property(&mut self, key: u64, property: &str, value: [f32; 3]) -> Result<(), FluidRuntimeError> {
-        let instance = self.instances.get_mut(&key).ok_or(FluidRuntimeError::MissingInstance)?;
-        if property.trim().eq_ignore_ascii_case("gravity") {
-            let mut settings = instance.settings.clone();
-            settings.gravity = value;
-            settings.validate().map_err(|_| FluidRuntimeError::InvalidProperty)?;
-            instance.solver.update_runtime_settings(&settings).map_err(FluidRuntimeError::Gpu)?;
-            instance.settings = settings;
-            Ok(())
-        } else {
-            Err(FluidRuntimeError::UnknownProperty)
+        if !property.trim().eq_ignore_ascii_case("gravity") {
+            return Err(FluidRuntimeError::UnknownProperty);
         }
+        let mut settings = self.instances.get(&key)
+            .map(|instance| instance.settings.clone())
+            .or_else(|| self.definitions.get(&key).cloned())
+            .ok_or(FluidRuntimeError::MissingInstance)?;
+        settings.gravity = value;
+        settings.validate().map_err(|_| FluidRuntimeError::InvalidProperty)?;
+        if let Some(instance) = self.instances.get_mut(&key) {
+            instance.solver.update_runtime_settings(&settings).map_err(FluidRuntimeError::Gpu)?;
+            instance.settings = settings.clone();
+        }
+        self.definitions.insert(key, settings);
+        Ok(())
     }
 
     pub fn set_enabled(
