@@ -57,9 +57,9 @@ fn fs_main(in: VsOut) -> FsOut {
         discard;
     }
     let sphere_z = sqrt(max(1.0 - r2, 0.0));
-    let view_pos = in.center_view + vec3<f32>(in.corner * draw.radius, -sphere_z * draw.radius);
+    let view_pos = in.center_view + vec3<f32>(in.corner * draw.radius, sphere_z * draw.radius);
     let clip = cam.proj * vec4<f32>(view_pos, 1.0);
-    let normal = normalize(vec3<f32>(in.corner, -sphere_z));
+    let normal = normalize(vec3<f32>(in.corner, sphere_z));
     let light_dir = normalize(vec3<f32>(-0.35, 0.75, 0.55));
     let diffuse = max(dot(normal, light_dir), 0.0);
     let rim = pow(1.0 - sphere_z, 3.0);
