@@ -113,6 +113,8 @@ static bool init_webgl2_fallback(VoodooEmdawnCtx* ctx, const char* canvas_select
         out_caps->storage_buffers_in_vertex = false;
         out_caps->is_webgl2 = true;
         out_caps->surface_format = 1;
+        out_caps->max_storage_buffer_binding_size = 0;
+        out_caps->max_storage_buffers_per_shader_stage = 0;
     }
     EM_ASM({
         window.__VOODOO_ACTIVE_BACKEND = "WebGL 2.0 (Android TV / Compat Fallback)";
@@ -229,6 +231,9 @@ VoodooEmdawnCtx* voodoo_emdawn_create(const char* canvas_selector, uint32_t widt
     sconfig.alphaMode = WGPUCompositeAlphaMode_Opaque;
     wgpuSurfaceConfigure(ctx->surface, &sconfig);
 
+    WGPUSupportedLimits adapter_limits = {};
+    wgpuAdapterGetLimits(ctx->adapter, &adapter_limits);
+
     if (out_caps) {
         out_caps->subgroups = has_subgroups;
         out_caps->subgroup_min_size = 8;
@@ -241,6 +246,8 @@ VoodooEmdawnCtx* voodoo_emdawn_create(const char* canvas_selector, uint32_t widt
         out_caps->indirect_draw_supported = true;
         out_caps->storage_buffers_in_vertex = true;
         out_caps->is_webgl2 = false;
+        out_caps->max_storage_buffer_binding_size = adapter_limits.limits.maxStorageBufferBindingSize;
+        out_caps->max_storage_buffers_per_shader_stage = adapter_limits.limits.maxStorageBuffersPerShaderStage;
         switch (ctx->surface_format) {
             case WGPUTextureFormat_RGBA8UnormSrgb: out_caps->surface_format = 1; break;
             case WGPUTextureFormat_RGBA8Unorm: out_caps->surface_format = 2; break;
@@ -643,6 +650,30 @@ void voodoo_emdawn_destroy_bg(VoodooEmdawnCtx* ctx, uint64_t bg_id) {
     }
     auto it = ctx->bgs.find(bg_id);
     if (it != ctx->bgs.end()) { wgpuBindGroupRelease(it->second); ctx->bgs.erase(it); }
+}
+
+void voodoo_emdawn_destroy_bgl(VoodooEmdawnCtx* ctx, uint64_t bgl_id) {
+    if (!ctx || ctx->use_webgl2) return;
+    auto it = ctx->bgls.find(bgl_id);
+    if (it != ctx->bgls.end()) { wgpuBindGroupLayoutRelease(it->second); ctx->bgls.erase(it); }
+}
+
+void voodoo_emdawn_destroy_shader(VoodooEmdawnCtx* ctx, uint64_t shader_id) {
+    if (!ctx || ctx->use_webgl2) return;
+    auto it = ctx->shaders.find(shader_id);
+    if (it != ctx->shaders.end()) { wgpuShaderModuleRelease(it->second); ctx->shaders.erase(it); }
+}
+
+void voodoo_emdawn_destroy_compute_pipeline(VoodooEmdawnCtx* ctx, uint64_t pipeline_id) {
+    if (!ctx || ctx->use_webgl2) return;
+    auto it = ctx->cpipes.find(pipeline_id);
+    if (it != ctx->cpipes.end()) { wgpuComputePipelineRelease(it->second); ctx->cpipes.erase(it); }
+}
+
+void voodoo_emdawn_destroy_render_pipeline(VoodooEmdawnCtx* ctx, uint64_t pipeline_id) {
+    if (!ctx || ctx->use_webgl2) return;
+    auto it = ctx->rpipes.find(pipeline_id);
+    if (it != ctx->rpipes.end()) { wgpuRenderPipelineRelease(it->second); ctx->rpipes.erase(it); }
 }
 
 uint64_t voodoo_emdawn_create_compute_pipeline(VoodooEmdawnCtx* ctx, const uint64_t* bgl_ids, uint32_t bgl_count, uint64_t shader_id, const char* entry_ptr, uint32_t entry_len, char* error_buffer, uint32_t error_buffer_capacity) {
