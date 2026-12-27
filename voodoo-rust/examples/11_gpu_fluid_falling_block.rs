@@ -49,14 +49,16 @@ fn main() {
         };
         let solver = Rc::new(RefCell::new(solver));
         if let Some(solver) = solver.borrow().as_ref() {
-            app.renderer.set_fluid_particles(
+            if let Err(error) = app.renderer.set_fluid_particles(
                 rhi,
                 0,
                 solver.position_buffers(),
                 solver.active_position_index(),
                 solver.active_particle_count(),
                 solver.particle_radius(),
-            );
+            ) {
+                stats.borrow_mut().error = Some(format!("Particle renderer creation failed: {error:?}"));
+            }
         }
 
         let compute_solver = Rc::clone(&solver);
@@ -83,14 +85,16 @@ fn main() {
                 stats.dropped_steps += dropped;
                 stats.accumulator -= dropped as f32 * fixed_dt;
             }
-            _ed.renderer.set_fluid_particles(
+            if let Err(error) = _ed.renderer.set_fluid_particles(
                 rhi,
                 0,
                 solver.position_buffers(),
                 solver.active_position_index(),
                 solver.active_particle_count(),
                 solver.particle_radius(),
-            );
+            ) {
+                stats.error = Some(format!("Particle renderer update failed: {error:?}"));
+            }
         }));
 
         let hud_stats = Rc::clone(&stats);
