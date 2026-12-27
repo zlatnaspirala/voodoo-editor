@@ -183,7 +183,12 @@ impl FluidRuntimeSystem {
     }
 
     pub fn clear(&mut self, rhi: &mut dyn RhiDevice, renderer: &mut VoodooRenderer) {
-        let keys: Vec<u64> = self.instances.keys().copied().collect();
+        let mut keys: Vec<u64> = self.definitions.keys()
+            .chain(self.instances.keys())
+            .copied()
+            .collect();
+        keys.sort_unstable();
+        keys.dedup();
         for key in keys {
             self.remove(rhi, renderer, key);
         }
