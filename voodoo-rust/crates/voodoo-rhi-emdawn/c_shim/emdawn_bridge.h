@@ -21,6 +21,8 @@ typedef struct VoodooDeviceCapsC {
     bool storage_buffers_in_vertex;
     bool is_webgl2;
     uint32_t surface_format;
+    uint32_t max_storage_buffer_binding_size;
+    uint32_t max_storage_buffers_per_shader_stage;
 } VoodooDeviceCapsC;
 
 VoodooEmdawnCtx* voodoo_emdawn_create(const char* canvas_selector, uint32_t width, uint32_t height, VoodooDeviceCapsC* out_caps);
@@ -49,6 +51,10 @@ uint64_t voodoo_emdawn_create_shader_wgsl(
 uint64_t voodoo_emdawn_create_bgl(VoodooEmdawnCtx* ctx, const uint32_t* packed_entries, uint32_t count);
 uint64_t voodoo_emdawn_create_bg(VoodooEmdawnCtx* ctx, uint64_t bgl_id, const uint64_t* packed_entries, uint32_t count);
 void voodoo_emdawn_destroy_bg(VoodooEmdawnCtx* ctx, uint64_t bg_id);
+void voodoo_emdawn_destroy_bgl(VoodooEmdawnCtx* ctx, uint64_t bgl_id);
+void voodoo_emdawn_destroy_shader(VoodooEmdawnCtx* ctx, uint64_t shader_id);
+void voodoo_emdawn_destroy_compute_pipeline(VoodooEmdawnCtx* ctx, uint64_t pipeline_id);
+void voodoo_emdawn_destroy_render_pipeline(VoodooEmdawnCtx* ctx, uint64_t pipeline_id);
 
 uint64_t voodoo_emdawn_create_compute_pipeline(VoodooEmdawnCtx* ctx, const uint64_t* bgl_ids, uint32_t bgl_count, uint64_t shader_id, const char* entry_ptr, uint32_t entry_len, char* error_buffer, uint32_t error_buffer_capacity);
 uint64_t voodoo_emdawn_create_render_pipeline(
