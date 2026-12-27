@@ -58,6 +58,7 @@ pub struct FluidGpuSolver {
     integrate_pipeline: ComputePipelineHandle,
     states: [GpuState; 2],
     capacity: u32,
+    max_live_particles: u32,
     cell_count: u32,
     grid: [u32; 3],
     active_state: usize,
@@ -258,6 +259,7 @@ impl FluidGpuSolver {
             integrate_pipeline,
             states: [state_a, state_b],
             capacity,
+            max_live_particles: settings.particle_count,
             cell_count,
             grid,
             active_state: 0,
@@ -268,7 +270,7 @@ impl FluidGpuSolver {
     pub fn capacity(&self) -> u32 { self.capacity }
     pub fn active_particle_count(&self) -> u32 { self.settings.particle_count.min(self.capacity) }
     pub fn set_active_particle_count(&mut self, count: u32) -> Result<(), FluidGpuError> {
-        if count > self.capacity {
+        if count > self.max_live_particles {
             return Err(FluidGpuError::InvalidSettings);
         }
         self.settings.particle_count = count;
@@ -323,7 +325,9 @@ impl FluidGpuSolver {
 
     /// Releases per-solver buffers and bind groups. Pipeline/layout handles are
     /// currently owned by the RHI device lifetime because the RHI has no
-    /// pipeline/layout destruction API yet.
+    /// pipeline/layout destruction API yet. Recreating many solver instances
+    /// on one long-lived device can therefore retain a small pipeline set until
+    /// device shutdown; the RHI destruction contract is a follow-up task.
     pub fn destroy(self, rhi: &mut dyn RhiDevice) {
         for state in self.states {
             rhi.destroy_bind_group(state.bind_group);
