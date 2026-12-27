@@ -43,7 +43,7 @@ Use a cell size at least the SPH smoothing radius and search the 27 adjacent cel
 
 The first smoke scene uses `FluidParticleBlock::falling_block(&FluidSettings::default(), [8, 8, 8], 0.14, [0.0, 2.0, 0.0])`. It produces 512 particles arranged as a centered lattice block, initially at rest and above the center of the bounded simulation domain. The helper estimates the equilibrium rest density for that lattice so the block is not initialized with an arbitrary 1,000-unit pressure target.
 
-Pass the returned `settings`, `positions` and `velocities` to `FluidGpuSolver::new`, then call `record_step` once per fixed substep. The simulation domain currently supplies six boundary planes; a separate floor mesh/render pass is not part of this smoke test. The CPU helper only creates initial data and tests deterministic layout; it does not simulate particles.
+The native compute smoke example is `cargo run -p voodoo-editor --example 11_gpu_fluid_falling_block`. It creates the block, constructs the GPU solver and records fixed substeps into the frame's existing command encoder. The simulation domain currently supplies six boundary planes; a separate floor mesh/render pass is not part of this smoke test. The CPU helper only creates initial data; it does not simulate particles. The example reports solver/step diagnostics, but does not draw the particle positions yet.
 
 ## Adaptive performance
 
@@ -69,7 +69,8 @@ The selected Fluid Simulator entity will expose General, Particles, Fluid, Simul
 - Added `FluidParticleBlock::falling_block`: deterministic 8×8×8 seed (512 particles), zero initial velocity, lattice-derived rest density and bounds validation.
 - The demo seed is generated on the CPU once; all per-step neighbor search and simulation work remains on the GPU.
 - Device storage-binding limits and total-memory budget are checked before allocations.
-- Pending: native WGPU shader validation, runtime fixed-step wiring and a rendered preview. 
+- Added an Editor frame-encoder compute hook and a fixed-step smoke example so SPH dispatches run in the same command buffer as the frame.
+- Pending: native WGPU shader validation and particle rendering so the falling motion is visible in the viewport. 
 
 
 ### Milestone 2 — particle rendering
