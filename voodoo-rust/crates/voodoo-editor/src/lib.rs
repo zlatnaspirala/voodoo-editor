@@ -3,6 +3,8 @@ use voodoo_rhi::RhiDevice;
 
 pub mod app;
 pub mod assets;
+#[cfg(target_os = "windows")]
+pub mod video_playback;
 pub mod egui_rhi;
 pub mod emscripten_input;
 pub mod input;
