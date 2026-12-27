@@ -108,7 +108,7 @@ impl FluidRuntimeSystem {
             solver.active_position_index(),
             solver.active_particle_count(),
             solver.particle_radius(),
-        );
+        ).map_err(|error| FluidRuntimeError::Render(format!("{error:?}")))?;
         self.instances.insert(key, FluidInstance {
             solver,
             accumulator: 0.0,
@@ -144,14 +144,16 @@ impl FluidRuntimeSystem {
                     instance.solver.record_step(rhi, encoder, instance.fixed_time_step);
                 }
             }
-            renderer.set_fluid_particles(
+            if let Err(error) = renderer.set_fluid_particles(
                 rhi,
                 key,
                 instance.solver.position_buffers(),
                 instance.solver.active_position_index(),
                 instance.solver.active_particle_count(),
                 instance.solver.particle_radius(),
-            );
+            ) {
+                log::warn!("[Fluid] Could not publish particle render state for {key}: {error:?}");
+            }
         }
     }
 
@@ -183,8 +185,9 @@ impl FluidRuntimeSystem {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FluidRuntimeError {
     Seed(crate::fluid::FluidDemoError),
     Gpu(FluidGpuError),
+    Render(String),
 }
