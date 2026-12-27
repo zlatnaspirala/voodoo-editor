@@ -975,7 +975,7 @@ impl HierarchyUiState {
                     fluid_changed |= ui.checkbox(&mut settings.enabled, "Simulation Enabled").changed();
                     fluid_changed |= ui.add(egui::Slider::new(&mut settings.pressure_stiffness, 0.0..=20.0).text("Pressure Stiffness")).changed();
                     fluid_changed |= ui.add(egui::Slider::new(&mut settings.viscosity, 0.0..=2.0).text("Viscosity")).changed();
-                    fluid_changed |= ui.add(egui::Slider::new(&mut settings.smoothing_radius, 0.2..=1.2).text("Smoothing Radius")).changed();
+                    fluid_changed |= ui.add(egui::Slider::new(&mut settings.smoothing_radius, 0.3..=1.2).text("Smoothing Radius")).changed();
                     fluid_changed |= ui.add(egui::Slider::new(&mut settings.particle_radius, 0.02..=0.12).text("Particle Radius")).changed();
                     ui.horizontal(|ui| {
                         ui.label("Gravity Y:");
