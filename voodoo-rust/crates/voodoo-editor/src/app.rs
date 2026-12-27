@@ -2220,7 +2220,7 @@ impl<'a> EngineScriptHost for AppScriptHost<'a> {
     }
 
     fn fluid_set_enabled(&mut self, slot: usize, enabled: bool) {
-        if let Err(error) = self.fluid_runtime.set_enabled(slot as u64, enabled) {
+        if let Err(error) = self.fluid_runtime.set_enabled(self.rhi, self.renderer, slot as u64, enabled) {
             log::warn!("[Fluid] Could not change enabled state for entity slot {slot}: {error:?}");
         }
     }
