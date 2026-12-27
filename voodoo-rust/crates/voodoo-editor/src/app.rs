@@ -3476,6 +3476,8 @@ pub struct VoodooEditorApp {
     #[cfg(target_os = "windows")]
     active_video_asset: Option<String>,
     #[cfg(target_os = "windows")]
+    video_first_frame_uploaded: bool,
+    #[cfg(target_os = "windows")]
     active_video_materials: Vec<MaterialId>,
 
     pub scene: Scene,
@@ -4432,6 +4434,8 @@ impl VoodooEditorApp {
             video_playback: None,
             #[cfg(target_os = "windows")]
             active_video_asset: None,
+            #[cfg(target_os = "windows")]
+            video_first_frame_uploaded: false,
             #[cfg(target_os = "windows")]
             active_video_materials: Vec::new(),
             egui_ctx,
@@ -8907,6 +8911,7 @@ impl VoodooEditorApp {
                         Ok(playback) => {
                             self.video_playback = Some(playback);
                             self.active_video_asset = Some(source_key.clone());
+                            self.video_first_frame_uploaded = false;
                             log::info!("[EditorVideo] Started native MP4 playback: {}", source_path.display());
                         }
                         Err(error) => {
@@ -8967,6 +8972,13 @@ impl VoodooEditorApp {
                     &frame.rgba8,
                 );
                 if uploaded {
+                    if !self.video_first_frame_uploaded {
+                        log::info!(
+                            "[EditorVideo] First frame uploaded to GPU ({}x{}).",
+                            frame.width, frame.height
+                        );
+                        self.video_first_frame_uploaded = true;
+                    }
                     log::trace!(
                         "[EditorVideo] Uploaded frame {} ({}x{}).",
                         frame.sequence, frame.width, frame.height
