@@ -74,6 +74,7 @@ fn edit_video_material_settings(
     ui: &mut egui::Ui,
     assets: &mut AssetRegistry,
     rel_path: &str,
+    camera_targets: &[String],
 ) -> Option<String> {
     let bytes = assets.read_bytes(rel_path)?;
     let mut document: PbrMaterialDocument = serde_json::from_slice(&bytes).ok()?;
@@ -180,7 +181,23 @@ fn edit_video_material_settings(
         }
         Some(voodoo_gltf::VideoMaterialSource::CameraRenderTarget { target }) => {
             ui.label("Scene camera target");
-            changed |= ui.text_edit_singleline(target).changed();
+            let mut selected_target = target.clone();
+            egui::ComboBox::from_id_salt(("video_material_camera_target", rel_path))
+                .width(ui.available_width().max(1.0))
+                .selected_text(if target.trim().is_empty() { "Select a scene camera…" } else { target.as_str() })
+                .show_ui(ui, |ui| {
+                    for candidate in camera_targets {
+                        ui.selectable_value(&mut selected_target, candidate.clone(), candidate);
+                    }
+                });
+            if selected_target != *target {
+                *target = selected_target;
+                changed = true;
+            }
+            if camera_targets.is_empty() {
+                ui.small("No scene camera targets found. Add a Scene Camera and give it a target name.");
+            }
+            ui.small("The selected camera must be enabled and have a non-empty target.");
         }
         None => {}
     }
@@ -499,6 +516,7 @@ pub struct AssetsPanelState {
     pub selected_rel_path: Option<String>,
     pub category: AssetCategoryFilter,
     pub subfolder_filter: String,
+    pub camera_targets: Vec<String>,
     #[cfg(target_os = "windows")]
     pub pending_video_material_updates: Vec<String>,
     cached: Option<CachedAssetPreview>,
@@ -1064,7 +1082,12 @@ impl AssetsPanelState {
                                 }
 
                                 if preview.kind == AssetKind::Material {
-                                    video_status_message = edit_video_material_settings(ui, assets, &preview.rel_path);
+                                    video_status_message = edit_video_material_settings(
+                                        ui,
+                                        assets,
+                                        &preview.rel_path,
+                                        &self.camera_targets,
+                                    );
                                 }
 
                                 let can_spawn = matches!(
