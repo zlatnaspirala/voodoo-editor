@@ -324,8 +324,7 @@ impl FluidRuntimeSystem {
             .map(|instance| instance.settings.clone())
             .or_else(|| self.definitions.get(&key).cloned())
             .ok_or(FluidRuntimeError::MissingInstance)?;
-        // Build the deterministic seed even when the authored component is
-        // disabled; restore its paused state after the resources are recreated.
+        // Rebuild the deterministic seed and restore the paused state afterward.
         settings.enabled = true;
         self.attach(rhi, renderer, key, &settings)?;
         // The falling-block seed helper estimates equilibrium density for a
