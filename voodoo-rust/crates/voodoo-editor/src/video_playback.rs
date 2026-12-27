@@ -77,7 +77,7 @@ fn decode_worker(
     sender: SyncSender<Result<VideoFrame, String>>,
 ) {
     unsafe {
-        if let Err(error) = CoInitializeEx(None, COINIT_MULTITHREADED) {
+        if let Err(error) = CoInitializeEx(None, COINIT_MULTITHREADED).ok() {
             send_error(&sender, format!("COM initialization failed: {error}"));
             return;
         }
@@ -120,7 +120,7 @@ unsafe fn decode_loop(
             .map_err(|error| format!("Could not select video stream: {error}"))?;
         output_type.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_RGB32)
             .map_err(|error| format!("Could not request RGB32 video frames: {error}"))?;
-        reader.SetCurrentMediaType(MF_SOURCE_READER_FIRST_VIDEO_STREAM, None, &output_type)
+        reader.SetCurrentMediaType(MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32, None, &output_type)
             .map_err(|error| format!("Could not configure MP4 decoder: {error}"))?;
         let current_type = reader.GetCurrentMediaType(MF_SOURCE_READER_FIRST_VIDEO_STREAM)
             .map_err(|error| format!("Could not query decoded video dimensions: {error}"))?;
@@ -142,7 +142,7 @@ unsafe fn decode_loop(
             let mut timestamp = 0i64;
             let mut sample = None;
             reader.ReadSample(
-                MF_SOURCE_READER_FIRST_VIDEO_STREAM,
+                MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32,
                 0,
                 None,
                 Some(&mut stream_flags),
@@ -150,7 +150,7 @@ unsafe fn decode_loop(
                 Some(&mut sample),
             ).map_err(|error| format!("MP4 frame decode failed: {error}"))?;
 
-            if (stream_flags & MF_SOURCE_READERF_ENDOFSTREAM) != 0 {
+            if (stream_flags & MF_SOURCE_READERF_ENDOFSTREAM.0 as u32) != 0 {
                 break;
             }
             let Some(sample) = sample else { continue; };
