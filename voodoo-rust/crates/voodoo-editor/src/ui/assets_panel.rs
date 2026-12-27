@@ -499,6 +499,7 @@ pub struct AssetsPanelState {
     pub selected_rel_path: Option<String>,
     pub category: AssetCategoryFilter,
     pub subfolder_filter: String,
+    pub pending_video_material_updates: Vec<String>,
     cached: Option<CachedAssetPreview>,
     delete_confirmation: Option<String>,
     rename_target: Option<String>,
@@ -1116,6 +1117,14 @@ impl AssetsPanelState {
                     ui.label("No assets found matching current filters.");
                 }
                 if let Some(message) = video_status_message {
+                    if message.to_ascii_lowercase().contains("video material settings")
+                        || message.starts_with("Saved Video Settings:")
+                        || message.starts_with("Saved video settings:")
+                    {
+                        if let Some(path) = self.selected_rel_path.clone() {
+                            self.pending_video_material_updates.push(path);
+                        }
+                    }
                     self.status_message = Some(message);
                 }
 
