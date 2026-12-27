@@ -285,10 +285,16 @@ impl FluidRuntimeSystem {
 
     /// Re-seeds the deterministic particle block while preserving live settings.
     pub fn reset(&mut self, rhi: &mut dyn RhiDevice, renderer: &mut VoodooRenderer, key: u64) -> Result<(), FluidRuntimeError> {
+        let had_instance = self.instances.contains_key(&key);
         let was_enabled = self.instances.get(&key)
             .map(|instance| instance.enabled)
             .or_else(|| self.definitions.get(&key).map(|settings| settings.enabled))
             .ok_or(FluidRuntimeError::MissingInstance)?;
+        // Resetting a component that has never been enabled is a no-op; do not
+        // allocate visible GPU particles as a side effect of a disabled reset.
+        if !had_instance && !was_enabled {
+            return Ok(());
+        }
         let mut settings = self.instances.get(&key)
             .map(|instance| instance.settings.clone())
             .or_else(|| self.definitions.get(&key).cloned())
