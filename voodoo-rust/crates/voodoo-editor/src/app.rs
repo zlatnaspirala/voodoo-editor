@@ -6612,6 +6612,12 @@ impl VoodooEditorApp {
                                         ui.separator();
                                     }
                                     if self.show_assets_panel {
+                                        self.assets_panel.camera_targets = self.scene.scene_cameras.iter()
+                                            .map(|(_, camera)| camera.target.clone())
+                                            .filter(|target| !target.trim().is_empty())
+                                            .collect();
+                                        self.assets_panel.camera_targets.sort();
+                                        self.assets_panel.camera_targets.dedup();
                                         let act = self.assets_panel.draw(
                                             ui,
                                             &mut self.assets,
