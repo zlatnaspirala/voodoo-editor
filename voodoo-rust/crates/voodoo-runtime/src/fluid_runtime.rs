@@ -224,7 +224,7 @@ impl FluidRuntimeSystem {
             "rest_density" => settings.rest_density = value,
             "particle_mass" => settings.particle_mass = value,
             "fixed_time_step" => settings.fixed_time_step = value,
-            "max_substeps" => settings.max_substeps = value.round().clamp(1.0, 16.0) as u32,
+            "max_substeps" => settings.max_substeps = value.round().clamp(1.0, 8.0) as u32,
             _ => return Err(FluidRuntimeError::UnknownProperty),
         }
         settings.validate().map_err(|_| FluidRuntimeError::InvalidProperty)?;
