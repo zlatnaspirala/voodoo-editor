@@ -1,8 +1,8 @@
 # Animation VM and Video Material Architecture
 
-Status: implementation plan / architecture contract
+Status: active implementation / architecture contract
 
-This document defines the shared runtime design for named skeletal animation playback, video textures, camera capture, and scene-object sub-script access. It is intentionally an architecture checkpoint; it does not claim these runtime features are implemented.
+This document defines the shared runtime design for named skeletal animation playback, video textures, camera capture, and scene-object sub-script access. Video foundations are implemented in stages; native Windows webcam capture and Editor camera-target selection are now wired into the Editor path and require Windows build plus device-level verification.
 
 ## Goals
 
@@ -44,6 +44,17 @@ Commands execute only when the node's Exec input fires. They enqueue/update play
 Use imported GLTF clip names as stable user-facing identifiers, but handle duplicate names within one asset by retaining an internal asset/clip identity. The editor dropdown is a convenience only: serialized graphs must retain a stable string/ID and remain valid if the asset is temporarily unavailable.
 
 ## Video source and material design
+
+### Current implementation checkpoint (2026-12-27)
+
+- Windows MP4 playback uses a Media Foundation Source Reader worker and uploads decoded frames into the renderer-owned persistent RGBA8 VideoTexture.
+- Windows webcam capture now uses Media Foundation device enumeration and a Source Reader worker. The optional device ID accepts a numeric device index or a case-insensitive friendly-name match; an empty ID selects the first available camera.
+- File and webcam sources share the same bounded frame channel and GPU upload path. Switching file/device source or MP4 loop mode restarts the provider; stale source materials are disabled before the new provider is attached.
+- Scene-camera render targets are rendered by the renderer's existing compatibility camera pass. The Assets inspector now offers the actual non-empty target names present in the scene instead of relying on the placeholder `camera_main`.
+- The renderer currently supports one active native live VideoTexture source and one shared camera-target sampling slot per frame. Multiple materials may share each active source/target; independent simultaneous feeds remain a follow-up.
+- These native additions are not considered verified until the Windows CI build and a physical webcam test pass. Browser capture remains on its existing browser bridge path.
+
+
 
 Do not make a material own a decoder, camera device, or browser media element. Separate the pipeline:
 
