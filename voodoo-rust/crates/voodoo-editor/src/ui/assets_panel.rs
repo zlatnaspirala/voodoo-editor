@@ -499,6 +499,7 @@ pub struct AssetsPanelState {
     pub selected_rel_path: Option<String>,
     pub category: AssetCategoryFilter,
     pub subfolder_filter: String,
+    #[cfg(target_os = "windows")]
     pub pending_video_material_updates: Vec<String>,
     cached: Option<CachedAssetPreview>,
     delete_confirmation: Option<String>,
@@ -1121,6 +1122,7 @@ impl AssetsPanelState {
                         || message.starts_with("Saved Video Settings:")
                         || message.starts_with("Saved video settings:")
                     {
+                        #[cfg(target_os = "windows")]
                         if let Some(path) = self.selected_rel_path.clone() {
                             self.pending_video_material_updates.push(path);
                         }
