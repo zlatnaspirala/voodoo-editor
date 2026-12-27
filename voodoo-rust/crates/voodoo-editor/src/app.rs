@@ -6364,6 +6364,15 @@ impl VoodooEditorApp {
                                                 }
                                             }
                                         };
+                                        #[cfg(target_os = "windows")]
+                                        if let Ok(Some(document)) = self.assets.load_material_document(&asset_path) {
+                                            self.activate_video_material(
+                                                rhi,
+                                                material_id,
+                                                &asset_path,
+                                                document.video.as_ref(),
+                                            );
+                                        }
                                         let mut assigned = false;
                                         for instance in self.scene.instances.iter_mut()
                                             .filter(|instance| instance.entity == entity && instance.material == previous_id)
@@ -6536,6 +6545,30 @@ impl VoodooEditorApp {
                                             &self.cinematic_paths,
                                             self.active_cinematic_path_id,
                                         );
+                                        #[cfg(target_os = "windows")]
+                                        {
+                                            let changed_video_assets = std::mem::take(
+                                                &mut self.assets_panel.pending_video_material_updates
+                                            );
+                                            for asset_path in changed_video_assets {
+                                                if let Ok(Some(document)) = self.assets.load_material_document(&asset_path) {
+                                                    let mut material_ids: Vec<MaterialId> = self.hierarchy.material_assets
+                                                        .iter()
+                                                        .filter_map(|((_, id), path)| (path == &asset_path).then_some(*id))
+                                                        .collect();
+                                                    material_ids.sort_unstable();
+                                                    material_ids.dedup();
+                                                    for material_id in material_ids {
+                                                        self.activate_video_material(
+                                                            rhi,
+                                                            material_id,
+                                                            &asset_path,
+                                                            document.video.as_ref(),
+                                                        );
+                                                    }
+                                                }
+                                            }
+                                        }
                                         if !matches!(act, AssetsPanelAction::None) {
                                             self.pending_asset_action = act;
                                         }
@@ -8831,6 +8864,11 @@ impl VoodooEditorApp {
         let Some(video) = video else {
             self.renderer.set_material_video_enabled(rhi, material_id, false);
             self.renderer.set_material_camera_target(rhi, material_id, None);
+            self.active_video_materials.retain(|id| *id != material_id);
+            if self.active_video_materials.is_empty() {
+                self.video_playback.take();
+                self.active_video_asset = None;
+            }
             return;
         };
         match video.source.as_ref() {
@@ -8838,6 +8876,11 @@ impl VoodooEditorApp {
                 self.renderer.set_material_camera_target(rhi, material_id, None);
                 if !video.autoplay || asset.trim().is_empty() {
                     self.renderer.set_material_video_enabled(rhi, material_id, false);
+                    self.active_video_materials.retain(|id| *id != material_id);
+                    if self.active_video_materials.is_empty() {
+                        self.video_playback.take();
+                        self.active_video_asset = None;
+                    }
                     return;
                 }
                 let Some(root) = self.assets.root_dir.as_ref() else {
