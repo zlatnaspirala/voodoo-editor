@@ -122,7 +122,7 @@ unsafe fn decode_loop(
             .map_err(|error| format!("Could not request RGB32 video frames: {error}"))?;
         reader.SetCurrentMediaType(MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32, None, &output_type)
             .map_err(|error| format!("Could not configure MP4 decoder: {error}"))?;
-        let current_type = reader.GetCurrentMediaType(MF_SOURCE_READER_FIRST_VIDEO_STREAM)
+        let current_type = reader.GetCurrentMediaType(MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32)
             .map_err(|error| format!("Could not query decoded video dimensions: {error}"))?;
         let packed_size = current_type.GetUINT64(&MF_MT_FRAME_SIZE)
             .map_err(|error| format!("Video stream has no frame-size metadata: {error}"))?;
