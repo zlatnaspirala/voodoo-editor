@@ -281,6 +281,7 @@
         "restitution": 0.3
       },
       "soft_body": null,
+      "fluid": null,
       "network": {
         "mask": 3,
         "rate_hz": 20.0
@@ -549,8 +550,8 @@
           1.0,
           1.0
         ],
-        "metallic": 1.0,
-        "roughness": 1.0,
+        "metallic": 0.0,
+        "roughness": 0.35,
         "emissive": [
           0.0,
           0.0,
@@ -587,8 +588,8 @@
               1.0,
               1.0
             ],
-            "metallic": 1.0,
-            "roughness": 1.0,
+            "metallic": 0.0,
+            "roughness": 0.35,
             "emissive": [
               0.0,
               0.0,
@@ -632,8 +633,8 @@
               1.0,
               1.0
             ],
-            "metallic": 1.0,
-            "roughness": 1.0,
+            "metallic": 0.0,
+            "roughness": 0.35,
             "emissive": [
               0.0,
               0.0,
@@ -680,6 +681,7 @@
         "restitution": 0.3
       },
       "soft_body": null,
+      "fluid": null,
       "network": {
         "mask": 3,
         "rate_hz": 30.3
@@ -917,6 +919,7 @@
         "restitution": 0.3
       },
       "soft_body": null,
+      "fluid": null,
       "network": {
         "mask": 3,
         "rate_hz": 20.0
@@ -1154,6 +1157,7 @@
         "restitution": 0.6
       },
       "soft_body": null,
+      "fluid": null,
       "network": {
         "mask": 0,
         "rate_hz": 20.0
@@ -1263,6 +1267,7 @@
       "mesh_slots": [],
       "physics": null,
       "soft_body": null,
+      "fluid": null,
       "network": {
         "mask": 0,
         "rate_hz": 20.0
@@ -1454,6 +1459,7 @@
         "restitution": 0.3
       },
       "soft_body": null,
+      "fluid": null,
       "network": {
         "mask": 0,
         "rate_hz": 20.0
@@ -1691,6 +1697,7 @@
         "restitution": 0.3
       },
       "soft_body": null,
+      "fluid": null,
       "network": {
         "mask": 3,
         "rate_hz": 20.0
@@ -1928,6 +1935,7 @@
         "restitution": 0.45
       },
       "soft_body": null,
+      "fluid": null,
       "network": {
         "mask": 3,
         "rate_hz": 20.0
@@ -2120,6 +2128,7 @@
       ],
       "physics": null,
       "soft_body": null,
+      "fluid": null,
       "network": {
         "mask": 0,
         "rate_hz": 20.0
@@ -2142,98 +2151,6 @@
         "flip_x": false,
         "billboard_y": false
       },
-      "parent_name": null,
-      "sub_script": null
-    },
-    {
-      "name": "CameraTarget_8",
-      "active": true,
-      "transform": {
-        "translation": [
-          15.485768,
-          8.737305,
-          2.013211
-        ],
-        "rotation": [
-          0.0,
-          0.0,
-          0.0,
-          1.0
-        ],
-        "scale": [
-          1.0,
-          1.0,
-          1.0
-        ]
-      },
-      "scene_camera": {
-        "target": "camera_target_8",
-        "width": 512,
-        "height": 512,
-        "projection": "Perspective",
-        "fov_y_rad": 1.0471976,
-        "ortho_height": 12.0,
-        "aspect": 0.0,
-        "near": 0.1,
-        "far": 400.0,
-        "enabled": true,
-        "update_mode": "EveryFrame"
-      },
-      "primitive": "SceneEntity",
-      "water": null,
-      "light": null,
-      "material": null,
-      "material_asset": null,
-      "material_slots": [],
-      "mesh_slots": [],
-      "physics": null,
-      "soft_body": null,
-      "network": {
-        "mask": 0,
-        "rate_hz": 20.0
-      },
-      "vertex_anim": null,
-      "sprite": null,
-      "parent_name": null,
-      "sub_script": null
-    },
-    {
-      "name": "ScriptPyramid",
-      "active": true,
-      "transform": {
-        "translation": [
-          -8.5,
-          0.2,
-          0.0
-        ],
-        "rotation": [
-          0.0,
-          -0.48175403,
-          0.0,
-          -0.87630653
-        ],
-        "scale": [
-          1.0,
-          1.0,
-          1.0
-        ]
-      },
-      "scene_camera": null,
-      "primitive": "Empty",
-      "water": null,
-      "light": null,
-      "material": null,
-      "material_asset": null,
-      "material_slots": [],
-      "mesh_slots": [],
-      "physics": null,
-      "soft_body": null,
-      "network": {
-        "mask": 0,
-        "rate_hz": 20.0
-      },
-      "vertex_anim": null,
-      "sprite": null,
       "parent_name": null,
       "sub_script": null
     }
