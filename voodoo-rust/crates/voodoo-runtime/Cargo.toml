@@ -6,8 +6,8 @@ license.workspace = true
 
 [features]
 default = ["native-runtime"]
-native-runtime = []
-web-runtime = []
+native-runtime = ["fluid-simulation"]
+web-runtime = ["fluid-simulation"]
 web-physics-worker = ["web-runtime"]
 fluid-simulation = ["dep:voodoo-fluid"]
 
