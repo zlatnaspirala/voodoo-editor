@@ -45,8 +45,13 @@ fn vs_main(
     return out;
 }
 
+struct FsOut {
+    @location(0) color: vec4<f32>,
+    @builtin(frag_depth) depth: f32,
+};
+
 @fragment
-fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
+fn fs_main(in: VsOut) -> FsOut {
     let r2 = dot(in.corner, in.corner);
     if (r2 > 1.0) {
         discard;
@@ -60,8 +65,8 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let rim = pow(1.0 - sphere_z, 3.0);
     let base = vec3<f32>(0.08, 0.42, 0.78);
     let color = base * (0.28 + diffuse * 0.72) + vec3<f32>(0.08, 0.22, 0.32) * rim;
-    frag_depth = clip.z / clip.w;
-    return vec4<f32>(color, 1.0);
+    var out: FsOut;
+    out.color = vec4<f32>(color, 1.0);
+    out.depth = clip.z / clip.w;
+    return out;
 }
-
-var<private> frag_depth: f32;
