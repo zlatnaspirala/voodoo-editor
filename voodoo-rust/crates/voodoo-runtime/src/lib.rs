@@ -12,6 +12,10 @@ pub mod project;
 pub mod scripts;
 pub mod softbody;
 pub mod video;
+#[cfg(feature = "fluid-simulation")]
+pub mod fluid_runtime;
+#[cfg(feature = "fluid-simulation")]
+pub use fluid_runtime::{FluidRuntimeError, FluidRuntimeSystem};
 
 #[cfg(feature = "fluid-simulation")]
 pub use voodoo_fluid as fluid;
