@@ -8925,15 +8925,30 @@ impl VoodooEditorApp {
             }
             Some(VideoMaterialSource::CameraRenderTarget { target }) => {
                 self.renderer.set_material_video_enabled(rhi, material_id, false);
+                self.active_video_materials.retain(|id| *id != material_id);
+                if self.active_video_materials.is_empty() {
+                    self.video_playback.take();
+                    self.active_video_asset = None;
+                }
                 self.renderer.set_material_camera_target(rhi, material_id, Some(target.clone()));
             }
             Some(VideoMaterialSource::Webcam { .. }) => {
                 self.renderer.set_material_video_enabled(rhi, material_id, false);
+                self.active_video_materials.retain(|id| *id != material_id);
+                if self.active_video_materials.is_empty() {
+                    self.video_playback.take();
+                    self.active_video_asset = None;
+                }
                 self.renderer.set_material_camera_target(rhi, material_id, None);
                 log::warn!("[EditorVideo] Webcam sources are not implemented in the Windows Editor yet.");
             }
             None => {
                 self.renderer.set_material_video_enabled(rhi, material_id, false);
+                self.active_video_materials.retain(|id| *id != material_id);
+                if self.active_video_materials.is_empty() {
+                    self.video_playback.take();
+                    self.active_video_asset = None;
+                }
                 self.renderer.set_material_camera_target(rhi, material_id, None);
             }
         }
