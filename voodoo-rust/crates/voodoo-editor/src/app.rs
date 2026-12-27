@@ -3461,6 +3461,13 @@ fn apply_editor_appearance(
 
 pub type AppTickHook = Box<dyn FnMut(&mut VoodooEditorApp, f32)>;
 pub type AppGpuTickHook = Box<dyn FnMut(&mut VoodooEditorApp, &mut dyn RhiDevice, f32)>;
+/// Records custom compute work into the frame's existing command encoder.
+pub type AppGpuComputeHook = Box<dyn FnMut(
+    &mut VoodooEditorApp,
+    &mut dyn RhiDevice,
+    &mut dyn voodoo_rhi::RhiCommandEncoder,
+    f32,
+)>;
 pub type AppHudHook = Box<dyn FnMut(&mut VoodooEditorApp, &egui::Context)>;
 
 pub struct VoodooEditorApp {
@@ -3589,6 +3596,7 @@ pub struct VoodooEditorApp {
     imported_asset_cache: HashMap<String, CachedModelAsset>,
     pub tick_hook: Option<AppTickHook>,
     pub gpu_tick_hook: Option<AppGpuTickHook>,
+    pub gpu_compute_hook: Option<AppGpuComputeHook>,
     pub hud_hook: Option<AppHudHook>,
 }
 
@@ -4535,6 +4543,7 @@ impl VoodooEditorApp {
             imported_asset_cache: HashMap::new(),
             tick_hook: None,
             gpu_tick_hook: None,
+            gpu_compute_hook: None,
             hud_hook: None,
         };
         apply_editor_appearance(
@@ -8056,6 +8065,10 @@ impl VoodooEditorApp {
             return egui::PlatformOutput::default();
         };
         let mut encoder = rhi.create_command_encoder("VoodooFrame");
+        if let Some(mut hook) = self.gpu_compute_hook.take() {
+            hook(self, rhi, encoder.as_mut(), dt);
+            self.gpu_compute_hook = Some(hook);
+        }
         self.renderer
             .render_frame(rhi, &self.scene, surface_view, encoder.as_mut());
 
