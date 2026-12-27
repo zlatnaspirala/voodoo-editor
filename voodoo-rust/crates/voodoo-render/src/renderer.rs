@@ -696,10 +696,10 @@ impl VoodooRenderer {
         active_state: usize,
         particle_count: u32,
         radius: f32,
-    ) {
+    ) -> Result<(), RhiError> {
         if let ActiveBackendPath::GpuDriven(gpu) = &mut self.backend_path {
             if !gpu.fluid_passes.contains_key(&key) {
-                let pass = FluidParticlePass::new(rhi, gpu.cam_buf, position_buffers);
+                let pass = FluidParticlePass::new(rhi, gpu.cam_buf, position_buffers)?;
                 gpu.fluid_passes.insert(key, pass);
             }
             gpu.fluid_draws.insert(key, FluidParticleDraw {
@@ -708,6 +708,7 @@ impl VoodooRenderer {
                 radius,
             });
         }
+        Ok(())
     }
 
     pub fn clear_fluid_particles(&mut self, rhi: &mut dyn RhiDevice, key: u64) {
