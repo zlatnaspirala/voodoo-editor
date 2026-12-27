@@ -3471,6 +3471,13 @@ pub type AppGpuComputeHook = Box<dyn FnMut(
 pub type AppHudHook = Box<dyn FnMut(&mut VoodooEditorApp, &egui::Context)>;
 
 pub struct VoodooEditorApp {
+    #[cfg(target_os = "windows")]
+    video_playback: Option<crate::video_playback::VideoPlayback>,
+    #[cfg(target_os = "windows")]
+    active_video_asset: Option<String>,
+    #[cfg(target_os = "windows")]
+    active_video_materials: Vec<MaterialId>,
+
     pub scene: Scene,
     pub physics: PhysicsWorld,
     pub renderer: VoodooRenderer,
@@ -4421,6 +4428,12 @@ impl VoodooEditorApp {
             scene: Scene::new(),
             physics: PhysicsWorld::new(Vec3::new(0.0, -9.81, 0.0)),
             renderer: VoodooRenderer::new(rhi),
+            #[cfg(target_os = "windows")]
+            video_playback: None,
+            #[cfg(target_os = "windows")]
+            active_video_asset: None,
+            #[cfg(target_os = "windows")]
+            active_video_materials: Vec::new(),
             egui_ctx,
             egui_renderer: EguiRhiRenderer::new(rhi),
             script_vm: ScriptVm::new(),
@@ -4824,6 +4837,8 @@ impl VoodooEditorApp {
                 _ => {}
             }
         }
+        #[cfg(target_os = "windows")]
+        self.poll_video_frame(rhi);
         self.scene.time_sec += dt.max(0.0);
         self.poll_platform_package_build();
         self.poll_dedicated_server();
@@ -8803,6 +8818,115 @@ impl VoodooEditorApp {
         }
     }
 
+    #[cfg(target_os = "windows")]
+    fn activate_video_material(
+        &mut self,
+        rhi: &mut dyn RhiDevice,
+        material_id: MaterialId,
+        asset_path: &str,
+        video: Option<&voodoo_gltf::VideoMaterialAsset>,
+    ) {
+        use voodoo_gltf::VideoMaterialSource;
+
+        let Some(video) = video else {
+            self.renderer.set_material_video_enabled(rhi, material_id, false);
+            self.renderer.set_material_camera_target(rhi, material_id, None);
+            return;
+        };
+        match video.source.as_ref() {
+            Some(VideoMaterialSource::File { asset }) => {
+                self.renderer.set_material_camera_target(rhi, material_id, None);
+                if !video.autoplay || asset.trim().is_empty() {
+                    self.renderer.set_material_video_enabled(rhi, material_id, false);
+                    return;
+                }
+                let Some(root) = self.assets.root_dir.as_ref() else {
+                    log::warn!("[EditorVideo] Cannot resolve '{asset}' because the project Assets directory is not open.");
+                    self.renderer.set_material_video_enabled(rhi, material_id, false);
+                    return;
+                };
+                let source_path = root.join(asset.replace('/', std::path::MAIN_SEPARATOR_STR));
+                if !source_path.is_file() {
+                    log::warn!("[EditorVideo] Video asset does not exist: {}", source_path.display());
+                    self.renderer.set_material_video_enabled(rhi, material_id, false);
+                    return;
+                }
+                let source_key = source_path.to_string_lossy().into_owned();
+                if self.active_video_asset.as_deref() != Some(source_key.as_str()) {
+                    self.video_playback.take();
+                    for previous in self.active_video_materials.drain(..) {
+                        self.renderer.set_material_video_enabled(rhi, previous, false);
+                    }
+                    match crate::video_playback::VideoPlayback::start(
+                        source_path.clone(),
+                        video.looping,
+                    ) {
+                        Ok(playback) => {
+                            self.video_playback = Some(playback);
+                            self.active_video_asset = Some(source_key.clone());
+                            log::info!("[EditorVideo] Started native MP4 playback: {}", source_path.display());
+                        }
+                        Err(error) => {
+                            self.active_video_asset = None;
+                            log::error!("[EditorVideo] Could not start '{}': {error}", source_path.display());
+                            self.renderer.set_material_video_enabled(rhi, material_id, false);
+                            return;
+                        }
+                    }
+                }
+                self.renderer.set_material_video_enabled(rhi, material_id, true);
+                if !self.active_video_materials.contains(&material_id) {
+                    self.active_video_materials.push(material_id);
+                }
+                log::debug!("[EditorVideo] Material {material_id:?} uses video asset '{asset_path}'.");
+            }
+            Some(VideoMaterialSource::CameraRenderTarget { target }) => {
+                self.renderer.set_material_video_enabled(rhi, material_id, false);
+                self.renderer.set_material_camera_target(rhi, material_id, Some(target.clone()));
+            }
+            Some(VideoMaterialSource::Webcam { .. }) => {
+                self.renderer.set_material_video_enabled(rhi, material_id, false);
+                self.renderer.set_material_camera_target(rhi, material_id, None);
+                log::warn!("[EditorVideo] Webcam sources are not implemented in the Windows Editor yet.");
+            }
+            None => {
+                self.renderer.set_material_video_enabled(rhi, material_id, false);
+                self.renderer.set_material_camera_target(rhi, material_id, None);
+            }
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    fn poll_video_frame(&mut self, rhi: &mut dyn RhiDevice) {
+        let Some(playback) = self.video_playback.as_mut() else { return; };
+        match playback.try_latest_frame() {
+            Ok(Some(frame)) => {
+                let uploaded = self.renderer.upload_video_frame(
+                    rhi,
+                    frame.width,
+                    frame.height,
+                    frame.sequence,
+                    &frame.rgba8,
+                );
+                if uploaded {
+                    log::trace!(
+                        "[EditorVideo] Uploaded frame {} ({}x{}).",
+                        frame.sequence, frame.width, frame.height
+                    );
+                }
+            }
+            Ok(None) => {}
+            Err(error) => {
+                log::error!("[EditorVideo] Playback stopped: {error}");
+                self.video_playback.take();
+                self.active_video_asset = None;
+                for material in self.active_video_materials.drain(..) {
+                    self.renderer.set_material_video_enabled(rhi, material, false);
+                }
+            }
+        }
+    }
+
     fn restore_mesh_material(
         &mut self,
         rhi: &mut dyn RhiDevice,
@@ -8860,6 +8984,10 @@ impl VoodooEditorApp {
                 },
             )
         };
+        #[cfg(target_os = "windows")]
+        if let Some((asset_path, document)) = asset_material.as_ref() {
+            self.activate_video_material(rhi, material_id, asset_path, document.video.as_ref());
+        }
         self.hierarchy.material_textures.entry(material_id).or_insert(textures);
         if let Some((asset_path, _)) = asset_material {
             self.hierarchy.material_assets.insert((entity, material_id), asset_path);
@@ -8868,6 +8996,19 @@ impl VoodooEditorApp {
     }
 
     fn restore_snapshot(
+        &mut self,
+        rhi: &mut dyn RhiDevice,
+        doc: &SavedProjectFile,
+        preserve_project_meta: bool,
+    ) {
+        #[cfg(target_os = "windows")]
+        {
+            self.video_playback.take();
+            for material in self.active_video_materials.drain(..) {
+                self.renderer.set_material_video_enabled(rhi, material, false);
+            }
+            self.active_video_asset = None;
+        }
         &mut self,
         rhi: &mut dyn RhiDevice,
         doc: &SavedProjectFile,
