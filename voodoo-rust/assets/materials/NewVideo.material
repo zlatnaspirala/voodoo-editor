@@ -22,8 +22,8 @@
   },
   "video": {
     "source": {
-      "kind": "camera_render_target",
-      "target": "camera_main"
+      "kind": "file",
+      "asset": ""
     },
     "autoplay": true,
     "looping": true,

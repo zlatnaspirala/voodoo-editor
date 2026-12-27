@@ -70,7 +70,7 @@ See **[Platform Testing & Contributors](test-contributors.md)** for the current 
 
 
 > **Interest features:** 
-> - Loading ply, glb, obj
+> - Loading ply, glb, obj, video textures, camera targets.
 > - Html5 builds comes with web worker support.
 > - AI top level tool for node gen (experimental)
 
