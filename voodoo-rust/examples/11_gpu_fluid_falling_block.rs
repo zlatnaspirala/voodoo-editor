@@ -75,6 +75,13 @@ fn main() {
                 stats.dropped_steps += dropped;
                 stats.accumulator -= dropped as f32 * fixed_dt;
             }
+            _ed.renderer.set_fluid_particles(
+                rhi,
+                solver.position_buffers(),
+                solver.active_position_index(),
+                solver.active_particle_count(),
+                solver.particle_radius(),
+            );
         }));
 
         let hud_stats = Rc::clone(&stats);
@@ -95,8 +102,8 @@ fn main() {
                         ui.label(format!("GPU substeps submitted: {}", stats.submitted_steps));
                         ui.label(format!("Dropped substeps: {}", stats.dropped_steps));
                         ui.separator();
-                        ui.label("The block is simulated in GPU buffers.");
-                        ui.label("Particle rendering is the next milestone.");
+                        ui.label("GPU sphere impostors: active");
+                        ui.label("Positions read directly from solver buffers.");
                     } else {
                         ui.label("GPU solver unavailable.");
                     }
