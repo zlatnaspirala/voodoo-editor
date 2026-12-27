@@ -31,6 +31,7 @@ pub enum PendingSpawnKind {
     Cube,
     Sphere,
     PlanarWater,
+    FluidSimulation,
 }
 
 fn draw_texture_slot(
