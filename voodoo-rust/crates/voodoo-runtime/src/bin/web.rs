@@ -783,6 +783,7 @@ mod web {
         physics: &'a mut PhysicsWorld,
         renderer: &'a mut VoodooRenderer,
         rhi: &'a mut dyn RhiDevice,
+        fluid_runtime: &'a mut crate::FluidRuntimeSystem,
         net: &'a mut NetworkSession,
         animations: &'a mut Vec<RuntimeAnimation>,
         cinematic_paths: &'a [SavedCinematicPath],
@@ -979,6 +980,34 @@ mod web {
 
         fn set_script_entity_context(&mut self, entity: Option<EntityId>) {
             self.active_script_entity = entity;
+        }
+
+        fn fluid_get_float(&self, slot: usize, property: &str) -> f32 {
+            self.fluid_runtime.get_float_property(slot as u64, property).unwrap_or(0.0)
+        }
+        fn fluid_set_float(&mut self, slot: usize, property: &str, value: f32) {
+            if let Err(error) = self.fluid_runtime.set_float_property(slot as u64, property, value) {
+                log::warn!("[Fluid] Could not set '{property}' on Web runtime entity slot {slot}: {error:?}");
+            }
+        }
+        fn fluid_get_vec3(&self, slot: usize, property: &str) -> Vec3 {
+            self.fluid_runtime.get_vec3_property(slot as u64, property)
+                .map(Vec3::from_array).unwrap_or(Vec3::ZERO)
+        }
+        fn fluid_set_vec3(&mut self, slot: usize, property: &str, value: Vec3) {
+            if let Err(error) = self.fluid_runtime.set_vec3_property(slot as u64, property, value.to_array()) {
+                log::warn!("[Fluid] Could not set '{property}' on Web runtime entity slot {slot}: {error:?}");
+            }
+        }
+        fn fluid_set_enabled(&mut self, slot: usize, enabled: bool) {
+            if let Err(error) = self.fluid_runtime.set_enabled(slot as u64, enabled) {
+                log::warn!("[Fluid] Could not change enabled state for Web runtime entity slot {slot}: {error:?}");
+            }
+        }
+        fn fluid_reset(&mut self, slot: usize) {
+            if let Err(error) = self.fluid_runtime.reset(self.rhi, self.renderer, slot as u64) {
+                log::warn!("[Fluid] Could not reset Web runtime simulation for entity slot {slot}: {error:?}");
+            }
         }
 
         fn control_animation(
@@ -2036,6 +2065,7 @@ mod web {
                 animations: &mut state.animations,
                 cinematic_paths: &state.cinematic_paths,
                 cinematic_playback: &mut state.cinematic_playback,
+                fluid_runtime: &mut state.fluid_runtime,
                 active_script_entity: None,
                 worker_mode: state.worker_mode,
                 worker_body_keys: &state.worker_body_keys,
@@ -2093,6 +2123,7 @@ mod web {
                 animations: &mut state.animations,
                 cinematic_paths: &state.cinematic_paths,
                 cinematic_playback: &mut state.cinematic_playback,
+                fluid_runtime: &mut state.fluid_runtime,
                 active_script_entity: None,
                 worker_mode: state.worker_mode,
                 worker_body_keys: &state.worker_body_keys,
