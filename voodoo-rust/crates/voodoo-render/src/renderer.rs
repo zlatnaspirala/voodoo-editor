@@ -371,8 +371,8 @@ struct GpuDrivenPipeline {
     lighting_pass: LightingPass,
     reflection_pass: ReflectionPass,
     splat_pass: SplatPass,
-    fluid_pass: Option<FluidParticlePass>,
-    fluid_draw: Option<FluidParticleDraw>,
+    fluid_passes: HashMap<u64, FluidParticlePass>,
+    fluid_draws: HashMap<u64, FluidParticleDraw>,
     postfx_pass: PostFxPass,
     gpu_instances_scratch: Vec<GpuInstance>,
     gpu_lights_scratch: Vec<GpuLight>,
@@ -601,8 +601,8 @@ impl VoodooRenderer {
                 lighting_pass: LightingPass::new(rhi),
                 reflection_pass: ReflectionPass::new(rhi),
                 splat_pass: SplatPass::new(rhi),
-                fluid_pass: None,
-                fluid_draw: None,
+                fluid_passes: HashMap::new(),
+                fluid_draws: HashMap::new(),
                 postfx_pass: PostFxPass::new(rhi),
                 gpu_instances_scratch: Vec::with_capacity(256),
                 gpu_lights_scratch: Vec::with_capacity(32),
@@ -691,16 +691,18 @@ impl VoodooRenderer {
     pub fn set_fluid_particles(
         &mut self,
         rhi: &mut dyn RhiDevice,
+        key: u64,
         position_buffers: [BufferHandle; 2],
         active_state: usize,
         particle_count: u32,
         radius: f32,
     ) {
         if let ActiveBackendPath::GpuDriven(gpu) = &mut self.backend_path {
-            if gpu.fluid_pass.is_none() {
-                gpu.fluid_pass = Some(FluidParticlePass::new(rhi, gpu.cam_buf, position_buffers));
+            if !gpu.fluid_passes.contains_key(&key) {
+                let pass = FluidParticlePass::new(rhi, gpu.cam_buf, position_buffers);
+                gpu.fluid_passes.insert(key, pass);
             }
-            gpu.fluid_draw = Some(FluidParticleDraw {
+            gpu.fluid_draws.insert(key, FluidParticleDraw {
                 active_state: active_state.min(1),
                 particle_count,
                 radius,
@@ -708,9 +710,12 @@ impl VoodooRenderer {
         }
     }
 
-    pub fn clear_fluid_particles(&mut self) {
+    pub fn clear_fluid_particles(&mut self, rhi: &mut dyn RhiDevice, key: u64) {
         if let ActiveBackendPath::GpuDriven(gpu) = &mut self.backend_path {
-            gpu.fluid_draw = None;
+            gpu.fluid_draws.remove(&key);
+            if let Some(pass) = gpu.fluid_passes.remove(&key) {
+                pass.destroy(rhi);
+            }
         }
     }
 
@@ -1557,18 +1562,20 @@ impl VoodooRenderer {
                     });
                 }
 
-                if let (Some(draw), Some(pass)) = (gpu.fluid_draw, gpu.fluid_pass.as_ref()) {
-                    self.graph.record("FluidParticles", encoder, |enc| {
-                        pass.execute(
-                            rhi,
-                            enc,
-                            draw.active_state,
-                            draw.particle_count,
-                            draw.radius,
-                            final_hdr_view,
-                            targets.depth_view,
-                        );
-                    });
+                for (key, draw) in &gpu.fluid_draws {
+                    if let Some(pass) = gpu.fluid_passes.get(key) {
+                        self.graph.record("FluidParticles", encoder, |enc| {
+                            pass.execute(
+                                rhi,
+                                enc,
+                                draw.active_state,
+                                draw.particle_count,
+                                draw.radius,
+                                final_hdr_view,
+                                targets.depth_view,
+                            );
+                        });
+                    }
                 }
 
                 self.graph.record("PostFxPipeline", encoder, |enc| {
