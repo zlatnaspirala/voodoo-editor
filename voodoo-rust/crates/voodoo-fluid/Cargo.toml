@@ -3,7 +3,9 @@ name = "voodoo-fluid"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Optional GPU fluid simulation component settings for Voodoo Rust"
+description = "Optional GPU SPH fluid simulation for Voodoo Rust"
 
 [dependencies]
+bytemuck.workspace = true
 serde.workspace = true
+voodoo-rhi = { path = "../voodoo-rhi" }
