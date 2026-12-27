@@ -103,7 +103,7 @@ fn main() {
         app.hud_hook = Some(Box::new(move |_ed, ctx| {
             let stats = hud_stats.borrow();
             egui::Window::new("GPU SPH — Falling Block")
-                .anchor(egui::Align2::LEFT_TOP, [14.0, 42.0])
+                .default_pos([14.0, 42.0])
                 .resizable(false)
                 .show(ctx, |ui| {
                     if let Some(error) = &stats.error {
