@@ -25,6 +25,7 @@ mod web {
     use voodoo_runtime::cinematic::RuntimeCinematicPlayback;
     use voodoo_runtime::orbit_camera::OrbitCameraController;
     use voodoo_runtime::softbody::SoftBodyRuntimeSystem;
+    use voodoo_runtime::FluidRuntimeSystem;
     use voodoo_net::{NetEmitMask, NetTransport, NetworkEvent, NetworkSession, ReplicationPacket};
     use voodoo_runtime::project::{SavedCinematicPath, SavedGeometryRef, SavedMaterial, SavedMeshGeometry, SavedPrimitiveKind, SavedProjectFile};
 
@@ -461,7 +462,7 @@ mod web {
     fn load_project(
         rhi: &mut dyn RhiDevice,
         renderer: &mut VoodooRenderer,
-    ) -> Result<(Scene, u8, CompiledProgram, HashMap<EntityId, CompiledProgram>, PhysicsWorld, SoftBodyRuntimeSystem, OrbitCameraController, Vec<RuntimeAnimation>, Vec<SavedCinematicPath>, Vec<(u32, u32, f32)>, Vec<(EntityId, String, serde_json::Value)>, Vec<(voodoo_core::MaterialId, voodoo_gltf::VideoMaterialAsset)>), String> {
+    ) -> Result<(Scene, u8, CompiledProgram, HashMap<EntityId, CompiledProgram>, PhysicsWorld, SoftBodyRuntimeSystem, OrbitCameraController, Vec<RuntimeAnimation>, Vec<SavedCinematicPath>, Vec<(u32, u32, f32)>, Vec<(EntityId, String, serde_json::Value)>, Vec<(voodoo_core::MaterialId, voodoo_gltf::VideoMaterialAsset)>, FluidRuntimeSystem), String> {
         let json = std::fs::read_to_string(PROJECT_PATH)
             .map_err(|error| format!("Could not read packaged project {PROJECT_PATH}: {error}"))?;
         let doc = SavedProjectFile::from_json(&json)?;
@@ -501,6 +502,7 @@ mod web {
         let mut saved_entity_ids = Vec::with_capacity(doc.entities.len());
         let mut entity_sub_scripts = HashMap::new();
         let mut soft_bodies = SoftBodyRuntimeSystem::default();
+        let mut fluid_runtime = FluidRuntimeSystem::default();
 
         for saved in &doc.entities {
             let entity = if saved.primitive == SavedPrimitiveKind::PlanarWater {
@@ -528,6 +530,12 @@ mod web {
             }
             entities_by_name.insert(saved.name.clone(), entity);
             saved_entity_ids.push(entity);
+            if let Some(fluid_settings) = saved.fluid.as_ref() {
+                let key = scene.transforms.slot_of(entity).unwrap_or(0) as u64;
+                if let Err(error) = fluid_runtime.attach(rhi, renderer, key, fluid_settings) {
+                    log::warn!("[Fluid] Could not initialize '{}' in Web runtime: {error:?}", saved.name);
+                }
+            }
             if let Some(sub_script) = &saved.sub_script {
                 match compile_visual_script_with_variables(&sub_script.graph, &doc.script_variables)
                     .or_else(|_| compile_visual_script(&sub_script.graph))
@@ -767,7 +775,7 @@ mod web {
             })
             .collect();
         log::info!("[RuntimeNet] Restored {} entity replication configuration(s)", network_settings.len());
-        Ok((scene, doc.camera_mode, script, entity_sub_scripts, physics, soft_bodies, orbit, runtime_animations, cinematic_paths, network_settings, worker_bodies, video_materials))
+        Ok((scene, doc.camera_mode, script, entity_sub_scripts, physics, soft_bodies, orbit, runtime_animations, cinematic_paths, network_settings, worker_bodies, video_materials, fluid_runtime))
     }
 
     struct RuntimeScriptHost<'a> {
@@ -1622,6 +1630,7 @@ mod web {
         rhi: EmdawnRhiDevice,
         renderer: VoodooRenderer,
         scene: Scene,
+        fluid_runtime: FluidRuntimeSystem,
         net: NetworkSession,
         net_entities_scratch: Vec<EntityId>,
         remote_motion_types: HashMap<EntityId, MotionType>,
@@ -2310,6 +2319,7 @@ mod web {
             }
         };
         let mut encoder = state.rhi.create_command_encoder("Voodoo Runtime Frame");
+        state.fluid_runtime.record_frame(&mut state.rhi, &mut state.renderer, encoder.as_mut(), dt, true);
         state
             .renderer
             .render_frame(&mut state.rhi, &state.scene, surface_view, encoder.as_mut());
@@ -2323,7 +2333,7 @@ mod web {
             EmdawnRhiDevice::new("#canvas", 1280, 720).expect("initialize Voodoo Emscripten RHI");
         let (width, height) = rhi.surface_size();
         let mut renderer = VoodooRenderer::new(&mut rhi);
-        let (scene, camera_mode, script, entity_sub_scripts, mut physics, soft_bodies, orbit, animations, cinematic_paths, network_settings, worker_bodies, video_materials) = match load_project(&mut rhi, &mut renderer) {
+        let (scene, camera_mode, script, entity_sub_scripts, mut physics, soft_bodies, orbit, animations, cinematic_paths, network_settings, worker_bodies, video_materials, fluid_runtime) = match load_project(&mut rhi, &mut renderer) {
             Ok(project) => project,
             Err(error) => {
                 panic!("Voodoo Runtime project startup failed: {error}");
@@ -2383,6 +2393,7 @@ mod web {
             rhi,
             renderer,
             scene,
+            fluid_runtime,
             net: {
                 let mut net = NetworkSession::new();
                 for (slot, mask, rate_hz) in network_settings {
