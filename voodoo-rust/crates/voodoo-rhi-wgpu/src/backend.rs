@@ -1093,16 +1093,13 @@ mod fluid_wgpu_validation_tests {
     #[test]
     fn native_wgpu_validates_every_fluid_compute_and_render_entry_point() {
         let instance = wgpu::Instance::default();
-        let adapter = match pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        let Some(adapter) = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::LowPower,
             force_fallback_adapter: false,
             compatible_surface: None,
-        })) {
-            Ok(adapter) => adapter,
-            Err(_) => {
-                eprintln!("Skipping native WGPU fluid pipeline validation: no adapter available");
-                return;
-            }
+        })) else {
+            eprintln!("Skipping native WGPU fluid pipeline validation: no adapter available");
+            return;
         };
         let limits = adapter.limits();
         let (device, _queue) = pollster::block_on(adapter.request_device(
