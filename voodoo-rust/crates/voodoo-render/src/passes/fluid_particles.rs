@@ -24,7 +24,7 @@ impl FluidParticlePass {
         rhi: &mut dyn RhiDevice,
         camera_buffer: BufferHandle,
         position_buffers: [BufferHandle; 2],
-    ) -> Self {
+    ) -> Result<Self, RhiError> {
         let bgl = rhi.create_bind_group_layout(
             "FluidParticleRenderBGL",
             &[
@@ -45,11 +45,17 @@ impl FluidParticlePass {
                 },
             ],
         );
-        let shader = rhi
-            .try_create_shader_wgsl("fluid_particle_render", include_str!("../shaders/fluid_particles.wgsl"))
-            .expect("fluid_particles.wgsl must validate");
-        let pipeline = rhi
-            .try_create_render_pipeline(&RenderPipelineDescriptor {
+        let shader = match rhi.try_create_shader_wgsl(
+            "fluid_particle_render",
+            include_str!("../shaders/fluid_particles.wgsl"),
+        ) {
+            Ok(shader) => shader,
+            Err(error) => {
+                rhi.destroy_bind_group_layout(bgl);
+                return Err(error);
+            }
+        };
+        let pipeline = match rhi.try_create_render_pipeline(&RenderPipelineDescriptor {
                 label: "FluidParticleRenderPipeline",
                 layouts: &[bgl],
                 vertex_shader: shader,
@@ -67,8 +73,14 @@ impl FluidParticlePass {
                     depth_compare: CompareFunction::LessEqual,
                 }),
                 cull_mode: CullMode::None,
-            })
-            .expect("fluid particle render pipeline must be supported");
+            }) {
+            Ok(pipeline) => pipeline,
+            Err(error) => {
+                rhi.destroy_shader(shader);
+                rhi.destroy_bind_group_layout(bgl);
+                return Err(error);
+            }
+        };
         let params = rhi.create_buffer(
             &BufferDescriptor {
                 label: "FluidParticleDrawParams",
@@ -116,13 +128,13 @@ impl FluidParticlePass {
             make_group(rhi, position_buffers[0], "FluidParticleStateA"),
             make_group(rhi, position_buffers[1], "FluidParticleStateB"),
         ];
-        Self {
+        Ok(Self {
             bgl,
             shader,
             pipeline,
             params,
             bind_groups,
-        }
+        })
     }
 
     pub fn execute(
