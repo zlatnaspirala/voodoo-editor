@@ -67,7 +67,8 @@ fn main() {
         let max_substeps = base.max_substeps;
         app.gpu_compute_hook = Some(Box::new(move |_ed, rhi, encoder, frame_dt| {
             let mut stats = compute_stats.borrow_mut();
-            let Some(solver) = compute_solver.borrow_mut().as_mut() else {
+            let mut solver_binding = compute_solver.borrow_mut();
+            let Some(solver) = solver_binding.as_mut() else {
                 return;
             };
 
