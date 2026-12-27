@@ -113,7 +113,17 @@ unsafe fn decode_loop(
             use std::os::windows::ffi::OsStrExt;
             path.as_os_str().encode_wide().chain(std::iter::once(0)).collect()
         };
-        let reader = MFCreateSourceReaderFromURL(PCWSTR(wide_path.as_ptr()), None)
+        // The Source Reader does not enable its video processor by default. Without
+        // this flag, common H.264 MP4 streams can reject RGB32 because the decoder's
+        // native output is typically a YUV format such as NV12.
+        let mut reader_attributes = None;
+        MFCreateAttributes(&mut reader_attributes, 1)
+            .map_err(|error| format!("Could not create Media Foundation reader attributes: {error}"))?;
+        let reader_attributes = reader_attributes
+            .ok_or_else(|| "Media Foundation returned no reader attributes".to_string())?;
+        reader_attributes.SetUINT32(&MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, 1)
+            .map_err(|error| format!("Could not enable Media Foundation video processing: {error}"))?;
+        let reader = MFCreateSourceReaderFromURL(PCWSTR(wide_path.as_ptr()), &reader_attributes)
             .map_err(|error| format!("Media Foundation could not open '{}': {error}", path.display()))?;
         let output_type = MFCreateMediaType()
             .map_err(|error| format!("Could not create video output type: {error}"))?;
@@ -121,8 +131,10 @@ unsafe fn decode_loop(
             .map_err(|error| format!("Could not select video stream: {error}"))?;
         output_type.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_RGB32)
             .map_err(|error| format!("Could not request RGB32 video frames: {error}"))?;
+        output_type.SetUINT32(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32)
+            .map_err(|error| format!("Could not set RGB32 interlace mode: {error}"))?;
         reader.SetCurrentMediaType(MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32, None, &output_type)
-            .map_err(|error| format!("Could not configure MP4 decoder: {error}"))?;
+            .map_err(|error| format!("Could not configure MP4 decoder output as RGB32 (video processing enabled): {error}"))?;
         let current_type = reader.GetCurrentMediaType(MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32)
             .map_err(|error| format!("Could not query decoded video dimensions: {error}"))?;
         let packed_size = current_type.GetUINT64(&MF_MT_FRAME_SIZE)
