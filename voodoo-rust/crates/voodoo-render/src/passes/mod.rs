@@ -1,6 +1,7 @@
 pub mod compat_forward;
 pub mod cull;
 pub mod hiz;
+pub mod fluid_particles;
 pub mod lighting;
 pub mod postfx;
 pub mod prepass;
@@ -11,6 +12,7 @@ pub mod splats;
 pub use compat_forward::CompatForwardPass;
 pub use cull::{CullModeKind, CullPass};
 pub use hiz::HiZPass;
+pub use fluid_particles::FluidParticlePass;
 pub use lighting::LightingPass;
 pub use postfx::PostFxPass;
 pub use prepass::PrePass;
