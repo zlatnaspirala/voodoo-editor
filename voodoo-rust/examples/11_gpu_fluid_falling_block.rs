@@ -32,8 +32,6 @@ fn main() {
                 rhi,
                 &block.settings,
                 FluidGpuLimits {
-                    // Conservative WebGPU-compatible storage binding limit.
-                    max_storage_buffer_binding_size: 128 * 1024 * 1024,
                     memory_budget_bytes: 32 * 1024 * 1024,
                 },
                 &block.positions,
