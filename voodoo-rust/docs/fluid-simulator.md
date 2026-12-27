@@ -1,6 +1,6 @@
 # GPU Fluid Simulator
 
-Status: Milestone 1 implementation scaffold — GPU SPH passes and persistent state are in `dev`; native shader/build validation is still pending.
+Status: Milestone 1 GPU solver scaffold plus deterministic falling-block seed are in `dev`; native shader/build validation and runtime preview are still pending.
 
 ## Technology decision
 
@@ -39,6 +39,12 @@ Avoid all-pairs particle interaction. Use a uniform spatial grid / hashed cell s
 
 Use a cell size at least the SPH smoothing radius and search the 27 adjacent cells. Every dispatch bounds-checks against live particle count. Use ping-pong buffers where read/write aliasing would create hazards. Allocate pipelines and buffers on component creation or capacity changes, never per frame.
 
+## Falling particle block smoke scene
+
+The first smoke scene uses `FluidParticleBlock::falling_block(&FluidSettings::default(), [8, 8, 8], 0.14, [0.0, 2.0, 0.0])`. It produces 512 particles arranged as a centered lattice block, initially at rest and above the center of the bounded simulation domain. The helper estimates the equilibrium rest density for that lattice so the block is not initialized with an arbitrary 1,000-unit pressure target.
+
+Pass the returned `settings`, `positions` and `velocities` to `FluidGpuSolver::new`, then call `record_step` once per fixed substep. The simulation domain currently supplies six boundary planes; a separate floor mesh/render pass is not part of this smoke test. The CPU helper only creates initial data and tests deterministic layout; it does not simulate particles.
+
 ## Adaptive performance
 
 Quality presets are starting points, not locks: Low 2,048; Medium 8,192; High 32,768; Ultra 65,536. The component starts at 4,096 particles with 8,192 capacity.
@@ -58,10 +64,13 @@ The selected Fluid Simulator entity will expose General, Particles, Fluid, Simul
 - Keep default game runtime free of the fluid crate.
 
 ### Milestone 1 — GPU SPH core
-- Persistent RHI particle/state buffers.
-- Spatial-grid, density/pressure, force and integration compute passes.
-- Native WGPU smoke tests and small deterministic test scenes.
-- Device compute/storage limits and memory-budget checks.
+- Persistent RHI particle/state buffers and ping-pong integration.
+- Spatial-grid cell lists, density/pressure, pressure/viscosity acceleration and fixed-step integration compute passes.
+- Added `FluidParticleBlock::falling_block`: deterministic 8×8×8 seed (512 particles), zero initial velocity, lattice-derived rest density and bounds validation.
+- The demo seed is generated on the CPU once; all per-step neighbor search and simulation work remains on the GPU.
+- Device storage-binding limits and total-memory budget are checked before allocations.
+- Pending: native WGPU shader validation, runtime fixed-step wiring and a rendered preview. 
+
 
 ### Milestone 2 — particle rendering
 - Render from GPU-resident particle data without readback.
