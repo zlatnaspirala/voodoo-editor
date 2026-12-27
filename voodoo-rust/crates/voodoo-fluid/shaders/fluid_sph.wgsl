@@ -147,7 +147,7 @@ fn integrate_particles(@builtin(global_invocation_id) gid: vec3<u32>) {
     p += v * dt;
 
     let half_bounds = params.bounds.xyz * 0.5;
-    let radius = params.grid.y;
+    let radius = bitcast<f32>(params.grid.y);
     for (var axis = 0u; axis < 3u; axis++) {
         let limit = max(half_bounds[axis] - radius, 0.001);
         if (p[axis] < -limit) {
