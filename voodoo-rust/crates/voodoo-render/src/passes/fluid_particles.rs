@@ -12,6 +12,8 @@ struct FluidDrawParams {
 /// Both ping-pong buffers are bound once; switching simulation state is just
 /// selecting the matching persistent bind group.
 pub struct FluidParticlePass {
+    bgl: BindGroupLayoutHandle,
+    shader: ShaderHandle,
     pipeline: RenderPipelineHandle,
     params: BufferHandle,
     bind_groups: [BindGroupHandle; 2],
@@ -115,6 +117,8 @@ impl FluidParticlePass {
             make_group(rhi, position_buffers[1], "FluidParticleStateB"),
         ];
         Self {
+            bgl,
+            shader,
             pipeline,
             params,
             bind_groups,
@@ -156,5 +160,15 @@ impl FluidParticlePass {
         pass.set_pipeline(self.pipeline);
         pass.set_bind_group(0, self.bind_groups[active_state.min(1)]);
         pass.draw(6, particle_count, 0, 0);
+    }
+
+    pub fn destroy(self, rhi: &mut dyn RhiDevice) {
+        for bind_group in self.bind_groups {
+            rhi.destroy_bind_group(bind_group);
+        }
+        rhi.destroy_buffer(self.params);
+        rhi.destroy_render_pipeline(self.pipeline);
+        rhi.destroy_bind_group_layout(self.bgl);
+        rhi.destroy_shader(self.shader);
     }
 }
