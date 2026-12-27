@@ -202,7 +202,12 @@ impl FluidRuntimeSystem {
             "viscosity" => Some(settings.viscosity),
             "particle_radius" => Some(settings.particle_radius),
             "rest_density" => Some(settings.rest_density),
+            "particle_mass" => Some(settings.particle_mass),
             "fixed_time_step" => Some(settings.fixed_time_step),
+            "max_substeps" => Some(settings.max_substeps as f32),
+            "particle_count" => Some(settings.particle_count as f32),
+            "max_particles" => Some(settings.max_particles as f32),
+            "smoothing_radius" => Some(settings.smoothing_radius),
             _ => None,
         }
     }
@@ -217,12 +222,15 @@ impl FluidRuntimeSystem {
             "viscosity" => settings.viscosity = value.max(0.0),
             "particle_radius" => settings.particle_radius = value,
             "rest_density" => settings.rest_density = value,
+            "particle_mass" => settings.particle_mass = value,
             "fixed_time_step" => settings.fixed_time_step = value,
+            "max_substeps" => settings.max_substeps = value.round().clamp(1.0, 16.0) as u32,
             _ => return Err(FluidRuntimeError::UnknownProperty),
         }
         settings.validate().map_err(|_| FluidRuntimeError::InvalidProperty)?;
         instance.solver.update_runtime_settings(&settings).map_err(FluidRuntimeError::Gpu)?;
         instance.fixed_time_step = settings.fixed_time_step;
+        instance.max_substeps = settings.max_substeps;
         instance.settings = settings;
         Ok(())
     }
