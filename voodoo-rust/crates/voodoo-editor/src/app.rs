@@ -1362,6 +1362,8 @@ struct AppScriptHost<'a> {
     physics: &'a mut PhysicsWorld,
     renderer: &'a mut VoodooRenderer,
     rhi: &'a mut dyn RhiDevice,
+    entity_fluid_settings: &'a mut HashMap<EntityId, voodoo_runtime::fluid::FluidSettings>,
+    fluid_runtime: &'a mut voodoo_runtime::FluidRuntimeSystem,
     imported_animations: &'a mut Vec<(AnimationClip, Vec<EntityId>, bool, f32, f32, f32, bool)>,
     cinematic_paths: &'a [SavedCinematicPath],
     hierarchy_hidden_entities: &'a mut HashSet<EntityId>,
@@ -1823,8 +1825,11 @@ impl<'a> EngineScriptHost for AppScriptHost<'a> {
             return;
         }
         let eid = self.scene.transforms.entity_at_slot(slot);
-        self.physics.remove_entity(eid);
+        if let Some(fluid_key) = self.scene.transforms.slot_of(eid).map(|slot| slot as u64) {
+            self.fluid_runtime.remove(self.rhi, self.renderer, fluid_key);
+        }
         self.entity_fluid_settings.remove(&eid);
+        self.physics.remove_entity(eid);
         self.scene.despawn_entity(eid);
     }
 
@@ -3949,6 +3954,8 @@ impl VoodooEditorApp {
             physics: &mut self.physics,
             renderer: &mut self.renderer,
             rhi,
+            entity_fluid_settings: &mut self.entity_fluid_settings,
+            fluid_runtime: &mut self.fluid_runtime,
             imported_animations: &mut self.imported_animations,
             cinematic_paths: &self.cinematic_paths,
             hierarchy_hidden_entities: &mut self.hierarchy_hidden_entities,
