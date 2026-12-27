@@ -6613,6 +6613,7 @@ impl VoodooEditorApp {
                                     }
                                     if self.show_assets_panel {
                                         self.assets_panel.camera_targets = self.scene.scene_cameras.iter()
+                                            .filter(|(_, camera)| camera.enabled)
                                             .map(|(_, camera)| camera.target.clone())
                                             .filter(|target| !target.trim().is_empty())
                                             .collect();
