@@ -371,12 +371,21 @@ struct GpuDrivenPipeline {
     lighting_pass: LightingPass,
     reflection_pass: ReflectionPass,
     splat_pass: SplatPass,
+    fluid_pass: Option<FluidParticlePass>,
+    fluid_draw: Option<FluidParticleDraw>,
     postfx_pass: PostFxPass,
     gpu_instances_scratch: Vec<GpuInstance>,
     gpu_lights_scratch: Vec<GpuLight>,
     gpu_probes_scratch: Vec<GpuProbe>,
     uploaded_lights: Vec<GpuLight>,
     uploaded_probes: Vec<GpuProbe>,
+}
+
+#[derive(Clone, Copy)]
+struct FluidParticleDraw {
+    active_state: usize,
+    particle_count: u32,
+    radius: f32,
 }
 
 struct CompatPipelineState {
@@ -592,6 +601,8 @@ impl VoodooRenderer {
                 lighting_pass: LightingPass::new(rhi),
                 reflection_pass: ReflectionPass::new(rhi),
                 splat_pass: SplatPass::new(rhi),
+                fluid_pass: None,
+                fluid_draw: None,
                 postfx_pass: PostFxPass::new(rhi),
                 gpu_instances_scratch: Vec::with_capacity(256),
                 gpu_lights_scratch: Vec::with_capacity(32),
@@ -672,6 +683,35 @@ impl VoodooRenderer {
 
     pub fn video_texture_view(&self) -> TextureViewHandle {
         self.video_texture.view()
+    }
+
+    /// Register the solver's two persistent ping-pong position buffers for the
+    /// GPU-driven scene pass. The buffers must remain alive while registered.
+    /// Bind groups are created once and reused; only the active state/count change.
+    pub fn set_fluid_particles(
+        &mut self,
+        rhi: &mut dyn RhiDevice,
+        position_buffers: [BufferHandle; 2],
+        active_state: usize,
+        particle_count: u32,
+        radius: f32,
+    ) {
+        if let ActiveBackendPath::GpuDriven(gpu) = &mut self.backend_path {
+            if gpu.fluid_pass.is_none() {
+                gpu.fluid_pass = Some(FluidParticlePass::new(rhi, gpu.cam_buf, position_buffers));
+            }
+            gpu.fluid_draw = Some(FluidParticleDraw {
+                active_state: active_state.min(1),
+                particle_count,
+                radius,
+            });
+        }
+    }
+
+    pub fn clear_fluid_particles(&mut self) {
+        if let ActiveBackendPath::GpuDriven(gpu) = &mut self.backend_path {
+            gpu.fluid_draw = None;
+        }
     }
 
     /// Assigns a named scene-camera output to a material. The current renderer binds one
@@ -1511,6 +1551,20 @@ impl VoodooRenderer {
                             gpu.cam_buf,
                             &self.splats,
                             visible_splats,
+                            final_hdr_view,
+                            targets.depth_view,
+                        );
+                    });
+                }
+
+                if let (Some(draw), Some(pass)) = (gpu.fluid_draw, gpu.fluid_pass.as_ref()) {
+                    self.graph.record("FluidParticles", encoder, |enc| {
+                        pass.execute(
+                            rhi,
+                            enc,
+                            draw.active_state,
+                            draw.particle_count,
+                            draw.radius,
                             final_hdr_view,
                             targets.depth_view,
                         );
