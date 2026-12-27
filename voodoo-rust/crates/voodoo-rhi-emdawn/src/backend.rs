@@ -158,6 +158,8 @@ mod em_impl {
                 compute_supported: raw_caps.compute_supported,
                 indirect_draw_supported: raw_caps.indirect_draw_supported,
                 storage_buffers_in_vertex: raw_caps.storage_buffers_in_vertex,
+                max_storage_buffer_binding_size: raw_caps.max_storage_buffer_binding_size as u64,
+                max_storage_buffers_per_shader_stage: raw_caps.max_storage_buffers_per_shader_stage,
                 backend_name,
                 surface_format: match raw_caps.surface_format {
                     1 => TextureFormat::Rgba8UnormSrgb,
@@ -482,6 +484,27 @@ mod em_impl {
         fn destroy_bind_group(&mut self, bg: BindGroupHandle) {
             if let Some(id) = self.ids.write().unwrap().bgs.remove(bg) {
                 unsafe { voodoo_emdawn_destroy_bg(self.ctx, id) };
+            }
+        }
+        fn destroy_bind_group_layout(&mut self, layout: BindGroupLayoutHandle) {
+            if let Some(id) = self.ids.write().unwrap().bgls.remove(layout) {
+                unsafe { voodoo_emdawn_destroy_bgl(self.ctx, id) };
+            }
+        }
+        fn destroy_shader(&mut self, shader: ShaderHandle) {
+            self.wgsl_sources.remove(&shader);
+            if let Some(id) = self.ids.write().unwrap().shaders.remove(shader) {
+                unsafe { voodoo_emdawn_destroy_shader(self.ctx, id) };
+            }
+        }
+        fn destroy_compute_pipeline(&mut self, pipeline: ComputePipelineHandle) {
+            if let Some(id) = self.ids.write().unwrap().cpipes.remove(pipeline) {
+                unsafe { voodoo_emdawn_destroy_compute_pipeline(self.ctx, id) };
+            }
+        }
+        fn destroy_render_pipeline(&mut self, pipeline: RenderPipelineHandle) {
+            if let Some(id) = self.ids.write().unwrap().rpipes.remove(pipeline) {
+                unsafe { voodoo_emdawn_destroy_render_pipeline(self.ctx, id) };
             }
         }
         fn create_render_pipeline(&mut self, desc: &RenderPipelineDescriptor<'_>) -> RenderPipelineHandle {
