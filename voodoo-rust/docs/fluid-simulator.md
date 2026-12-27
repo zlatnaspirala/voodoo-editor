@@ -1,6 +1,6 @@
 # GPU Fluid Simulator
 
-Status: GPU SPH solver, depth-aware particle renderer, saved Fluid Simulation entity, component inspector and fixed-step runtime integration are implemented on `dev`. CI and native GPU stability validation are pending.
+Status: GPU SPH solver, depth-aware particle renderer, saved Fluid Simulation entity, component inspector, fixed-step runtime integration and VM control nodes are implemented on `dev`. Cross-platform CI and live native GPU stability validation are pending.
 
 ## Technology decision
 
@@ -52,7 +52,7 @@ Keep allocation capacity stable and adapt the active particle count using smooth
 
 ## Editor and VM contract
 
-`Add -> Fluid simulation` creates a dedicated `FluidSimulation` scene entity. Its small `FluidSettings` component is serialized on the entity; particles and GPU allocations are recreated at runtime. The Inspector currently exposes enable, pressure stiffness, viscosity, smoothing radius, particle radius, gravity and fixed-step controls. Editing these settings recreates the transient solver. Editor simulation advances only while VM Play is active; Stop pauses it.
+`Add -> Fluid simulation` creates a dedicated `FluidSimulation` scene entity. Its small `FluidSettings` component is serialized on the entity; particles and GPU allocations are recreated at runtime. The Inspector currently exposes enable, pressure stiffness, viscosity, smoothing radius, particle radius, gravity and fixed-step controls. Editing these settings recreates the transient solver. Editor simulation advances only while VM Play is active; Stop releases the transient solver resources. Visual Scripts expose typed Float and Vec3 property Get/Set nodes, Set Enabled and Reset Simulation. Supported live properties are `pressure_stiffness`, `viscosity`, `particle_radius`, `rest_density`, `fixed_time_step` and `gravity`. VM overrides live in `FluidRuntimeSystem` and do not mutate the authored project settings; Reset re-seeds the deterministic block while preserving live overrides.
 
 ## Stages
 
@@ -87,9 +87,11 @@ Keep allocation capacity stable and adapt the active particle count using smooth
 - [x] Shared `FluidRuntimeSystem` integrated into Editor Play, native runtime and WebGPU runtime fixed-step frame loops.
 
 ### Milestone 4 — VM integration
-- Typed property Get/Set nodes plus enable/reset.
-- Separate authored defaults from runtime overrides.
-- Verify Play/Stop, reload and destruction.
+- [x] Typed Float and Vec3 property Get/Set nodes.
+- [x] Set Enabled and Reset Simulation nodes.
+- [x] Keep VM runtime overrides separate from authored project settings.
+- [x] Wire the same controls through Editor, native runtime and Web runtime script hosts.
+- [ ] Verify Play/Stop, reload and destruction in a live Windows Editor session.
 
 ### Milestone 5 — physics coupling and profiling
 - Batched fluid-to-rigid impulses and collision filtering.
