@@ -42,7 +42,7 @@ Use a cell size at least the SPH smoothing radius and search the 27 adjacent cel
 
 The first smoke scene uses `FluidParticleBlock::falling_block(&FluidSettings::default(), [8, 8, 8], 0.14, [0.0, 2.0, 0.0])`. It produces 512 particles arranged as a centered lattice block, initially at rest and above the center of the bounded simulation domain. The helper estimates the equilibrium rest density for that lattice so the block is not initialized with an arbitrary 1,000-unit pressure target.
 
-The deterministic compute/render smoke example is `cargo run -p voodoo-editor --example 11_gpu_fluid_falling_block`. It creates the block, constructs the GPU solver and records fixed substeps into the frame's existing command encoder. Naga validation tests cover every compute entry point and both particle-render stages; native WGPU pipeline validation still depends on the Windows CI/runtime test. The simulation domain currently supplies six boundary planes; a separate floor mesh/render pass is not part of this smoke test. The CPU helper only creates initial data; it does not simulate particles. The example renders the live positions as depth-correct sphere impostors directly from the solver's ping-pong storage buffers. The renderer creates the two bind groups once, switches the active state without rebuilding resources, and draws into the scene HDR/depth targets before post-processing. There is no CPU readback or per-frame GPU resource creation.
+The deterministic compute/render smoke example is `cargo run -p voodoo-editor --example 11_gpu_fluid_falling_block`. It creates the block, constructs the GPU solver and records fixed substeps into the frame's existing command encoder. Naga validation tests cover every compute entry point and both particle-render stages. A headless native WGPU test now creates pipelines for all five compute entry points plus the particle vertex/fragment stages; its CI execution is pending. The simulation domain currently supplies six boundary planes; a separate floor mesh/render pass is not part of this smoke test. The CPU helper only creates initial data; it does not simulate particles. The example renders the live positions as depth-correct sphere impostors directly from the solver's ping-pong storage buffers. The renderer creates the two bind groups once, switches the active state without rebuilding resources, and draws into the scene HDR/depth targets before post-processing. There is no CPU readback or per-frame GPU resource creation.
 
 ## Adaptive performance
 
@@ -72,7 +72,7 @@ Keep allocation capacity stable and adapt the active particle count using smooth
 - Added Naga WGSL validation tests for all five compute entry points.
 - Added an Editor frame-encoder compute hook and a fixed-step smoke example so SPH dispatches run in the same command buffer as the frame.
 - Added a GPU-driven particle render pass with depth-correct sphere impostors, persistent bind groups for both ping-pong states, and direct reads from solver storage buffers.
-- Pending: Windows native WGPU pipeline validation and live GPU density/pressure/stability inspection; soft intersections and higher-quality surface reconstruction. 
+- Pending: CI execution of the native WGPU pipeline test and live GPU density/pressure/stability inspection; soft intersections and higher-quality surface reconstruction. 
 
 
 ### Milestone 2 — particle rendering
