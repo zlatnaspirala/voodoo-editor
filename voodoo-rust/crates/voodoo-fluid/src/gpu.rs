@@ -402,3 +402,26 @@ mod tests {
         assert_eq!(validate_memory_limits(4096, 8192, 8192, 8192), Ok(()));
     }
 }
+
+#[cfg(test)]
+mod shader_tests {
+    #[test]
+    fn fluid_sph_shader_validates_all_compute_entry_points() {
+        let module = naga::front::wgsl::parse_str(include_str!("../shaders/fluid_sph.wgsl"))
+            .expect("fluid SPH WGSL must parse");
+        let mut validator = naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::all(),
+        );
+        validator.validate(&module).expect("fluid SPH WGSL must validate");
+        for name in [
+            "clear_grid",
+            "insert_particles",
+            "compute_density_pressure",
+            "compute_forces",
+            "integrate_particles",
+        ] {
+            assert!(module.entry_points.iter().any(|entry| entry.name == name), "missing WGSL entry point {name}");
+        }
+    }
+}
