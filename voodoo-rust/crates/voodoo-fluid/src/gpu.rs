@@ -14,13 +14,12 @@ pub enum FluidGpuError {
     MemoryBudgetExceeded,
     GridTooLarge,
     ResourceCreation,
+    StorageBindingCountTooSmall,
 }
 
-/// Limits must come from the selected RHI adapter/device. The RHI currently
-/// exposes compute support but does not yet expose max storage binding size.
+/// Application memory budget. Adapter storage limits are queried from DeviceCaps.
 #[derive(Debug, Clone, Copy)]
 pub struct FluidGpuLimits {
-    pub max_storage_buffer_binding_size: u64,
     pub memory_budget_bytes: u64,
 }
 
@@ -56,6 +55,7 @@ pub struct FluidGpuSolver {
     density_pipeline: ComputePipelineHandle,
     force_pipeline: ComputePipelineHandle,
     integrate_pipeline: ComputePipelineHandle,
+    shader: ShaderHandle,
     states: [GpuState; 2],
     capacity: u32,
     max_live_particles: u32,
@@ -93,8 +93,11 @@ impl FluidGpuSolver {
         if !caps.compute_supported {
             return Err(FluidGpuError::ComputeUnsupported);
         }
-        if limits.max_storage_buffer_binding_size == 0 {
+        if caps.max_storage_buffer_binding_size == 0 {
             return Err(FluidGpuError::StorageLimitTooSmall);
+        }
+        if caps.max_storage_buffers_per_shader_stage < 8 {
+            return Err(FluidGpuError::StorageBindingCountTooSmall);
         }
         if limits.memory_budget_bytes == 0 {
             return Err(FluidGpuError::MemoryBudgetExceeded);
@@ -141,7 +144,7 @@ impl FluidGpuSolver {
         validate_memory_limits(
             largest_binding,
             total_bytes,
-            limits.max_storage_buffer_binding_size,
+            caps.max_storage_buffer_binding_size,
             limits.memory_budget_bytes,
         )?;
 
@@ -257,6 +260,7 @@ impl FluidGpuSolver {
             density_pipeline,
             force_pipeline,
             integrate_pipeline,
+            shader,
             states: [state_a, state_b],
             capacity,
             max_live_particles: settings.particle_count,
@@ -328,12 +332,14 @@ impl FluidGpuSolver {
         self.active_state = 1 - self.active_state;
     }
 
-    /// Releases per-solver buffers and bind groups. Pipeline/layout handles are
-    /// currently owned by the RHI device lifetime because the RHI has no
-    /// pipeline/layout destruction API yet. Recreating many solver instances
-    /// on one long-lived device can therefore retain a small pipeline set until
-    /// device shutdown; the RHI destruction contract is a follow-up task.
+    /// Releases all solver-owned GPU resources. Call only after its last recorded
+    /// command buffer has been submitted.
     pub fn destroy(self, rhi: &mut dyn RhiDevice) {
+        rhi.destroy_compute_pipeline(self.clear_pipeline);
+        rhi.destroy_compute_pipeline(self.insert_pipeline);
+        rhi.destroy_compute_pipeline(self.density_pipeline);
+        rhi.destroy_compute_pipeline(self.force_pipeline);
+        rhi.destroy_compute_pipeline(self.integrate_pipeline);
         for state in self.states {
             rhi.destroy_bind_group(state.bind_group);
             rhi.destroy_buffer(state.positions);
@@ -348,12 +354,8 @@ impl FluidGpuSolver {
         ] {
             rhi.destroy_buffer(buffer);
         }
-        let _ = self.bgl;
-        let _ = self.clear_pipeline;
-        let _ = self.insert_pipeline;
-        let _ = self.density_pipeline;
-        let _ = self.force_pipeline;
-        let _ = self.integrate_pipeline;
+        rhi.destroy_bind_group_layout(self.bgl);
+        rhi.destroy_shader(self.shader);
     }
 }
 
