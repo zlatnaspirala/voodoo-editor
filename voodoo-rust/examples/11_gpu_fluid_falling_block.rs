@@ -14,7 +14,7 @@ struct SmokeStats {
 }
 
 fn main() {
-    run_example("11 — GPU Fluid Falling Block (Compute Smoke Test)", |rhi| {
+    run_example("11 — GPU SPH Falling Block (GPU Render Test)", |rhi| {
         let mut app = VoodooEditorApp::new_blank(rhi);
         app.node_canvas.script_running = false;
         app.controllers.orbit.distance = 12.0;
