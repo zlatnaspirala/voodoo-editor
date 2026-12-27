@@ -1,0 +1,108 @@
+use std::{cell::RefCell, rc::Rc};
+
+use voodoo_editor::app::VoodooEditorApp;
+use voodoo_editor::run_example;
+use voodoo_runtime::fluid::{FluidGpuLimits, FluidGpuSolver, FluidParticleBlock, FluidSettings};
+
+#[derive(Default)]
+struct SmokeStats {
+    accumulator: f32,
+    simulated_seconds: f32,
+    submitted_steps: u64,
+    dropped_steps: u64,
+    error: Option<String>,
+}
+
+fn main() {
+    run_example("11 — GPU Fluid Falling Block (Compute Smoke Test)", |rhi| {
+        let mut app = VoodooEditorApp::new_blank(rhi);
+        app.node_canvas.script_running = false;
+        app.controllers.orbit.distance = 12.0;
+
+        let base = FluidSettings::default();
+        let block = FluidParticleBlock::falling_block(
+            &base,
+            [8, 8, 8],
+            0.14,
+            [0.0, 2.0, 0.0],
+        );
+        let stats = Rc::new(RefCell::new(SmokeStats::default()));
+        let solver = match block {
+            Ok(block) => FluidGpuSolver::new(
+                rhi,
+                &block.settings,
+                FluidGpuLimits {
+                    // Conservative WebGPU-compatible storage binding limit.
+                    max_storage_buffer_binding_size: 128 * 1024 * 1024,
+                    memory_budget_bytes: 32 * 1024 * 1024,
+                },
+                &block.positions,
+                &block.velocities,
+            )
+            .map_err(|error| format!("GPU solver creation failed: {error:?}")),
+            Err(error) => Err(format!("Particle block creation failed: {error:?}")),
+        };
+        let solver = match solver {
+            Ok(solver) => Some(solver),
+            Err(error) => {
+                stats.borrow_mut().error = Some(error);
+                None
+            }
+        };
+        let solver = Rc::new(RefCell::new(solver));
+
+        let compute_solver = Rc::clone(&solver);
+        let compute_stats = Rc::clone(&stats);
+        let fixed_dt = base.fixed_time_step;
+        let max_substeps = base.max_substeps;
+        app.gpu_compute_hook = Some(Box::new(move |_ed, rhi, encoder, frame_dt| {
+            let mut stats = compute_stats.borrow_mut();
+            let Some(solver) = compute_solver.borrow_mut().as_mut() else {
+                return;
+            };
+
+            stats.accumulator += frame_dt.clamp(0.0, 0.1);
+            let mut steps = 0;
+            while stats.accumulator >= fixed_dt && steps < max_substeps {
+                solver.record_step(rhi, encoder, fixed_dt);
+                stats.accumulator -= fixed_dt;
+                stats.simulated_seconds += fixed_dt;
+                stats.submitted_steps += 1;
+                steps += 1;
+            }
+            if stats.accumulator >= fixed_dt {
+                let dropped = (stats.accumulator / fixed_dt).floor() as u64;
+                stats.dropped_steps += dropped;
+                stats.accumulator -= dropped as f32 * fixed_dt;
+            }
+        }));
+
+        let hud_stats = Rc::clone(&stats);
+        let hud_solver = Rc::clone(&solver);
+        app.hud_hook = Some(Box::new(move |_ed, ctx| {
+            let stats = hud_stats.borrow();
+            egui::Window::new("GPU SPH — Falling Block")
+                .anchor(egui::Align2::LEFT_TOP, [14.0, 42.0])
+                .resizable(false)
+                .show(ctx, |ui| {
+                    if let Some(error) = &stats.error {
+                        ui.colored_label(egui::Color32::LIGHT_RED, error);
+                    } else if let Some(solver) = hud_solver.borrow().as_ref() {
+                        ui.label(format!("GPU solver: active"));
+                        ui.label(format!("Particles: {}", solver.active_particle_count()));
+                        ui.label(format!("Capacity: {}", solver.capacity()));
+                        ui.label(format!("Simulated time: {:.2} s", stats.simulated_seconds));
+                        ui.label(format!("GPU substeps submitted: {}", stats.submitted_steps));
+                        ui.label(format!("Dropped substeps: {}", stats.dropped_steps));
+                        ui.separator();
+                        ui.label("The block is simulated in GPU buffers.");
+                        ui.label("Particle rendering is the next milestone.");
+                    } else {
+                        ui.label("GPU solver unavailable.");
+                    }
+                });
+        }));
+
+        app
+    });
+}
