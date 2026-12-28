@@ -497,7 +497,8 @@ fn resolve_android_cmake_ninja(sdk_root: Option<&Path>) -> Result<(PathBuf, Path
     if let Some(sdk) = sdk_root {
         let cmake_root = sdk.join("cmake");
         let mut installations = std::fs::read_dir(&cmake_root)
-            .map_err(|error| format!("Could not inspect Android SDK CMake directory {}: {error}", cmake_root.display()))?
+            .into_iter()
+            .flatten()
             .flatten()
             .map(|entry| entry.path())
             .filter(|path| path.is_dir())
@@ -530,7 +531,7 @@ fn build_android_jolt(
     sdk_root: Option<&Path>,
     abi: &str,
 ) -> Result<PathBuf, String> {
-    let (cmake, _ninja) = resolve_android_cmake_ninja(sdk_root)?;
+    let (cmake, ninja) = resolve_android_cmake_ninja(sdk_root)?;
     let build_dir = jolt_root
         .join("Build")
         .join("Voodoo")
@@ -550,6 +551,7 @@ fn build_android_jolt(
         .arg(&build_dir)
         .arg("-G")
         .arg("Ninja")
+        .arg(format!("-DCMAKE_MAKE_PROGRAM={}", ninja.display()))
         .arg(format!("-DCMAKE_TOOLCHAIN_FILE={}", toolchain.display()))
         .arg("-DANDROID_PLATFORM=android-26")
         .arg(format!("-DANDROID_ABI={abi}"))
