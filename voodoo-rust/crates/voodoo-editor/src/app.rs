@@ -696,6 +696,68 @@ fn run_package_command(command: &mut Command, label: &str) -> Result<(), String>
     }
 }
 
+fn ensure_android_appcompat_theme(gradle_root: &Path) -> Result<(), String> {
+    let app_dir = gradle_root.join("app");
+    let styles_path = app_dir.join("src/main/res/values/styles.xml");
+    let gradle_path = app_dir.join("build.gradle.kts");
+    let manifest_path = app_dir.join("src/main/AndroidManifest.xml");
+
+    let mut styles = std::fs::read_to_string(&styles_path)
+        .map_err(|e| format!("Could not read Android theme resource {}: {e}", styles_path.display()))?;
+    let style_start = styles
+        .find("<style name=\"VoodooTheme\"")
+        .ok_or_else(|| format!("Android theme VoodooTheme was not found in {}", styles_path.display()))?;
+    let open_end = styles[style_start..]
+        .find('>')
+        .map(|offset| style_start + offset)
+        .ok_or_else(|| format!("VoodooTheme opening tag is incomplete in {}", styles_path.display()))?;
+
+    let open_tag = &styles[style_start..=open_end];
+    if let Some(parent_attr) = open_tag.find("parent=\"") {
+        let value_start = style_start + parent_attr + "parent=\"".len();
+        let value_end = styles[value_start..]
+            .find('"')
+            .map(|offset| value_start + offset)
+            .ok_or_else(|| format!("VoodooTheme parent attribute is incomplete in {}", styles_path.display()))?;
+        if &styles[value_start..value_end] != "Theme.AppCompat.NoActionBar" {
+            styles.replace_range(value_start..value_end, "Theme.AppCompat.NoActionBar");
+            std::fs::write(&styles_path, &styles)
+                .map_err(|e| format!("Could not update Android AppCompat theme {}: {e}", styles_path.display()))?;
+        }
+    } else {
+        styles.insert_str(open_end, " parent=\"Theme.AppCompat.NoActionBar\"");
+        std::fs::write(&styles_path, &styles)
+            .map_err(|e| format!("Could not add Android AppCompat theme parent {}: {e}", styles_path.display()))?;
+    }
+
+    let mut gradle = std::fs::read_to_string(&gradle_path)
+        .map_err(|e| format!("Could not read Android app Gradle file {}: {e}", gradle_path.display()))?;
+    if !gradle.contains("appcompat") {
+        let dependencies = "dependencies {";
+        let insert_at = gradle
+            .find(dependencies)
+            .map(|offset| offset + dependencies.len())
+            .ok_or_else(|| format!("Android AppCompat dependency is missing and no dependencies block exists in {}", gradle_path.display()))?;
+        gradle.insert_str(
+            insert_at,
+            "\n    implementation(\"androidx.appcompat:appcompat:1.7.1\")",
+        );
+        std::fs::write(&gradle_path, &gradle)
+            .map_err(|e| format!("Could not add AndroidX AppCompat dependency {}: {e}", gradle_path.display()))?;
+    }
+
+    let manifest = std::fs::read_to_string(&manifest_path)
+        .map_err(|e| format!("Could not read Android manifest {}: {e}", manifest_path.display()))?;
+    if !manifest.contains("@style/VoodooTheme") {
+        return Err(format!(
+            "Android manifest {} must apply @style/VoodooTheme to the application",
+            manifest_path.display()
+        ));
+    }
+
+    Ok(())
+}
+
 fn cmake_version_from_dir(path: &Path) -> (u32, u32, u32) {
     let version = path.file_name().and_then(|name| name.to_str()).unwrap_or("");
     let mut parts = version.split('.').map(|part| {
@@ -1110,6 +1172,13 @@ fn run_platform_package_build(
             if !gradle_root.is_absolute() || !gradle_root.join("app").is_dir() {
                 return "Android Gradle project path is invalid (expected an absolute path containing app/).".into();
             }
+            if let Err(error) = ensure_android_appcompat_theme(&gradle_root) {
+                return format!("Android AppCompat theme setup failed: {error}");
+            }
+            eprintln!(
+                "Android AppCompat theme verified in {}",
+                gradle_root.join("app/src/main/res/values/styles.xml").display()
+            );
             if options.android_signing
                 && (config.android_keystore_path.trim().is_empty()
                     || !Path::new(config.android_keystore_path.trim()).is_file()
