@@ -59,4 +59,8 @@ dependencies {
     // GameActivity exposes AndroidX Core window-insets interfaces in its
     // public API; declare Core directly so javac can resolve those types.
     implementation("androidx.core:core:1.16.0")
+
+    // GameActivity derives from AppCompatActivity, but games-activity does not
+    // declare AppCompat as a transitive dependency. Supply it explicitly.
+    implementation("androidx.appcompat:appcompat:1.7.1")
 }
