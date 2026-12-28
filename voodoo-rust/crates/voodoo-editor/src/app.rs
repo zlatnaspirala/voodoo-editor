@@ -782,7 +782,9 @@ fn ensure_android_appcompat_theme(gradle_root: &Path) -> Result<(), String> {
     if !manifest.contains("android.hardware.camera") {
         manifest = manifest.replacen(
             "    <application",
-            "    <uses-feature android:name=\"android.hardware.camera\" android:required=\"false\" />\\n\\n    <application",
+            "    <uses-feature android:name=\"android.hardware.camera\" android:required=\"false\" />
+
+    <application",
             1,
         );
     }
