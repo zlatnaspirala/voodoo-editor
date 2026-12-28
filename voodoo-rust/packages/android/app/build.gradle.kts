@@ -18,9 +18,18 @@ android {
         targetSdk = voodooTargetSdk
         versionCode = 1
         versionName = "0.4.0"
+        manifestPlaceholders["usesCleartextTraffic"] = "false"
 
         // Do not pin ABI filters here. cargo-ndk determines which native
         // libraries are present, and Gradle packages the available ABIs.
+    }
+
+    buildTypes {
+        getByName("debug") {
+            // Allow local ws:// signaling during development. Release builds
+            // remain cleartext-disabled by default.
+            manifestPlaceholders["usesCleartextTraffic"] = "true"
+        }
     }
 
     sourceSets {
