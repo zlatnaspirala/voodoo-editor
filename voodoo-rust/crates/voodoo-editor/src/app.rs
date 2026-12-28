@@ -691,6 +691,32 @@ fn run_platform_package_build(
             if !options.android_arm64 && !options.android_armv7 && !options.android_x86_64 {
                 return "Select at least one Android ABI".into();
             }
+            if options.use_jolt {
+                let jolt_root = match config.validate_jolt() {
+                    Ok(path) => path,
+                    Err(error) => return format!("Jolt path validation failed: {error}"),
+                };
+                let android_jolt_root = jolt_root.join("Build").join("Voodoo").join("Android");
+                let mut required_abis = Vec::new();
+                if options.android_arm64 {
+                    required_abis.push("arm64-v8a");
+                }
+                if options.android_armv7 {
+                    required_abis.push("armeabi-v7a");
+                }
+                if target == PackageTarget::AndroidTv && options.android_x86_64 {
+                    required_abis.push("x86_64");
+                }
+                for abi in required_abis {
+                    let archive = android_jolt_root.join(abi).join("libJolt.a");
+                    if !archive.is_file() {
+                        return format!(
+                            "Android Jolt library missing for ABI '{abi}': {}. Build Jolt with the Android NDK for this ABI before packaging.",
+                            archive.display()
+                        );
+                    }
+                }
+            }
             command.env("ANDROID_NDK_HOME", &ndk);
             command.env("ANDROID_NDK_ROOT", &ndk);
             command.env("NDK_HOME", &ndk);
