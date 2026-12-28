@@ -23,7 +23,7 @@ glue: `android-activity` supplies the Rust-compatible native glue.
 3. Open this directory in Android Studio and allow Gradle sync, or run the checked-in Gradle wrapper:
 
    ```powershell
-   .\\gradlew.bat assembleDebug
+   .\gradlew.bat assembleDebug
    ```
 
 4. Install the generated APK:
