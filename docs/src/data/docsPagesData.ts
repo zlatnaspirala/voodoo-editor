@@ -293,11 +293,11 @@ if [[ "$MODE" == "--all" ]]; then
   if [[ ! -d "$HOME/JoltPhysics" ]]; then
     git clone https://github.com/jrouwe/JoltPhysics.git "$HOME/JoltPhysics"
   fi
-  cmake -S "$HOME/JoltPhysics/Build" -B "$HOME/JoltPhysics/Build/Windows" \\
+  cmake -S "$HOME/JoltPhysics/Build" -B "$HOME/JoltPhysics/Build/out" \\
     -DCMAKE_BUILD_TYPE=Release \\
     -DCROSS_PLATFORM_DETERMINISTIC=ON \\
     -DENABLE_ALL_WARNINGS=OFF
-  cmake --build "$HOME/JoltPhysics/Build/Windows" -j
+  cmake --build "$HOME/JoltPhysics/Build/out" -j
 
   echo "Export in your shell profile:"
   echo "  export JOLT_PHYSICS_DIR=\\"$HOME/JoltPhysics\\""
