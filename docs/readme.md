@@ -224,24 +224,50 @@ native integration tests for direct-room packet relay and matchmaking assignment
 
 ## Enabling Full Jolt Physics C++ (`voodoo-physics/jolt-cpp`)
 
-1. Build JoltPhysics static library with `JPH_CROSS_PLATFORM_DETERMINISTIC`:
-   ```bash
-   git clone https://github.com/jrouwe/JoltPhysics.git
-   cmake -S JoltPhysics/Build -B JoltPhysics/Build/Windows \
-     -DCMAKE_BUILD_TYPE=Release \
-     -DCROSS_PLATFORM_DETERMINISTIC=ON \
-     -DENABLE_ALL_WARNINGS=OFF
-   cmake --build JoltPhysics/Build/Windows -j
-   ```
-   _(For Emscripten web builds, configure CMake with `emcmake cmake ...` so `libJolt.a` targets `wasm32`.)_
-2. Point `JOLT_PHYSICS_DIR` to `JoltPhysics` and pass `--features voodoo-physics/jolt-cpp`:
-   ```bash
-   export JOLT_PHYSICS_DIR=/absolute/path/to/JoltPhysics
-   cargo run -p voodoo-editor --release --features voodoo-physics/jolt-cpp
-   ```
+### Windows — tested safe Release configuration
+
+Use this configuration for the Windows Jolt library. These options keep the
+Jolt version-feature flags aligned with the Voodoo C++ bridge. The bridge
+validates the headers and linked library with `JPH::VerifyJoltVersionID()`;
+a mismatch prevents physics-world creation.
+
+```powershell
+$JOLT = "C:\path\to\JoltPhysics"
+
+cmake -S "$JOLT\Build" -B "$JOLT\Build\Windows" `
+  -DCMAKE_BUILD_TYPE=Release `
+  -DCROSS_PLATFORM_DETERMINISTIC=ON `
+  -DENABLE_ALL_WARNINGS=OFF `
+  -DFLOATING_POINT_EXCEPTIONS_ENABLED=OFF `
+  -DDEBUG_RENDERER_IN_DEBUG_AND_RELEASE=OFF `
+  -DDEBUG_RENDERER_IN_DISTRIBUTION=OFF `
+  -DPROFILER_IN_DEBUG_AND_RELEASE=OFF `
+  -DPROFILER_IN_DISTRIBUTION=OFF `
+  -DENABLE_OBJECT_STREAM=OFF
+
+cmake --build "$JOLT\Build\Windows" --config Release --target Jolt --parallel
+```
+
+Then set `JOLT_PHYSICS_DIR` to the Jolt source root and build Voodoo from
+the `voodoo-rust/` workspace:
+
+```powershell
+$env:JOLT_PHYSICS_DIR = $JOLT
+cargo run -p voodoo-editor --release --features voodoo-physics/jolt-cpp
+```
+
+Do not use the shorter generic CMake example for Windows: it leaves Jolt's
+Release feature options at their defaults and can produce a version-ID
+mismatch with the bridge. Keep the headers and `Jolt.lib` from the same
+Jolt checkout and configuration.
+
+Linux/macOS and Emscripten use separate platform-specific Jolt builds.
+Emscripten needs a WebAssembly `libJolt.a`; it cannot use the Windows
+`Jolt.lib`. See
+[`voodoo-rust/how-to-build-engine.md`](../voodoo-rust/how-to-build-engine.md)
+for the complete native and WebAssembly procedures.
 
 ---
-
 ## Porting to Android (Vulkan) — Built-in
 
 `voodoo-editor` includes native Android support via `crates/voodoo-editor/src/platform/android.rs` (`android_main` using `winit` `android-game-activity`), `cdylib` output, and mobile touch-to-`egui` + two-finger camera orbit handling:
