@@ -7,6 +7,7 @@ setlocal enabledelayedexpansion
 ::   install_all.bat             -> Interactive prompt (Full vs Core Desktop)
 ::   install_all.bat --all       -> Unattended install (Core + WebAssembly + Jolt C++)
 ::   install_all.bat --minimal   -> Core Windows native build tools + Rust only
+::   install_all.bat --jolt      -> JoltPhysics only (Git, CMake, MSVC, Jolt)
 :: ============================================================================
 
 title Voodoo Rust - Automatic Environment Installer
@@ -19,15 +20,19 @@ echo.
 set "MODE=ASK"
 if /I "%~1"=="--all" set "MODE=ALL"
 if /I "%~1"=="--minimal" set "MODE=MINIMAL"
+if /I "%~1"=="--jolt" set "MODE=JOLT"
 
 if "%MODE%"=="ASK" (
     echo Select installation profile:
     echo   [1] Full Stack (Git, Rust, VS C++ Build Tools, CMake, Python, Emscripten, JoltPhysics)
     echo   [2] Core Desktop Only (Git, Rust 1.85+, VS C++ Build Tools, CMake)
+    echo   [3] JoltPhysics Only (Git, CMake, VS C++ Build Tools, JoltPhysics)
     echo.
-    set /p "CHOICE=Enter 1 or 2 [default 1]: "
+    set /p "CHOICE=Enter 1, 2 or 3 [default 1]: "
     if "!CHOICE!"=="2" (
         set "MODE=MINIMAL"
+    ) else if "!CHOICE!"=="3" (
+        set "MODE=JOLT"
     ) else (
         set "MODE=ALL"
     )
@@ -58,6 +63,8 @@ if errorlevel 1 (
     echo   OK: CMake already installed.
 )
 
+if /I "%MODE%"=="JOLT" goto :SKIP_PYTHON
+
 where python >nul 2>&1
 if errorlevel 1 (
     echo Installing Python 3.12 via winget...
@@ -66,6 +73,7 @@ if errorlevel 1 (
     echo   OK: Python already installed.
 )
 
+:SKIP_PYTHON
 echo [3/6] Checking Visual Studio Build Tools 2022 (MSVC C++ Workload)...
 if not exist "%ProgramFiles(x86)%\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat" (
     if not exist "%ProgramFiles%\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat" (
@@ -77,6 +85,8 @@ if not exist "%ProgramFiles(x86)%\Microsoft Visual Studio\2022\BuildTools\VC\Aux
 ) else (
     echo   OK: Visual Studio 2022 Build Tools detected.
 )
+
+if /I "%MODE%"=="JOLT" goto :JOLT_SETUP
 
 echo [4/6] Checking Rustup & Rust Toolchain (Edition 2024 / 1.85+)...
 where rustup >nul 2>&1
@@ -133,6 +143,7 @@ if errorlevel 1 (
 )
 popd
 
+:JOLT_SETUP
 echo [6/6] Bonus: Cloning & Building JoltPhysics C++ (JOLT_PHYSICS_DIR)...
 if defined JOLT_PHYSICS_DIR (
     set "JOLT_DIR=%JOLT_PHYSICS_DIR%"
@@ -165,6 +176,12 @@ setx JOLT_PHYSICS_DIR "%JOLT_DIR%" >nul
 echo.
 echo ============================================================================
 echo   Voodoo Rust setup finished!
+if /I "%MODE%"=="JOLT" (
+    echo   JoltPhysics setup complete.
+    echo   JOLT_PHYSICS_DIR has been saved. Open a NEW terminal to load it.
+    echo   Jolt library: %JOLT_BUILD_DIR%
+    goto :END
+)
 echo   Open a NEW terminal so EMSDK and JOLT_PHYSICS_DIR variables load.
 echo   For Web builds run: scripts\build_web.bat
 echo   Launch editor:
@@ -173,4 +190,5 @@ echo   Or with full Jolt C++ physics:
 echo     cargo run -p voodoo-editor --release --features voodoo-physics/jolt-cpp
 echo ============================================================================
 echo.
+:END
 endlocal
