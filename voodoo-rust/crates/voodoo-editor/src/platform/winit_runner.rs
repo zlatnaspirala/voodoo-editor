@@ -25,6 +25,7 @@ pub struct WinitAppRunner {
     cursor_initialized: bool,
     orbit_dragging: bool,
     active_touch_id: Option<u64>,
+    is_suspended: bool,
     egui_modifiers: egui::Modifiers,
 }
 
@@ -55,6 +56,7 @@ impl WinitAppRunner {
             cursor_initialized: false,
             orbit_dragging: false,
             active_touch_id: None,
+            is_suspended: false,
             egui_modifiers: egui::Modifiers::default(),
         }
     }
@@ -213,7 +215,19 @@ fn write_clipboard_text(_text: &str) -> bool {
 
 impl ApplicationHandler for WinitAppRunner {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        if self.window.is_some() {
+        self.is_suspended = false;
+        if let (Some(window), Some(rhi), Some(app)) =
+            (self.window.as_ref(), self.rhi.as_mut(), self.app.as_mut())
+        {
+            // Reconfigure the existing surface after Android returns from the
+            // background, while preserving the editor document and GPU state.
+            let size = window.inner_size();
+            if size.width > 0 && size.height > 0 {
+                rhi.resize_surface(size.width, size.height);
+                app.renderer.resize(rhi, size.width, size.height);
+            }
+            self.last_frame = Instant::now();
+            window.request_redraw();
             return;
         }
         let fullscreen = desktop_start_fullscreen();
@@ -243,7 +257,15 @@ impl ApplicationHandler for WinitAppRunner {
         self.last_frame = Instant::now();
     }
 
-    fn suspended(&mut self, _event_loop: &ActiveEventLoop) {}
+    fn suspended(&mut self, _event_loop: &ActiveEventLoop) {
+        // Keep the editor and renderer alive so unsaved work survives an
+        // Android app switch, but stop frame submission and clear transient input.
+        self.is_suspended = true;
+        self.events.clear();
+        self.active_touch_id = None;
+        self.orbit_dragging = false;
+        self.cursor_initialized = false;
+    }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         match event {
@@ -432,6 +454,9 @@ impl ApplicationHandler for WinitAppRunner {
                 }
             }
             WindowEvent::RedrawRequested => {
+                if self.is_suspended {
+                    return;
+                }
                 let now = Instant::now();
                 let dt = (now - self.last_frame).as_secs_f32().clamp(0.001, 0.1);
                 self.last_frame = now;
