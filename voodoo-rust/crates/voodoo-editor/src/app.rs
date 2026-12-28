@@ -222,6 +222,150 @@ enum PackageTarget {
     RaspberryPi,
 }
 
+#[derive(Debug, Clone)]
+struct AdbDevice {
+    serial: String,
+    state: String,
+    model: Option<String>,
+}
+
+enum AdbTaskResult {
+    Devices(Result<Vec<AdbDevice>, String>),
+    Deploy(Result<String, String>),
+}
+
+
+fn android_adb_path(config: &PackageConfig) -> Result<PathBuf, String> {
+    let sdk = config.validate_android_sdk()?;
+    let executable = if cfg!(windows) { "adb.exe" } else { "adb" };
+    let adb = sdk.join("platform-tools").join(executable);
+    if !adb.is_file() {
+        return Err(format!("Android platform-tools adb executable not found: {}", adb.display()));
+    }
+    Ok(adb)
+}
+
+fn scan_android_devices(config: &PackageConfig) -> Result<Vec<AdbDevice>, String> {
+    let adb = android_adb_path(config)?;
+    let output = Command::new(&adb)
+        .arg("devices")
+        .arg("-l")
+        .output()
+        .map_err(|error| format!("Could not start adb ({}): {error}", adb.display()))?;
+    if !output.status.success() {
+        return Err(format!(
+            "adb devices failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let devices = stdout
+        .lines()
+        .skip(1)
+        .filter_map(|line| {
+            let mut fields = line.split_whitespace();
+            let serial = fields.next()?.to_owned();
+            let state = fields.next()?.to_owned();
+            if serial.is_empty() {
+                return None;
+            }
+            let model = fields
+                .filter_map(|field| field.strip_prefix("model:"))
+                .next()
+                .map(|value| value.replace('_', " "));
+            Some(AdbDevice { serial, state, model })
+        })
+        .collect();
+    Ok(devices)
+}
+
+fn android_apk_package_name(sdk: &Path, apk: &Path) -> Option<String> {
+    let tools_dir = sdk.join("build-tools");
+    let mut versions: Vec<PathBuf> = std::fs::read_dir(tools_dir)
+        .ok()?
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| path.is_dir())
+        .collect();
+    versions.sort();
+    versions.reverse();
+
+    let aapt_name = if cfg!(windows) { "aapt.exe" } else { "aapt" };
+    for version in versions {
+        let aapt = version.join(aapt_name);
+        if !aapt.is_file() {
+            continue;
+        }
+        let output = Command::new(aapt).arg("dump").arg("badging").arg(apk).output().ok()?;
+        if !output.status.success() {
+            continue;
+        }
+        let text = String::from_utf8_lossy(&output.stdout);
+        if let Some(package) = text.lines().find_map(|line| {
+            let rest = line.strip_prefix("package: name='")?;
+            rest.split('\'').next()
+        }) {
+            return Some(package.to_owned());
+        }
+    }
+    None
+}
+
+fn deploy_android_apk(
+    config: &PackageConfig,
+    output_dir: &str,
+    serial: &str,
+) -> Result<String, String> {
+    let adb = android_adb_path(config)?;
+    let output_path = PathBuf::from(output_dir.trim());
+    let output_path = if output_path.is_absolute() {
+        output_path
+    } else {
+        package_workspace_root().join(output_path)
+    };
+    let apk = output_path.join("voodoo-debug.apk");
+    if !apk.is_file() {
+        return Err(format!("Android debug APK is missing: {}", apk.display()));
+    }
+
+    let install = Command::new(&adb)
+        .arg("-s")
+        .arg(serial)
+        .arg("install")
+        .arg("-r")
+        .arg(&apk)
+        .output()
+        .map_err(|error| format!("Could not start adb install: {error}"))?;
+    if !install.status.success() {
+        return Err(format!(
+            "APK installation failed on {serial}: {}{}",
+            String::from_utf8_lossy(&install.stdout).trim(),
+            String::from_utf8_lossy(&install.stderr).trim()
+        ));
+    }
+
+    let package_name = android_apk_package_name(
+        &PathBuf::from(config.android_sdk_path.trim()),
+        &apk,
+    )
+    .unwrap_or_else(|| "com.voodoo.rust.editor".to_owned());
+    let launch = Command::new(&adb)
+        .arg("-s")
+        .arg(serial)
+        .args(["shell", "monkey", "-p", &package_name, "1"])
+        .output()
+        .map_err(|error| format!("APK installed, but app launch command failed: {error}"))?;
+    if launch.status.success() {
+        Ok(format!("Installed and launched {package_name} on {serial}."))
+    } else {
+        Ok(format!(
+            "APK installed on {serial}, but automatic launch failed: {}",
+            String::from_utf8_lossy(&launch.stderr).trim()
+        ))
+    }
+}
+
 fn package_command_available(cmd: &str) -> bool {
     Command::new(cmd)
         .arg("--version")
@@ -3855,6 +3999,11 @@ pub struct VoodooEditorApp {
     package_build_target: Option<PackageTarget>,
     package_build_rx: Option<Receiver<String>>,
     pending_package_build: Option<PackageTarget>,
+    adb_devices: Vec<AdbDevice>,
+    adb_selected_device: String,
+    adb_status: String,
+    adb_task_running: bool,
+    adb_task_rx: Option<Receiver<AdbTaskResult>>,
     entity_clipboard: Option<SavedEntity>,
     entity_clipboard_paste_count: u32,
     undo_stack: Vec<SavedProjectFile>,
@@ -4446,6 +4595,72 @@ impl VoodooEditorApp {
         }
     }
 
+    fn start_adb_device_scan(&mut self) {
+        if self.adb_task_running {
+            return;
+        }
+        let config = self.package_config.clone();
+        let (tx, rx) = mpsc::channel();
+        self.adb_task_running = true;
+        self.adb_status = "Checking USB-connected Android devices…".into();
+        self.adb_task_rx = Some(rx);
+        std::thread::spawn(move || {
+            let _ = tx.send(AdbTaskResult::Devices(scan_android_devices(&config)));
+        });
+    }
+
+    fn start_android_apk_deploy(&mut self) {
+        if self.adb_task_running || self.adb_selected_device.is_empty() {
+            return;
+        }
+        let config = self.package_config.clone();
+        let output_dir = self.package_android_output.clone();
+        let serial = self.adb_selected_device.clone();
+        let (tx, rx) = mpsc::channel();
+        self.adb_task_running = true;
+        self.adb_status = format!("Installing APK on {serial}…");
+        self.adb_task_rx = Some(rx);
+        std::thread::spawn(move || {
+            let result = deploy_android_apk(&config, &output_dir, &serial);
+            let _ = tx.send(AdbTaskResult::Deploy(result));
+        });
+    }
+
+    fn poll_adb_task(&mut self) {
+        let result = self.adb_task_rx.as_ref().and_then(|rx| rx.try_recv().ok());
+        if let Some(result) = result {
+            self.adb_task_running = false;
+            self.adb_task_rx = None;
+            match result {
+                AdbTaskResult::Devices(Ok(devices)) => {
+                    if !devices.iter().any(|device| device.serial == self.adb_selected_device && device.state == "device") {
+                        self.adb_selected_device.clear();
+                    }
+                    if self.adb_selected_device.is_empty() {
+                        self.adb_selected_device = devices
+                            .iter()
+                            .find(|device| device.state == "device")
+                            .map(|device| device.serial.clone())
+                            .unwrap_or_default();
+                    }
+                    let authorized = devices.iter().filter(|device| device.state == "device").count();
+                    self.adb_status = if devices.is_empty() {
+                        "No devices found. Check USB debugging and the USB cable.".into()
+                    } else {
+                        format!("Found {} device(s), {authorized} authorized and ready.", devices.len())
+                    };
+                    self.adb_devices = devices;
+                }
+                AdbTaskResult::Devices(Err(error)) | AdbTaskResult::Deploy(Err(error)) => {
+                    self.adb_status = error;
+                }
+                AdbTaskResult::Deploy(Ok(message)) => {
+                    self.adb_status = message;
+                }
+            }
+        }
+    }
+
     /// Launch the newest packaged Windows runtime as a second local multiplayer client.
     /// Missing packages/windows executables are intentionally a silent no-op.
     fn run_standalone_client(&mut self) {
@@ -4821,6 +5036,11 @@ impl VoodooEditorApp {
             package_build_target: None,
             package_build_rx: None,
             pending_package_build: None,
+            adb_devices: Vec::new(),
+            adb_selected_device: String::new(),
+            adb_status: "Connect an Android device with USB debugging enabled, then check devices.".into(),
+            adb_task_running: false,
+            adb_task_rx: None,
             entity_clipboard: None,
             entity_clipboard_paste_count: 0,
             undo_stack: Vec::new(),
@@ -5143,6 +5363,7 @@ impl VoodooEditorApp {
         self.poll_video_frame(rhi);
         self.scene.time_sec += dt.max(0.0);
         self.poll_platform_package_build();
+        self.poll_adb_task();
         self.poll_dedicated_server();
         if let Some(mut hook) = self.tick_hook.take() {
             hook(self, dt);
@@ -7552,6 +7773,67 @@ impl VoodooEditorApp {
                                         .selectable(true),
                                     );
                                 });
+                        }
+                        if target == PackageTarget::Android
+                            && self.package_status.starts_with("Android debug APK ready:")
+                        {
+                            ui.separator();
+                            ui.heading("USB Device Deployment");
+                            ui.horizontal(|ui| {
+                                if ui.add_enabled(!self.adb_task_running, egui::Button::new("Check devices")).clicked() {
+                                    self.start_adb_device_scan();
+                                }
+                                if self.adb_task_running {
+                                    ui.spinner();
+                                }
+                            });
+                            let authorized_devices: Vec<String> = self.adb_devices
+                                .iter()
+                                .filter(|device| device.state == "device")
+                                .map(|device| {
+                                    match &device.model {
+                                        Some(model) => format!("{} · {}", device.serial, model),
+                                        None => device.serial.clone(),
+                                    }
+                                })
+                                .collect();
+                            egui::ComboBox::from_id_salt("android_adb_device")
+                                .selected_text(if self.adb_selected_device.is_empty() {
+                                    "Select connected device".to_owned()
+                                } else {
+                                    self.adb_devices.iter()
+                                        .find(|device| device.serial == self.adb_selected_device)
+                                        .map(|device| match &device.model {
+                                            Some(model) => format!("{} · {}", device.serial, model),
+                                            None => device.serial.clone(),
+                                        })
+                                        .unwrap_or_else(|| self.adb_selected_device.clone())
+                                })
+                                .show_ui(ui, |ui| {
+                                    for device in self.adb_devices.iter().filter(|device| device.state == "device") {
+                                        let label = match &device.model {
+                                            Some(model) => format!("{} · {}", device.serial, model),
+                                            None => device.serial.clone(),
+                                        };
+                                        ui.selectable_value(&mut self.adb_selected_device, device.serial.clone(), label);
+                                    }
+                                    for device in self.adb_devices.iter().filter(|device| device.state != "device") {
+                                        ui.add_enabled(false, egui::Label::new(format!("{} · {}", device.serial, device.state)));
+                                    }
+                                });
+                            ui.add_enabled_ui(
+                                !self.adb_task_running && !self.adb_selected_device.is_empty(),
+                                |ui| {
+                                    if ui.button("Install & Launch on Device").clicked() {
+                                        self.start_android_apk_deploy();
+                                    }
+                                },
+                            );
+                            ui.label(egui::RichText::new(&self.adb_status).small());
+                            ui.small("Requires Android USB debugging. Accept the RSA authorization prompt on the device.");
+                            if !authorized_devices.is_empty() {
+                                ui.small(format!("Authorized: {}", authorized_devices.join(", ")));
+                            }
                         }
                         ui.separator();
                         let target_supported = match target {
