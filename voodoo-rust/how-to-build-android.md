@@ -12,3 +12,9 @@ cmake -S Build -B Build/Voodoo/Android/arm64-v8a -G Ninja -DCMAKE_TOOLCHAIN_FILE
 
 cmake --build Build/Voodoo/Android/arm64-v8a --config Release --target Jolt
 ```
+
+
+To log crash on device : 
+```bash
+adb logcat -b all -v threadtime > voodoo-android-crash.txt
+```
