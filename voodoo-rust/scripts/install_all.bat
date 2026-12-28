@@ -240,6 +240,19 @@ goto :EMSDK_SETUP
 echo.
 echo ============================================================================
 echo   Voodoo Rust setup finished!
+if /I "%MODE%"=="CMAKE" (
+    echo   CMake setup complete.
+    goto :END
+)
+if /I "%MODE%"=="PYTHON" (
+    echo   Python setup complete.
+    goto :END
+)
+if /I "%MODE%"=="EMSCRIPTEN" (
+    echo   Emscripten SDK setup complete.
+    echo   Open a NEW terminal so EMSDK environment variables load.
+    goto :END
+)
 if /I "%MODE%"=="JOLT" (
     echo   JoltPhysics setup complete.
     echo   JOLT_PHYSICS_DIR has been saved. Open a NEW terminal to load it.
