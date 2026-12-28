@@ -7774,9 +7774,16 @@ impl VoodooEditorApp {
                                     );
                                 });
                         }
-                        if target == PackageTarget::Android
-                            && self.package_status.starts_with("Android debug APK ready:")
-                        {
+                        let android_apk_path = {
+                            let output_dir = PathBuf::from(self.package_android_output.trim());
+                            let output_dir = if output_dir.is_absolute() {
+                                output_dir
+                            } else {
+                                package_workspace_root().join(output_dir)
+                            };
+                            output_dir.join("voodoo-debug.apk")
+                        };
+                        if target == PackageTarget::Android && android_apk_path.is_file() {
                             ui.separator();
                             ui.heading("USB Device Deployment");
                             ui.horizontal(|ui| {
