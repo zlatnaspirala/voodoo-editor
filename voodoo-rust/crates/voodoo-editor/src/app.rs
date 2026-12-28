@@ -7038,12 +7038,12 @@ impl VoodooEditorApp {
                                 Err(e) => { ui.colored_label(egui::Color32::YELLOW, e); }
                             }
                             ui.separator();
-                            ui.label("Android Gradle project (optional; needed for signed AAB)");
+                            ui.label("Android Gradle project (auto-detected packages/android)");
                             ui.add(egui::TextEdit::singleline(&mut self.package_config.android_gradle_project)
                                 .desired_width(f32::INFINITY));
                             let gradle_path = Path::new(self.package_config.android_gradle_project.trim());
                             if self.package_config.android_gradle_project.trim().is_empty() {
-                                ui.colored_label(egui::Color32::GRAY, "Not configured — Android native .so builds remain available");
+                                ui.colored_label(egui::Color32::GRAY, "Not configured — default is packages/android");
                             } else if gradle_path.is_absolute() && gradle_path.join("app").is_dir() {
                                 ui.colored_label(egui::Color32::LIGHT_GREEN, "Android Gradle app folder found");
                             } else {
@@ -7350,7 +7350,7 @@ impl VoodooEditorApp {
                                 ui.label(if target == PackageTarget::AndroidTv {
                                     "Android TV native libraries · cargo-ndk"
                                 } else {
-                                    "Android native libraries · cargo-ndk"
+                                    "Android APK · cargo-ndk + Gradle"
                                 });
                                 match self.package_config.validate_ndk() {
                                     Ok(_) => { ui.colored_label(egui::Color32::LIGHT_GREEN, "Android NDK ready"); }
@@ -7379,7 +7379,7 @@ impl VoodooEditorApp {
                                     });
                                     ui.small("Builds app:bundleRelease and signs the resulting .aab for Google Play.");
                                 } else {
-                                    ui.small("Builds Android .so libraries. Configure a Gradle project and enable signing for a Play Store .aab.");
+                                    ui.small("Builds a debug APK by default. Enable signing to create a Google Play AAB.");
                                 }
                             }
                             PackageTarget::Web | PackageTarget::WebEditor => {
