@@ -218,7 +218,7 @@ cmake -S JoltPhysics/Build -B JoltPhysics/Build/Windows -DCMAKE_BUILD_TYPE=Relea
 cmake --build JoltPhysics/Build/Windows -j
 
 > Check
-dir /s /b Build\out\*Jolt.lib
+dir /s /b Build\Windows\*Jolt.lib
 
 For old computers:
 
@@ -227,7 +227,7 @@ cargo clean -p voodoo-physics --release
 ```
 
 > powershell
-Remove-Item -Recurse -Force Build\out -ErrorAction SilentlyContinue
+Remove-Item -Recurse -Force Build\Windows -ErrorAction SilentlyContinue
 
 ```powershell
 cmake -S Build -B Build/Windows -G "Visual Studio 17 2022" -A x64 `
