@@ -323,44 +323,94 @@ fn package_workspace_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-/// Clear generated target caches without touching target/release, which may
-/// contain the currently running editor executable.
+/// Remove one known generated directory without following symlinks.
+fn clear_generated_directory(path: &Path, label: &str) -> Result<String, String> {
+    if !path.exists() {
+        return Ok(format!("{label} is already clear."));
+    }
+    let canonical_root = std::fs::canonicalize(package_workspace_root())
+        .map_err(|error| format!("Could not resolve workspace: {error}"))?;
+    let canonical_path = std::fs::canonicalize(path)
+        .map_err(|error| format!("Could not resolve {}: {error}", path.display()))?;
+    if !canonical_path.starts_with(&canonical_root) || canonical_path == canonical_root {
+        return Err(format!("Refusing to clear an unsafe path: {}", path.display()));
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Ok(exe) = std::fs::canonicalize(exe) {
+            if exe.starts_with(&canonical_path) {
+                return Err(format!("Cannot clear {label}: it contains the running Editor."));
+            }
+        }
+    }
+    let metadata = std::fs::symlink_metadata(path)
+        .map_err(|error| format!("Could not inspect {}: {error}", path.display()))?;
+    if metadata.file_type().is_symlink() {
+        std::fs::remove_file(path)
+            .map_err(|error| format!("Could not remove {}: {error}", path.display()))?;
+    } else if metadata.is_dir() {
+        std::fs::remove_dir_all(path)
+            .map_err(|error| format!("Could not clear {}: {error}", path.display()))?;
+    } else {
+        std::fs::remove_file(path)
+            .map_err(|error| format!("Could not remove {}: {error}", path.display()))?;
+    }
+    Ok(format!("{label} cleared."))
+}
+
+fn clear_package_output(folder: &str, label: &str) -> Result<String, String> {
+    clear_generated_directory(&package_workspace_root().join("packages").join(folder), label)
+}
+
+fn clear_target_subcache(folder: &str, label: &str) -> Result<String, String> {
+    // The isolated target directories are deliberately allow-listed by callers.
+    clear_generated_directory(&package_workspace_root().join("target").join(folder), label)
+}
+
+/// Clear generated target caches while protecting the running Editor's
+/// build directory on every host OS. Keep target/release intact.
 fn clear_target_cache() -> Result<String, String> {
     let target_root = package_workspace_root().join("target");
     if !target_root.exists() {
         return Ok("Target cache is already empty.".into());
     }
-
+    let canonical_target = std::fs::canonicalize(&target_root)
+        .map_err(|error| format!("Could not resolve target cache {}: {error}", target_root.display()))?;
+    let running_exe = std::env::current_exe().ok()
+        .and_then(|path| std::fs::canonicalize(path).ok());
+    let running_target_entry = running_exe.as_ref()
+        .filter(|exe| exe.starts_with(&canonical_target))
+        .and_then(|exe| exe.strip_prefix(&canonical_target).ok())
+        .and_then(|relative| relative.components().next())
+        .map(|component| component.as_os_str().to_owned());
     let mut removed = Vec::new();
+    let mut preserved = Vec::new();
     for entry in std::fs::read_dir(&target_root)
         .map_err(|error| format!("Could not read {}: {error}", target_root.display()))?
     {
         let entry = entry.map_err(|error| format!("Could not inspect target cache: {error}"))?;
         let path = entry.path();
-        // The editor runs from target/release on Windows. Never remove or
-        // modify this directory while the editor may be running.
-        if entry.file_name() == "release" {
+        let name = entry.file_name();
+        if name == "release" || running_target_entry.as_ref() == Some(&name) {
+            preserved.push(name.to_string_lossy().into_owned());
             continue;
         }
-
-        if path.is_dir() {
+        let file_type = entry.file_type()
+            .map_err(|error| format!("Could not inspect {}: {error}", path.display()))?;
+        if file_type.is_dir() {
             std::fs::remove_dir_all(&path)
                 .map_err(|error| format!("Could not clear {}: {error}", path.display()))?;
-        } else {
+        } else if file_type.is_file() || file_type.is_symlink() {
             std::fs::remove_file(&path)
                 .map_err(|error| format!("Could not clear {}: {error}", path.display()))?;
         }
-        removed.push(entry.file_name().to_string_lossy().into_owned());
+        removed.push(name.to_string_lossy().into_owned());
     }
-
-    if removed.is_empty() {
-        Ok("Target cache is already clear. The editor release directory was preserved.".into())
+    Ok(if removed.is_empty() {
+        format!("Target cache is already clear. Preserved: {}.", preserved.join(", "))
     } else {
-        Ok(format!(
-            "Target cache cleared: {}. The target/release editor build was preserved.",
-            removed.join(", ")
-        ))
-    }
+        format!("Target cache cleared: {}. Preserved: {}.",
+            removed.join(", "), if preserved.is_empty() { "nothing".to_owned() } else { preserved.join(", ") })
+    })
 }
 
 fn windows_package_file_stem(name: &str) -> String {
@@ -6038,13 +6088,44 @@ impl VoodooEditorApp {
                     });
 
                     ui.menu_button("Packages", |ui| {
-                        if ui.button("Clear cache").clicked() {
-                            self.package_status = match clear_target_cache() {
-                                Ok(message) => message,
-                                Err(error) => error,
-                            };
-                            ui.close_menu();
-                        }
+                        ui.menu_button("Clear build output", |ui| {
+                            for (folder, label) in [
+                                ("web", "HTML5 build output"),
+                                ("web-editor", "WebEditor build output"),
+                                ("windows", "Windows build output"),
+                                ("linux", "Linux build output"),
+                                ("macos", "macOS build output"),
+                                ("android", "Android build output"),
+                                ("android-tv", "Android TV build output"),
+                                ("steamdeck", "Steam Deck build output"),
+                                ("raspberry-pi", "Raspberry Pi build output"),
+                            ] {
+                                if ui.button(format!("Clear {label}")).clicked() {
+                                    self.package_status = clear_package_output(folder, label)
+                                        .unwrap_or_else(|error| error);
+                                    ui.close_menu();
+                                }
+                            }
+                        });
+                        ui.menu_button("Clear target cache", |ui| {
+                            for (folder, label) in [
+                                ("web-runtime", "HTML5 runtime target"),
+                                ("web-editor", "WebEditor target"),
+                                ("windows-package", "Windows package target"),
+                            ] {
+                                if ui.button(format!("Clear {label}")).clicked() {
+                                    self.package_status = clear_target_subcache(folder, label)
+                                        .unwrap_or_else(|error| error);
+                                    ui.close_menu();
+                                }
+                            }
+                            ui.separator();
+                            if ui.button("Clear all target cache…").clicked() {
+                                self.package_status = clear_target_cache()
+                                    .unwrap_or_else(|error| error);
+                                ui.close_menu();
+                            }
+                        });
                         if ui.button("Config…").clicked() {
                             self.show_package_config_popup = true;
                             ui.close_menu();
