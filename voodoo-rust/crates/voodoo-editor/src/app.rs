@@ -4334,7 +4334,7 @@ impl VoodooEditorApp {
             android_arm64: self.package_android_arm64,
             android_armv7: self.package_android_armv7,
             android_x86_64: self.package_android_x86_64,
-            android_signing: self.package_android_signing,
+            android_signing: self.package_android_signing && target == PackageTarget::Android,
             android_keystore_password: std::mem::take(&mut self.package_android_password),
         };
         if let Err(e) = package_path_status(&options.output_dir) {
@@ -7376,8 +7376,15 @@ impl VoodooEditorApp {
                                 });
                                 ui.checkbox(&mut self.package_use_jolt, "Compile with Jolt Physics (jolt-cpp)");
                                 ui.separator();
-                                ui.checkbox(&mut self.package_android_signing, "Create and sign Google Play AAB");
-                                if self.package_android_signing {
+                                if target == PackageTarget::Android {
+                                    ui.checkbox(&mut self.package_android_signing, "Create and sign Google Play AAB");
+                                } else {
+                                    ui.add_enabled(false, egui::Checkbox::new(
+                                        &mut self.package_android_signing,
+                                        "Google Play AAB (Android TV launcher not configured)",
+                                    ));
+                                }
+                                if target == PackageTarget::Android && self.package_android_signing {
                                     ui.label(format!("Gradle project: {}", self.package_config.android_gradle_project));
                                     ui.label(format!("Keystore: {}", self.package_config.android_keystore_path));
                                     ui.label(format!("Alias: {}", self.package_config.android_key_alias));
