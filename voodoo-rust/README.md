@@ -220,7 +220,19 @@ cmake --build JoltPhysics/Build/Windows -j
 > Check
 dir /s /b Build\Windows\*Jolt.lib
 
-For old computers:
+Autoinstaller use this version for old computers to make more machines supported.
+If you wanna experiment to push on edges you can rebuild jolt lib in any configuration setup.
+!In case of crash and rebuild use:
+
+```powershell
+cd F:\JoltPhysics
+Remove-Item -Recurse -Force .\Build\Windows -ErrorAction SilentlyContinue
+
+$env:JOLT_PHYSICS_DIR = "F:\htdocs\PRIVATE_SERVER\jolt\JoltPhysics"
+cargo clean -p voodoo-physics --release
+cargo build -p voodoo-editor --release --features voodoo-physics/jolt-cpp -vv 2>&1 |
+    Tee-Object jolt-build.log
+```
 
 ```bash
 cargo clean -p voodoo-physics --release

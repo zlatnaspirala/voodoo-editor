@@ -204,12 +204,21 @@ or activate EMSDK manually.
 
 From the JoltPhysics repository root:
 
-```bash
-cmake -S Build -B Build/Windows \
-  -DCMAKE_BUILD_TYPE=Release \
-  -DCROSS_PLATFORM_DETERMINISTIC=ON \
-  -DENABLE_ALL_WARNINGS=OFF
-cmake --build Build/Windows --config Release --parallel
+```powershell
+$JOLT = "F:\htdocs\PRIVATE_SERVER\jolt\JoltPhysics"
+
+cmake -S "$JOLT\Build" -B "$JOLT\Build\Windows" `
+  -DCMAKE_BUILD_TYPE=Release `
+  -DCROSS_PLATFORM_DETERMINISTIC=ON `
+  -DENABLE_ALL_WARNINGS=OFF `
+  -DFLOATING_POINT_EXCEPTIONS_ENABLED=OFF `
+  -DDEBUG_RENDERER_IN_DEBUG_AND_RELEASE=OFF `
+  -DDEBUG_RENDERER_IN_DISTRIBUTION=OFF `
+  -DPROFILER_IN_DEBUG_AND_RELEASE=OFF `
+  -DPROFILER_IN_DISTRIBUTION=OFF `
+  -DENABLE_OBJECT_STREAM=OFF
+
+cmake --build "$JOLT\Build\Windows" --config Release --target Jolt --parallel
 ```
 
 On Windows, the Editor's native build looks for `Build/Windows/**/Jolt.lib`.
