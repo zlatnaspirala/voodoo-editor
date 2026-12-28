@@ -532,8 +532,11 @@ fn build_android_jolt(
     abi: &str,
 ) -> Result<PathBuf, String> {
     let (cmake, ninja) = resolve_android_cmake_ninja(sdk_root)?;
+    // Keep Android Jolt artifacts separate from upstream's default Build/Android tree.
+    // The same path is consumed by voodoo-physics/build.rs when Cargo links each ABI.
     let build_dir = jolt_root
         .join("Build")
+        .join("Voodoo")
         .join("Android")
         .join(abi);
     let toolchain = ndk_root.join("build").join("cmake").join("android.toolchain.cmake");
@@ -545,7 +548,7 @@ fn build_android_jolt(
     configure
         .current_dir(jolt_root)
         .arg("-S")
-        .arg("Build")
+        .arg(jolt_root.join("Build"))
         .arg("-B")
         .arg(&build_dir)
         .arg("-G")
