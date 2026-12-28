@@ -7,6 +7,9 @@ setlocal enabledelayedexpansion
 ::   install_all.bat             -> Interactive prompt (Full vs Core Desktop)
 ::   install_all.bat --all       -> Unattended install (Core + WebAssembly + Jolt C++)
 ::   install_all.bat --minimal   -> Core Windows native build tools + Rust only
+::   install_all.bat --cmake     -> CMake only
+::   install_all.bat --python    -> Python only
+::   install_all.bat --emscripten -> Emscripten SDK only (Git + Python prerequisites)
 ::   install_all.bat --jolt      -> JoltPhysics only (Git, CMake, MSVC, Jolt)
 :: ============================================================================
 
@@ -20,18 +23,30 @@ echo.
 set "MODE=ASK"
 if /I "%~1"=="--all" set "MODE=ALL"
 if /I "%~1"=="--minimal" set "MODE=MINIMAL"
+if /I "%~1"=="--cmake" set "MODE=CMAKE"
+if /I "%~1"=="--python" set "MODE=PYTHON"
+if /I "%~1"=="--emscripten" set "MODE=EMSCRIPTEN"
 if /I "%~1"=="--jolt" set "MODE=JOLT"
 
 if "%MODE%"=="ASK" (
     echo Select installation profile:
     echo   [1] Full Stack (Git, Rust, VS C++ Build Tools, CMake, Python, Emscripten, JoltPhysics)
     echo   [2] Core Desktop Only (Git, Rust 1.85+, VS C++ Build Tools, CMake)
-    echo   [3] JoltPhysics Only (Git, CMake, VS C++ Build Tools, JoltPhysics)
+    echo   [3] CMake Only
+    echo   [4] Python Only
+    echo   [5] Emscripten Only (Git + Python prerequisites)
+    echo   [6] JoltPhysics Only (Git, CMake, VS C++ Build Tools, JoltPhysics)
     echo.
-    set /p "CHOICE=Enter 1, 2 or 3 [default 1]: "
+    set /p "CHOICE=Enter 1-6 [default 1]: "
     if "!CHOICE!"=="2" (
         set "MODE=MINIMAL"
     ) else if "!CHOICE!"=="3" (
+        set "MODE=CMAKE"
+    ) else if "!CHOICE!"=="4" (
+        set "MODE=PYTHON"
+    ) else if "!CHOICE!"=="5" (
+        set "MODE=EMSCRIPTEN"
+    ) else if "!CHOICE!"=="6" (
         set "MODE=JOLT"
     ) else (
         set "MODE=ALL"
@@ -44,6 +59,10 @@ if errorlevel 1 (
     echo Please install "App Installer" from the Microsoft Store and re-run this script.
     exit /b 1
 )
+
+if /I "%MODE%"=="CMAKE" goto :ONLY_CMAKE
+if /I "%MODE%"=="PYTHON" goto :ONLY_PYTHON
+if /I "%MODE%"=="EMSCRIPTEN" goto :ONLY_EMSCRIPTEN
 
 echo [1/6] Checking Git...
 where git >nul 2>&1
@@ -102,6 +121,7 @@ call rustup target add aarch64-linux-android
 
 if /I "%MODE%"=="MINIMAL" goto :DONE
 
+:EMSDK_SETUP
 echo [5/6] Bonus: Setting up Emscripten SDK (emsdk 4.0+ for WebGPU / WebGL2)...
 set "EMSDK_DIR=%USERPROFILE%\emsdk"
 if not exist "%EMSDK_DIR%\emsdk.bat" (
@@ -142,6 +162,7 @@ if errorlevel 1 (
     exit /b 1
 )
 popd
+if /I "%MODE%"=="EMSCRIPTEN" goto :DONE
 
 :JOLT_SETUP
 echo [6/6] Bonus: Cloning & Building JoltPhysics C++ (JOLT_PHYSICS_DIR)...
@@ -171,6 +192,49 @@ if not exist "%JOLT_BUILD_DIR%\Release\Jolt.lib" if not exist "%JOLT_BUILD_DIR%\
     exit /b 1
 )
 setx JOLT_PHYSICS_DIR "%JOLT_DIR%" >nul
+
+:ONLY_CMAKE
+echo [CMake] Checking CMake...
+where cmake >nul 2>&1
+if errorlevel 1 (
+    echo Installing CMake via winget...
+    winget install --id Kitware.CMake -e --source winget --accept-package-agreements --accept-source-agreements
+    if errorlevel 1 exit /b 1
+) else (
+    echo   OK: CMake already installed.
+)
+goto :DONE
+
+:ONLY_PYTHON
+echo [Python] Checking Python 3...
+where python >nul 2>&1
+if errorlevel 1 (
+    echo Installing Python 3.12 via winget...
+    winget install --id Python.Python.3.12 -e --source winget --accept-package-agreements --accept-source-agreements
+    if errorlevel 1 exit /b 1
+) else (
+    echo   OK: Python already installed.
+)
+goto :DONE
+
+:ONLY_EMSCRIPTEN
+echo [Emscripten] Checking Git prerequisite...
+where git >nul 2>&1
+if errorlevel 1 (
+    winget install --id Git.Git -e --source winget --accept-package-agreements --accept-source-agreements
+    if errorlevel 1 exit /b 1
+) else (
+    echo   OK: Git already installed.
+)
+echo [Emscripten] Checking Python prerequisite...
+where python >nul 2>&1
+if errorlevel 1 (
+    winget install --id Python.Python.3.12 -e --source winget --accept-package-agreements --accept-source-agreements
+    if errorlevel 1 exit /b 1
+) else (
+    echo   OK: Python already installed.
+)
+goto :EMSDK_SETUP
 
 :DONE
 echo.
