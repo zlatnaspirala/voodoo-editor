@@ -7378,6 +7378,8 @@ impl VoodooEditorApp {
                                             .desired_width(190.0));
                                     });
                                     ui.small("Builds app:bundleRelease and signs the resulting .aab for Google Play.");
+                                } else if target == PackageTarget::AndroidTv {
+                                    ui.small("Builds Android TV native libraries only; the TV launcher package is a separate step.");
                                 } else {
                                     ui.small("Builds a debug APK by default. Enable signing to create a Google Play AAB.");
                                 }
