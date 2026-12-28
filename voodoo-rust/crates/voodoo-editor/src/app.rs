@@ -87,10 +87,18 @@ impl Default for PackageConfig {
 impl PackageConfig {
     fn load() -> Self {
         let path = package_workspace_root().join("voodoo.package.config.json");
-        std::fs::read_to_string(path)
+        let mut config = std::fs::read_to_string(path)
             .ok()
             .and_then(|json| serde_json::from_str(&json).ok())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        if config.android_gradle_project.trim().is_empty() {
+            config.android_gradle_project = package_workspace_root()
+                .join("packages")
+                .join("android")
+                .to_string_lossy()
+                .into_owned();
+        }
+        config
     }
 
     fn save(&self) -> Result<(), String> {
