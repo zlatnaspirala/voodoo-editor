@@ -138,8 +138,23 @@ set "JOLT_DIR=%USERPROFILE%\JoltPhysics"
 if not exist "%JOLT_DIR%\Build\CMakeLists.txt" (
     git clone https://github.com/jrouwe/JoltPhysics.git "%JOLT_DIR%"
 )
-cmake -S "%JOLT_DIR%\Build" -B "%JOLT_DIR%\Build\out" -DCMAKE_BUILD_TYPE=Release -DCROSS_PLATFORM_DETERMINISTIC=ON -DENABLE_ALL_WARNINGS=OFF
-cmake --build "%JOLT_DIR%\Build\out" --config Release -j
+set "JOLT_BUILD_DIR=%JOLT_DIR%\Build\Windows"
+echo   Configuring Windows Jolt build: %JOLT_BUILD_DIR%
+cmake -S "%JOLT_DIR%\Build" -B "%JOLT_BUILD_DIR%" -DCMAKE_BUILD_TYPE=Release -DCROSS_PLATFORM_DETERMINISTIC=ON -DENABLE_ALL_WARNINGS=OFF
+if errorlevel 1 (
+    echo [ERROR] Jolt Windows CMake configuration failed.
+    exit /b 1
+)
+echo   Building Jolt static library (Windows / Release)...
+cmake --build "%JOLT_BUILD_DIR%" --config Release --target Jolt --parallel
+if errorlevel 1 (
+    echo [ERROR] Jolt Windows Release build failed.
+    exit /b 1
+)
+if not exist "%JOLT_BUILD_DIR%\Release\Jolt.lib" if not exist "%JOLT_BUILD_DIR%\Jolt.lib" (
+    echo [ERROR] Jolt build completed but Jolt.lib was not found under %JOLT_BUILD_DIR%.
+    exit /b 1
+)
 setx JOLT_PHYSICS_DIR "%JOLT_DIR%" >nul
 
 :DONE
