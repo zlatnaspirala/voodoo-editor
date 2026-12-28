@@ -517,7 +517,7 @@ fn resolve_android_cmake_ninja(sdk_root: Option<&Path>) -> Result<(PathBuf, Path
             .flatten()
             .flatten()
             .map(|entry| entry.path())
-            .filter(|path| path.is_dir())
+            .filter(|path| path.is_dir() && cmake_version_from_dir(path) >= (3, 20, 0))
             .collect::<Vec<_>>();
         // Compare numeric version components: lexical sorting incorrectly ranks
         // 3.10.2 above 3.22.1, which can select a CMake too old for Jolt.
