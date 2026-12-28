@@ -77,7 +77,7 @@ impl Default for PackageConfig {
             emsdk_path: std::env::var("EMSDK").unwrap_or_default(),
             desktop_icon_path: String::new(),
             desktop_start_fullscreen: false,
-            android_gradle_project: String::new(),
+            android_gradle_project: package_workspace_root().join("packages").join("android").to_string_lossy().into_owned(),
             android_keystore_path: String::new(),
             android_key_alias: String::new(),
         }
