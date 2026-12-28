@@ -72,6 +72,33 @@ fn main() {
         println!("cargo:warning=Using Jolt library: {}", library.display());
         println!("cargo:rerun-if-changed={}", library.display());
         println!("cargo:rustc-link-search=native={}", library_dir.display());
+    } else if target_os == "android" {
+        let target_arch = std::env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
+        let android_abi = match target_arch.as_str() {
+            "aarch64" => "arm64-v8a",
+            "arm" => "armeabi-v7a",
+            "x86_64" => "x86_64",
+            "x86" => "x86",
+            other => panic!("Unsupported Android architecture for Jolt: {other}"),
+        };
+        let android_build_dir = Path::new(&jolt_dir)
+            .join("Build")
+            .join("Voodoo")
+            .join("Android")
+            .join(android_abi);
+        let library = find_library(&android_build_dir, "libJolt.a")
+            .unwrap_or_else(|| {
+                panic!(
+                    "Android Jolt archive (libJolt.a) for ABI '{android_abi}' was not found under {}. Build Jolt for this Android ABI first.",
+                    android_build_dir.display()
+                )
+            });
+        let library_dir = library
+            .parent()
+            .expect("Android Jolt archive has no parent directory");
+        println!("cargo:warning=Using Android Jolt library: {}", library.display());
+        println!("cargo:rerun-if-changed={}", library.display());
+        println!("cargo:rustc-link-search=native={}", library_dir.display());
     } else if target_os == "emscripten" {
         let build_dir = Path::new(&jolt_dir).join("Build");
         let configured_dir = std::env::var_os("JOLT_WASM_LIBRARY_DIR").map(PathBuf::from);
