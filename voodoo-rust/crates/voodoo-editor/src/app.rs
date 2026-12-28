@@ -696,6 +696,57 @@ fn run_package_command(command: &mut Command, label: &str) -> Result<(), String>
     }
 }
 
+/// Recreate the default Android Gradle project when users clear generated
+/// Android output or accidentally remove packages/android. The template bytes
+/// are embedded in the Editor executable at compile time, so recovery does not
+/// depend on the deleted directory still existing at runtime.
+fn ensure_android_gradle_project(gradle_root: &Path) -> Result<(), String> {
+    const TEMPLATE_FILES: &[(&str, &[u8])] = &[
+        ("README.md", include_bytes!("../../../packages/android/README.md")),
+        ("build.gradle.kts", include_bytes!("../../../packages/android/build.gradle.kts")),
+        ("gradle.properties", include_bytes!("../../../packages/android/gradle.properties")),
+        ("settings.gradle.kts", include_bytes!("../../../packages/android/settings.gradle.kts")),
+        ("gradlew", include_bytes!("../../../packages/android/gradlew")),
+        ("gradlew.bat", include_bytes!("../../../packages/android/gradlew.bat")),
+        ("gradle/wrapper/gradle-wrapper.jar", include_bytes!("../../../packages/android/gradle/wrapper/gradle-wrapper.jar")),
+        ("gradle/wrapper/gradle-wrapper.properties", include_bytes!("../../../packages/android/gradle/wrapper/gradle-wrapper.properties")),
+        ("app/build.gradle.kts", include_bytes!("../../../packages/android/app/build.gradle.kts")),
+        ("app/src/main/AndroidManifest.xml", include_bytes!("../../../packages/android/app/src/main/AndroidManifest.xml")),
+        ("app/src/main/java/com/voodoo/rust/editor/MainActivity.java", include_bytes!("../../../packages/android/app/src/main/java/com/voodoo/rust/editor/MainActivity.java")),
+        ("app/src/main/res/values/strings.xml", include_bytes!("../../../packages/android/app/src/main/res/values/strings.xml")),
+        ("app/src/main/res/values/styles.xml", include_bytes!("../../../packages/android/app/src/main/res/values/styles.xml")),
+    ];
+
+    for (relative, contents) in TEMPLATE_FILES {
+        let destination = gradle_root.join(relative);
+        if destination.is_file() {
+            continue;
+        }
+        if let Some(parent) = destination.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|error| format!("Could not create Android project folder {}: {error}", parent.display()))?;
+        }
+        std::fs::write(&destination, contents)
+            .map_err(|error| format!("Could not restore Android project file {}: {error}", destination.display()))?;
+    }
+
+    let wrapper = gradle_root.join("gradlew");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if wrapper.is_file() {
+            let mut permissions = std::fs::metadata(&wrapper)
+                .map_err(|error| format!("Could not inspect {}: {error}", wrapper.display()))?
+                .permissions();
+            permissions.set_mode(0o755);
+            std::fs::set_permissions(&wrapper, permissions)
+                .map_err(|error| format!("Could not make {} executable: {error}", wrapper.display()))?;
+        }
+    }
+
+    Ok(())
+}
+
 fn ensure_android_appcompat_theme(gradle_root: &Path) -> Result<(), String> {
     let app_dir = gradle_root.join("app");
     let styles_path = app_dir.join("src/main/res/values/styles.xml");
@@ -1206,8 +1257,20 @@ fn run_platform_package_build(
             }
 
             let gradle_root = PathBuf::from(config.android_gradle_project.trim());
-            if !gradle_root.is_absolute() || !gradle_root.join("app").is_dir() {
-                return "Android Gradle project path is invalid (expected an absolute path containing app/).".into();
+            if !gradle_root.is_absolute() {
+                return "Android Gradle project path must be absolute.".into();
+            }
+            let default_gradle_root = workspace.join("packages").join("android");
+            if gradle_root == default_gradle_root {
+                if let Err(error) = ensure_android_gradle_project(&gradle_root) {
+                    return format!("Android Gradle project recovery failed: {error}");
+                }
+            }
+            if !gradle_root.join("app").is_dir() {
+                return format!(
+                    "Android Gradle project is incomplete: {}. The default packages/android project can be restored from the Editor template; custom Gradle paths must be restored manually.",
+                    gradle_root.display()
+                );
             }
             if let Err(error) = ensure_android_appcompat_theme(&gradle_root) {
                 return format!("Android AppCompat theme setup failed: {error}");
