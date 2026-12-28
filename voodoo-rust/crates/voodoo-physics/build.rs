@@ -56,13 +56,11 @@ fn main() {
     let target_env = std::env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
 
     if target_os == "windows" && target_env == "msvc" {
-        let build_dir = Path::new(&jolt_dir).join("Build");
-        let preferred_build_dir = build_dir.join("out");
-        let library = find_library(&preferred_build_dir, "Jolt.lib")
-            .or_else(|| find_library(&build_dir, "Jolt.lib"))
+        let build_dir = Path::new(&jolt_dir).join("Build").join("Windows");
+        let library = find_library(&build_dir, "Jolt.lib")
             .unwrap_or_else(|| {
                 panic!(
-                    "Jolt.lib was not found under {}. Build Jolt for Windows (Release) first.",
+                    "Jolt.lib was not found under {}. Run scripts\\install_all.bat (Full Stack) to configure and build Jolt for Windows (Release).",
                     build_dir.display()
                 )
             });
@@ -83,7 +81,6 @@ fn main() {
         };
         let android_build_dir = Path::new(&jolt_dir)
             .join("Build")
-            .join("Voodoo")
             .join("Android")
             .join(android_abi);
         let library = find_library(&android_build_dir, "libJolt.a")
