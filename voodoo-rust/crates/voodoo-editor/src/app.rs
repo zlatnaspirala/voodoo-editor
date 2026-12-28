@@ -920,11 +920,12 @@ fn run_platform_package_build(
             {
                 return "Signing requires an existing keystore file, key alias, and keystore password.".into();
             }
-            if let Err(e) = copy_package_directory(
-                &output_dir.join("jniLibs"),
-                &gradle_root.join("app/src/main/jniLibs"),
-            ) {
-                return e;
+            let native_libs_output = output_dir.join("jniLibs");
+            let gradle_native_libs = gradle_root.join("jniLibs");
+            if native_libs_output != gradle_native_libs {
+                if let Err(e) = copy_package_directory(&native_libs_output, &gradle_native_libs) {
+                    return e;
+                }
             }
 
             let gradle = if cfg!(windows) { "gradlew.bat" } else { "gradlew" };
