@@ -81,6 +81,7 @@ fn main() {
         };
         let android_build_dir = Path::new(&jolt_dir)
             .join("Build")
+            .join("Voodoo")
             .join("Android")
             .join(android_abi);
         let library = find_library(&android_build_dir, "libJolt.a")
