@@ -490,6 +490,22 @@ fn run_package_command(command: &mut Command, label: &str) -> Result<(), String>
     }
 }
 
+fn cmake_version_from_dir(path: &Path) -> (u32, u32, u32) {
+    let version = path.file_name().and_then(|name| name.to_str()).unwrap_or("");
+    let mut parts = version.split('.').map(|part| {
+        part.chars()
+            .take_while(|character| character.is_ascii_digit())
+            .collect::<String>()
+            .parse::<u32>()
+            .unwrap_or(0)
+    });
+    (
+        parts.next().unwrap_or(0),
+        parts.next().unwrap_or(0),
+        parts.next().unwrap_or(0),
+    )
+}
+
 fn resolve_android_cmake_ninja(sdk_root: Option<&Path>) -> Result<(PathBuf, PathBuf), String> {
     let cmake_name = if cfg!(windows) { "cmake.exe" } else { "cmake" };
     let ninja_name = if cfg!(windows) { "ninja.exe" } else { "ninja" };
@@ -503,7 +519,9 @@ fn resolve_android_cmake_ninja(sdk_root: Option<&Path>) -> Result<(PathBuf, Path
             .map(|entry| entry.path())
             .filter(|path| path.is_dir())
             .collect::<Vec<_>>();
-        installations.sort();
+        // Compare numeric version components: lexical sorting incorrectly ranks
+        // 3.10.2 above 3.22.1, which can select a CMake too old for Jolt.
+        installations.sort_by_key(|path| cmake_version_from_dir(path));
         installations.reverse();
         for installation in installations {
             let bin = installation.join("bin");
@@ -520,7 +538,7 @@ fn resolve_android_cmake_ninja(sdk_root: Option<&Path>) -> Result<(PathBuf, Path
     }
 
     Err(
-        "Android Jolt requires CMake and Ninja. Install CMake from Android SDK Manager (SDK Tools → CMake) or add both cmake and ninja to PATH."
+        "Android Jolt requires CMake 3.20+ and Ninja. Install a recent CMake from Android SDK Manager (SDK Tools → CMake) or add both cmake and ninja to PATH."
             .into(),
     )
 }
