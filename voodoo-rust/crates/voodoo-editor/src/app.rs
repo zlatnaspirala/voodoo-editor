@@ -5119,7 +5119,7 @@ impl VoodooEditorApp {
             package_windows_app_name: "Voodoo Rust Runtime".into(),
             package_linux_output: "packages/linux".into(),
             package_macos_output: "packages/macos".into(),
-            package_android_output: "packages/android".into(),
+            package_android_output: "packages/android-build".into(),
             package_web_output: "packages/web".into(),
             package_web_editor_output: "packages/web-editor".into(),
             package_steamdeck_output: "packages/steamdeck".into(),
@@ -6422,7 +6422,7 @@ impl VoodooEditorApp {
                                 ("windows", "Windows build output"),
                                 ("linux", "Linux build output"),
                                 ("macos", "macOS build output"),
-                                ("android", "Android build output"),
+                                ("android-build", "Android APK build output"),
                                 ("android-tv", "Android TV build output"),
                                 ("steamdeck", "Steam Deck build output"),
                                 ("raspberry-pi", "Raspberry Pi build output"),
@@ -7702,7 +7702,7 @@ impl VoodooEditorApp {
                             PackageTarget::SteamDeck => &mut self.package_steamdeck_output,
                             PackageTarget::RaspberryPi => &mut self.package_raspberry_pi_output,
                         };
-                        ui.label("Output folder");
+                        ui.label(if target == PackageTarget::Android { "APK output folder (separate from Gradle project)" } else { "Output folder" });
                         ui.add(egui::TextEdit::singleline(output).desired_width(f32::INFINITY));
                         ui.small("Relative paths are resolved from the Voodoo Rust workspace root.");
                         if let Err(e) = package_path_status(output) {
