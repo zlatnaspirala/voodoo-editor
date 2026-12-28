@@ -746,14 +746,51 @@ fn ensure_android_appcompat_theme(gradle_root: &Path) -> Result<(), String> {
             .map_err(|e| format!("Could not add AndroidX AppCompat dependency {}: {e}", gradle_path.display()))?;
     }
 
-    let manifest = std::fs::read_to_string(&manifest_path)
+    let mut manifest = std::fs::read_to_string(&manifest_path)
         .map_err(|e| format!("Could not read Android manifest {}: {e}", manifest_path.display()))?;
-    if !manifest.contains("@style/VoodooTheme") {
-        return Err(format!(
-            "Android manifest {} must apply @style/VoodooTheme to the application",
-            manifest_path.display()
-        ));
+
+    // Enforce the theme on the launcher activity itself as well as the application.
+    // A dependency manifest can contribute activity-level attributes during merging.
+    let activity_name = "android:name=\"com.voodoo.rust.editor.MainActivity\"";
+    let activity_start = manifest.find(activity_name)
+        .ok_or_else(|| format!("MainActivity was not found in {}", manifest_path.display()))?;
+    let activity_open_end = manifest[activity_start..]
+        .find('>')
+        .map(|offset| activity_start + offset)
+        .ok_or_else(|| format!("MainActivity declaration is incomplete in {}", manifest_path.display()))?;
+    let activity_open = &manifest[activity_start..=activity_open_end];
+    if let Some(theme_attr) = activity_open.find("android:theme=\"") {
+        let value_start = activity_start + theme_attr + "android:theme=\"".len();
+        let value_end = manifest[value_start..]
+            .find('"')
+            .map(|offset| value_start + offset)
+            .ok_or_else(|| format!("MainActivity theme attribute is incomplete in {}", manifest_path.display()))?;
+        if &manifest[value_start..value_end] != "@style/VoodooTheme" {
+            manifest.replace_range(value_start..value_end, "@style/VoodooTheme");
+        }
+    } else {
+        manifest.insert_str(activity_open_end, " android:theme=\"@style/VoodooTheme\"");
     }
+
+    if !manifest.contains("android.permission.CAMERA") {
+        manifest = manifest.replacen(
+            "<uses-permission android:name=\"android.permission.INTERNET\" />",
+            "<uses-permission android:name=\"android.permission.INTERNET\" />\n    <uses-permission android:name=\"android.permission.CAMERA\" />",
+            1,
+        );
+    }
+    if !manifest.contains("android.hardware.camera") {
+        manifest = manifest.replacen(
+            "    <application",
+            "    <uses-feature android:name=\"android.hardware.camera\" android:required=\"false\" />
+
+    <application",
+            1,
+        );
+    }
+
+    std::fs::write(&manifest_path, &manifest)
+        .map_err(|e| format!("Could not update Android manifest {}: {e}", manifest_path.display()))?;
 
     Ok(())
 }
