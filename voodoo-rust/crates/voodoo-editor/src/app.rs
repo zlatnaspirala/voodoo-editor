@@ -323,42 +323,69 @@ fn package_workspace_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-/// Clear generated target caches without touching target/release, which may
-/// contain the currently running editor executable.
+/// Clear generated target caches while protecting the running Editor's
+/// build directory on every host OS. Keep target/release intact as a stable
+/// user build/cache location even when the Editor is launched elsewhere.
 fn clear_target_cache() -> Result<String, String> {
     let target_root = package_workspace_root().join("target");
     if !target_root.exists() {
         return Ok("Target cache is already empty.".into());
     }
 
+    let canonical_target = std::fs::canonicalize(&target_root)
+        .map_err(|error| format!("Could not resolve target cache {}: {error}", target_root.display()))?;
+    let running_exe = std::env::current_exe().ok()
+        .and_then(|path| std::fs::canonicalize(path).ok());
+
+    // Determine the first directory directly below target/ that contains the
+    // running executable. This works for target/release, target/debug, and
+    // target/<triple>/release on Windows, Linux, and macOS.
+    let running_target_entry = running_exe.as_ref()
+        .filter(|exe| exe.starts_with(&canonical_target))
+        .and_then(|exe| exe.strip_prefix(&canonical_target).ok())
+        .and_then(|relative| relative.components().next())
+        .map(|component| component.as_os_str().to_owned());
+
     let mut removed = Vec::new();
+    let mut preserved = Vec::new();
     for entry in std::fs::read_dir(&target_root)
         .map_err(|error| format!("Could not read {}: {error}", target_root.display()))?
     {
         let entry = entry.map_err(|error| format!("Could not inspect target cache: {error}"))?;
         let path = entry.path();
-        // The editor runs from target/release on Windows. Never remove or
-        // modify this directory while the editor may be running.
-        if entry.file_name() == "release" {
+        let name = entry.file_name();
+
+        // Preserve release for predictable user builds, and dynamically
+        // preserve the directory containing the running executable regardless
+        // of OS or Cargo target layout.
+        if name == "release" || running_target_entry.as_ref() == Some(&name) {
+            preserved.push(name.to_string_lossy().into_owned());
             continue;
         }
 
-        if path.is_dir() {
+        let file_type = entry.file_type()
+            .map_err(|error| format!("Could not inspect {}: {error}", path.display()))?;
+        if file_type.is_dir() {
             std::fs::remove_dir_all(&path)
                 .map_err(|error| format!("Could not clear {}: {error}", path.display()))?;
-        } else {
+        } else if file_type.is_file() || file_type.is_symlink() {
             std::fs::remove_file(&path)
                 .map_err(|error| format!("Could not clear {}: {error}", path.display()))?;
         }
-        removed.push(entry.file_name().to_string_lossy().into_owned());
+        removed.push(name.to_string_lossy().into_owned());
     }
 
     if removed.is_empty() {
-        Ok("Target cache is already clear. The editor release directory was preserved.".into())
+        if preserved.is_empty() {
+            Ok("Target cache is already clear.".into())
+        } else {
+            Ok(format!("Target cache is already clear. Preserved: {}.", preserved.join(", ")))
+        }
     } else {
         Ok(format!(
-            "Target cache cleared: {}. The target/release editor build was preserved.",
-            removed.join(", ")
+            "Target cache cleared: {}. Preserved: {}.",
+            removed.join(", "),
+            if preserved.is_empty() { "nothing".to_owned() } else { preserved.join(", ") }
         ))
     }
 }
