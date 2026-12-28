@@ -51,6 +51,22 @@ android {
     }
 }
 
+// Kotlin 1.8+ folds the JDK 7/8 extension classes into kotlin-stdlib.
+// Older AndroidX transitive dependencies can still request the split
+// kotlin-stdlib-jdk7/jdk8 artifacts at 1.6.x, producing duplicate classes
+// beside the newer stdlib. Keep those legacy modules version-aligned.
+configurations.configureEach {
+    resolutionStrategy.eachDependency {
+        if (requested.group == "org.jetbrains.kotlin" &&
+            (requested.name == "kotlin-stdlib-jdk7" ||
+                requested.name == "kotlin-stdlib-jdk8")
+        ) {
+            useVersion("1.8.22")
+            because("Align legacy Kotlin JDK stdlib modules with kotlin-stdlib 1.8.22")
+        }
+    }
+}
+
 dependencies {
     // Must match the android-game-activity glue selected by winit /
     // android-activity 0.6. GameActivity supplies the Android launcher Activity.
