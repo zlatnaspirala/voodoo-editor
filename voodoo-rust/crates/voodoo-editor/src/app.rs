@@ -899,20 +899,24 @@ fn run_platform_package_build(
                 return e;
             }
 
-            if !options.android_signing {
+            // Android TV still exposes the native-library stage while its
+            // Leanback-specific launcher is developed separately.
+            if target == PackageTarget::AndroidTv && !options.android_signing {
                 return format!(
-                    "Android native libraries built in {}. For a Google Play AAB, configure an Android Gradle project and enable signing.",
+                    "Android TV native libraries built in {}.",
                     output_dir.join("jniLibs").display()
                 );
             }
+
             let gradle_root = PathBuf::from(config.android_gradle_project.trim());
             if !gradle_root.is_absolute() || !gradle_root.join("app").is_dir() {
-                return "Signing requested, but the Android Gradle project path is invalid (expected an absolute path containing app/).".into();
+                return "Android Gradle project path is invalid (expected an absolute path containing app/).".into();
             }
-            if config.android_keystore_path.trim().is_empty()
-                || !Path::new(config.android_keystore_path.trim()).is_file()
-                || config.android_key_alias.trim().is_empty()
-                || options.android_keystore_password.is_empty()
+            if options.android_signing
+                && (config.android_keystore_path.trim().is_empty()
+                    || !Path::new(config.android_keystore_path.trim()).is_file()
+                    || config.android_key_alias.trim().is_empty()
+                    || options.android_keystore_password.is_empty())
             {
                 return "Signing requires an existing keystore file, key alias, and keystore password.".into();
             }
@@ -922,14 +926,20 @@ fn run_platform_package_build(
             ) {
                 return e;
             }
+
             let gradle = if cfg!(windows) { "gradlew.bat" } else { "gradlew" };
+            let gradle_task = if options.android_signing {
+                "bundleRelease"
+            } else {
+                "assembleDebug"
+            };
             let mut gradle_cmd = if cfg!(windows) {
                 let mut c = Command::new("cmd");
-                c.args(["/C", gradle, "bundleRelease"]);
+                c.args(["/C", gradle, gradle_task]);
                 c
             } else {
                 let mut c = Command::new("./gradlew");
-                c.arg("bundleRelease");
+                c.arg(gradle_task);
                 c
             };
             gradle_cmd.current_dir(&gradle_root);
@@ -941,8 +951,27 @@ fn run_platform_package_build(
                 gradle_cmd.env("ANDROID_HOME", &sdk);
                 gradle_cmd.env("ANDROID_SDK_ROOT", &sdk);
             }
-            if let Err(e) = run_package_command(&mut gradle_cmd, "Android Gradle bundleRelease") {
+            let gradle_stage = if options.android_signing {
+                "Android Gradle bundleRelease"
+            } else {
+                "Android Gradle assembleDebug"
+            };
+            if let Err(e) = run_package_command(&mut gradle_cmd, gradle_stage) {
                 return e;
+            }
+
+            if !options.android_signing {
+                let debug_apk = gradle_root.join("app/build/outputs/apk/debug/app-debug.apk");
+                if !debug_apk.is_file() {
+                    return format!("Gradle completed, but debug APK was not found at {}", debug_apk.display());
+                }
+                let packaged_apk = output_dir.join("voodoo-debug.apk");
+                if debug_apk != packaged_apk {
+                    if let Err(error) = std::fs::copy(&debug_apk, &packaged_apk) {
+                        return format!("Could not copy debug APK to {}: {error}", packaged_apk.display());
+                    }
+                }
+                return format!("Android debug APK ready: {}", packaged_apk.display());
             }
             let unsigned_aab = gradle_root.join("app/build/outputs/bundle/release/app-release.aab");
             if !unsigned_aab.is_file() {
