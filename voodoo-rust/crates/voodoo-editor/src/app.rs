@@ -718,7 +718,7 @@ fn ensure_android_gradle_project(gradle_root: &Path) -> Result<(), String> {
     ];
 
     for (relative, contents) in TEMPLATE_FILES {
-        let destination = gradle_root.join(relative);
+        let destination = gradle_root.join(*relative);
         if destination.is_file() {
             continue;
         }
@@ -726,7 +726,7 @@ fn ensure_android_gradle_project(gradle_root: &Path) -> Result<(), String> {
             std::fs::create_dir_all(parent)
                 .map_err(|error| format!("Could not create Android project folder {}: {error}", parent.display()))?;
         }
-        std::fs::write(&destination, contents)
+        std::fs::write(&destination, *contents)
             .map_err(|error| format!("Could not restore Android project file {}: {error}", destination.display()))?;
     }
 
