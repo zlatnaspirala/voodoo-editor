@@ -534,7 +534,6 @@ fn build_android_jolt(
     let (cmake, ninja) = resolve_android_cmake_ninja(sdk_root)?;
     let build_dir = jolt_root
         .join("Build")
-        .join("Voodoo")
         .join("Android")
         .join(abi);
     let toolchain = ndk_root.join("build").join("cmake").join("android.toolchain.cmake");
