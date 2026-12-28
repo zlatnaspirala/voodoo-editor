@@ -205,14 +205,14 @@ or activate EMSDK manually.
 From the JoltPhysics repository root:
 
 ```bash
-cmake -S Build -B Build/out \
+cmake -S Build -B Build/Windows \
   -DCMAKE_BUILD_TYPE=Release \
   -DCROSS_PLATFORM_DETERMINISTIC=ON \
   -DENABLE_ALL_WARNINGS=OFF
-cmake --build Build/out --config Release --parallel
+cmake --build Build/Windows --config Release --parallel
 ```
 
-On Windows, the Editor's native build looks for `Build/out/**/Jolt.lib`.
+On Windows, the Editor's native build looks for `Build/Windows/**/Jolt.lib`.
 Set `JOLT_PHYSICS_DIR` to the JoltPhysics source root when building Cargo manually.
 
 ### Jolt WebAssembly (Emscripten)
