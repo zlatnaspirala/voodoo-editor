@@ -293,11 +293,11 @@ if [[ "$MODE" == "--all" ]]; then
   if [[ ! -d "$HOME/JoltPhysics" ]]; then
     git clone https://github.com/jrouwe/JoltPhysics.git "$HOME/JoltPhysics"
   fi
-  cmake -S "$HOME/JoltPhysics/Build" -B "$HOME/JoltPhysics/Build/out" \\
+  cmake -S "$HOME/JoltPhysics/Build" -B "$HOME/JoltPhysics/Build/Windows" \\
     -DCMAKE_BUILD_TYPE=Release \\
     -DCROSS_PLATFORM_DETERMINISTIC=ON \\
     -DENABLE_ALL_WARNINGS=OFF
-  cmake --build "$HOME/JoltPhysics/Build/out" -j
+  cmake --build "$HOME/JoltPhysics/Build/Windows" -j
 
   echo "Export in your shell profile:"
   echo "  export JOLT_PHYSICS_DIR=\\"$HOME/JoltPhysics\\""
@@ -461,11 +461,11 @@ pkg install rust cmake pkgconf vulkan-loader mesa-dri wayland libxkbcommon libX1
       'Export JOLT_PHYSICS_DIR and pass --features voodoo-physics/jolt-cpp to cargo.',
     ],
     commands: `git clone https://github.com/jrouwe/JoltPhysics.git
-cmake -S JoltPhysics/Build -B JoltPhysics/Build/out \\
+cmake -S JoltPhysics/Build -B JoltPhysics/Build/Windows \\
   -DCMAKE_BUILD_TYPE=Release \\
   -DCROSS_PLATFORM_DETERMINISTIC=ON \\
   -DENABLE_ALL_WARNINGS=OFF
-cmake --build JoltPhysics/Build/out -j
+cmake --build JoltPhysics/Build/Windows -j
 
 export JOLT_PHYSICS_DIR=/absolute/path/to/JoltPhysics
 cargo run -p voodoo-editor --release --features voodoo-physics/jolt-cpp`,
