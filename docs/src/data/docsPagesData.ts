@@ -240,8 +240,8 @@ if not exist "%USERPROFILE%\\emsdk\\emsdk.bat" git clone https://github.com/emsc
 pushd "%USERPROFILE%\\emsdk" && call emsdk.bat install latest && call emsdk.bat activate latest && popd
 
 if not exist "%USERPROFILE%\\JoltPhysics\\Build\\CMakeLists.txt" git clone https://github.com/jrouwe/JoltPhysics.git "%USERPROFILE%\\JoltPhysics"
-cmake -S "%USERPROFILE%\\JoltPhysics\\Build" -B "%USERPROFILE%\\JoltPhysics\\Build\\out" -DCMAKE_BUILD_TYPE=Release -DCROSS_PLATFORM_DETERMINISTIC=ON -DENABLE_ALL_WARNINGS=OFF
-cmake --build "%USERPROFILE%\\JoltPhysics\\Build\\out" --config Release -j
+cmake -S "%USERPROFILE%\\JoltPhysics\\Build" -B "%USERPROFILE%\\JoltPhysics\\Build\\Windows" -DCMAKE_BUILD_TYPE=Release -DCROSS_PLATFORM_DETERMINISTIC=ON -DENABLE_ALL_WARNINGS=OFF
+cmake --build "%USERPROFILE%\\JoltPhysics\\Build\\Windows" --config Release -j
 setx JOLT_PHYSICS_DIR "%USERPROFILE%\\JoltPhysics" >nul
 
 :DONE
@@ -461,11 +461,11 @@ pkg install rust cmake pkgconf vulkan-loader mesa-dri wayland libxkbcommon libX1
       'Export JOLT_PHYSICS_DIR and pass --features voodoo-physics/jolt-cpp to cargo.',
     ],
     commands: `git clone https://github.com/jrouwe/JoltPhysics.git
-cmake -S JoltPhysics/Build -B JoltPhysics/Build/out \\
+cmake -S JoltPhysics/Build -B JoltPhysics/Build/Windows \\
   -DCMAKE_BUILD_TYPE=Release \\
   -DCROSS_PLATFORM_DETERMINISTIC=ON \\
   -DENABLE_ALL_WARNINGS=OFF
-cmake --build JoltPhysics/Build/out -j
+cmake --build JoltPhysics/Build/Windows -j
 
 export JOLT_PHYSICS_DIR=/absolute/path/to/JoltPhysics
 cargo run -p voodoo-editor --release --features voodoo-physics/jolt-cpp`,

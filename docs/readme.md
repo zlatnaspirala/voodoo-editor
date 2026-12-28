@@ -227,11 +227,11 @@ native integration tests for direct-room packet relay and matchmaking assignment
 1. Build JoltPhysics static library with `JPH_CROSS_PLATFORM_DETERMINISTIC`:
    ```bash
    git clone https://github.com/jrouwe/JoltPhysics.git
-   cmake -S JoltPhysics/Build -B JoltPhysics/Build/out \
+   cmake -S JoltPhysics/Build -B JoltPhysics/Build/Windows \
      -DCMAKE_BUILD_TYPE=Release \
      -DCROSS_PLATFORM_DETERMINISTIC=ON \
      -DENABLE_ALL_WARNINGS=OFF
-   cmake --build JoltPhysics/Build/out -j
+   cmake --build JoltPhysics/Build/Windows -j
    ```
    _(For Emscripten web builds, configure CMake with `emcmake cmake ...` so `libJolt.a` targets `wasm32`.)_
 2. Point `JOLT_PHYSICS_DIR` to `JoltPhysics` and pass `--features voodoo-physics/jolt-cpp`:

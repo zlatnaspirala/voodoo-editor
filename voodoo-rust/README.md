@@ -198,11 +198,11 @@ native integration tests for direct-room packet relay and matchmaking assignment
 1. Build JoltPhysics static library with `JPH_CROSS_PLATFORM_DETERMINISTIC`:
    ```bash
    git clone https://github.com/jrouwe/JoltPhysics.git
-   cmake -S JoltPhysics/Build -B JoltPhysics/Build/out \
+   cmake -S JoltPhysics/Build -B JoltPhysics/Build/Windows \
      -DCMAKE_BUILD_TYPE=Release \
      -DCROSS_PLATFORM_DETERMINISTIC=ON \
      -DENABLE_ALL_WARNINGS=OFF
-   cmake --build JoltPhysics/Build/out -j
+   cmake --build JoltPhysics/Build/Windows -j
    ```
    *(For Emscripten web builds, configure CMake with `emcmake cmake ...` so `libJolt.a` targets `wasm32`.)*
 2. Point `JOLT_PHYSICS_DIR` to `JoltPhysics` and pass `--features voodoo-physics/jolt-cpp`:
@@ -213,12 +213,12 @@ native integration tests for direct-room packet relay and matchmaking assignment
 
 > Quick build (one line)
 
-cmake -S JoltPhysics/Build -B JoltPhysics/Build/out -DCMAKE_BUILD_TYPE=Release -DCROSS_PLATFORM_DETERMINISTIC=ON -DENABLE_ALL_WARNINGS=OFF
+cmake -S JoltPhysics/Build -B JoltPhysics/Build/Windows -DCMAKE_BUILD_TYPE=Release -DCROSS_PLATFORM_DETERMINISTIC=ON -DENABLE_ALL_WARNINGS=OFF
 
-cmake --build JoltPhysics/Build/out -j
+cmake --build JoltPhysics/Build/Windows -j
 
 > Check
-dir /s /b Build\out\*Jolt.lib
+dir /s /b Build\Windows\*Jolt.lib
 
 For old computers:
 
@@ -227,7 +227,7 @@ cargo clean -p voodoo-physics --release
 ```
 
 > powershell
-Remove-Item -Recurse -Force Build\out -ErrorAction SilentlyContinue
+Remove-Item -Recurse -Force Build\Windows -ErrorAction SilentlyContinue
 
 ```powershell
 cmake -S Build -B Build/Windows -G "Visual Studio 17 2022" -A x64 `
@@ -251,7 +251,7 @@ The bridge checks that the Jolt headers and linked library have matching version
 and build settings before registering types. If world creation reports a mismatch,
 rebuild Jolt from the same `JOLT_PHYSICS_DIR` source tree with
 `CROSS_PLATFORM_DETERMINISTIC=ON`, then rebuild the application. On Windows, the
-build script prefers `Jolt.lib` under `Build/out` and reports the selected library
+build script prefers `Jolt.lib` under `Build/Windows` and reports the selected library
 path during compilation.
 
 ---
