@@ -67,7 +67,7 @@ See **[Platform Testing & Contributors](test-contributors.md)** for the current 
 > Tested targets:
 >  - ✔️ windows
 >  - ✔️ html5
->  - ✔️ android
+>  - 🐛 android
 
 
 > **Interest features:** 
