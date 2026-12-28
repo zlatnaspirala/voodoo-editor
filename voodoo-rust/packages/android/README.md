@@ -33,7 +33,8 @@ glue: `android-activity` supplies the Rust-compatible native glue.
    ```
 
 The native build must have populated `jniLibs/arm64-v8a/libvoodoo_editor.so`
-before building the APK.
+before building the APK. The Editor's **Build Android** action now performs both
+stages and copies the resulting APK to `packages/android/voodoo-debug.apk`.
 
 ## Package identity
 
