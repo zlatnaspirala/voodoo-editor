@@ -490,6 +490,101 @@ fn run_package_command(command: &mut Command, label: &str) -> Result<(), String>
     }
 }
 
+fn resolve_android_cmake_ninja(sdk_root: Option<&Path>) -> Result<(PathBuf, PathBuf), String> {
+    let cmake_name = if cfg!(windows) { "cmake.exe" } else { "cmake" };
+    let ninja_name = if cfg!(windows) { "ninja.exe" } else { "ninja" };
+
+    if let Some(sdk) = sdk_root {
+        let cmake_root = sdk.join("cmake");
+        let mut installations = std::fs::read_dir(&cmake_root)
+            .map_err(|error| format!("Could not inspect Android SDK CMake directory {}: {error}", cmake_root.display()))?
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| path.is_dir())
+            .collect::<Vec<_>>();
+        installations.sort();
+        installations.reverse();
+        for installation in installations {
+            let bin = installation.join("bin");
+            let cmake = bin.join(cmake_name);
+            let ninja = bin.join(ninja_name);
+            if cmake.is_file() && ninja.is_file() {
+                return Ok((cmake, ninja));
+            }
+        }
+    }
+
+    if package_command_available("cmake") && package_command_available("ninja") {
+        return Ok((PathBuf::from("cmake"), PathBuf::from("ninja")));
+    }
+
+    Err(
+        "Android Jolt requires CMake and Ninja. Install CMake from Android SDK Manager (SDK Tools → CMake) or add both cmake and ninja to PATH."
+            .into(),
+    )
+}
+
+fn build_android_jolt(
+    jolt_root: &Path,
+    ndk_root: &Path,
+    sdk_root: Option<&Path>,
+    abi: &str,
+) -> Result<PathBuf, String> {
+    let (cmake, _ninja) = resolve_android_cmake_ninja(sdk_root)?;
+    let build_dir = jolt_root
+        .join("Build")
+        .join("Voodoo")
+        .join("Android")
+        .join(abi);
+    let toolchain = ndk_root.join("build").join("cmake").join("android.toolchain.cmake");
+    if !toolchain.is_file() {
+        return Err(format!("Android NDK CMake toolchain is missing: {}", toolchain.display()));
+    }
+
+    let mut configure = Command::new(&cmake);
+    configure
+        .current_dir(jolt_root)
+        .arg("-S")
+        .arg("Build")
+        .arg("-B")
+        .arg(&build_dir)
+        .arg("-G")
+        .arg("Ninja")
+        .arg(format!("-DCMAKE_TOOLCHAIN_FILE={}", toolchain.display()))
+        .arg("-DANDROID_PLATFORM=android-26")
+        .arg(format!("-DANDROID_ABI={abi}"))
+        .arg("-DCMAKE_BUILD_TYPE=Release")
+        .arg("-DTARGET_HELLO_WORLD=OFF")
+        .arg("-DTARGET_SAMPLES=OFF")
+        .arg("-DTARGET_VIEWER=OFF");
+    if let Err(error) = run_package_command(&mut configure, &format!("Jolt Android CMake configure ({abi})")) {
+        return Err(format!(
+            "{error}\nCheck that Android SDK CMake and Ninja are installed. Jolt build directory: {}",
+            build_dir.display()
+        ));
+    }
+
+    let mut build = Command::new(&cmake);
+    build
+        .current_dir(jolt_root)
+        .arg("--build")
+        .arg(&build_dir)
+        .arg("--config")
+        .arg("Release")
+        .arg("--target")
+        .arg("Jolt");
+    run_package_command(&mut build, &format!("Jolt Android native build ({abi})"))?;
+
+    let archive = build_dir.join("libJolt.a");
+    if !archive.is_file() {
+        return Err(format!(
+            "Jolt build reported success but the expected Android archive is missing: {}",
+            archive.display()
+        ));
+    }
+    Ok(archive)
+}
+
 fn find_package_artifact(root: &Path, file_name: &str) -> Option<PathBuf> {
     let entries = std::fs::read_dir(root).ok()?;
     for entry in entries.flatten() {
@@ -691,12 +786,19 @@ fn run_platform_package_build(
             if !options.android_arm64 && !options.android_armv7 && !options.android_x86_64 {
                 return "Select at least one Android ABI".into();
             }
+            let sdk = if !config.android_sdk_path.trim().is_empty() {
+                match config.validate_android_sdk() {
+                    Ok(path) => Some(path),
+                    Err(error) => return format!("Android SDK validation failed: {error}"),
+                }
+            } else {
+                None
+            };
             if options.use_jolt {
                 let jolt_root = match config.validate_jolt() {
                     Ok(path) => path,
                     Err(error) => return format!("Jolt path validation failed: {error}"),
                 };
-                let android_jolt_root = jolt_root.join("Build").join("Voodoo").join("Android");
                 let mut required_abis = Vec::new();
                 if options.android_arm64 {
                     required_abis.push("arm64-v8a");
@@ -708,12 +810,11 @@ fn run_platform_package_build(
                     required_abis.push("x86_64");
                 }
                 for abi in required_abis {
-                    let archive = android_jolt_root.join(abi).join("libJolt.a");
-                    if !archive.is_file() {
-                        return format!(
-                            "Android Jolt library missing for ABI '{abi}': {}. Build Jolt with the Android NDK for this ABI before packaging.",
-                            archive.display()
-                        );
+                    match build_android_jolt(&jolt_root, &ndk, sdk.as_deref(), abi) {
+                        Ok(archive) => {
+                            eprintln!("Android Jolt ready for {abi}: {}", archive.display());
+                        }
+                        Err(error) => return error,
                     }
                 }
             }
@@ -724,13 +825,9 @@ fn run_platform_package_build(
             ndk_command.arg("ndk");
             ndk_command.current_dir(&workspace);
             ndk_command.env("CARGO_TARGET_DIR", &target_dir);
-            if !config.android_sdk_path.trim().is_empty() {
-                let sdk = match config.validate_android_sdk() {
-                    Ok(path) => path,
-                    Err(e) => return format!("Android SDK validation failed: {e}"),
-                };
-                ndk_command.env("ANDROID_HOME", &sdk);
-                ndk_command.env("ANDROID_SDK_ROOT", &sdk);
+            if let Some(sdk) = sdk.as_deref() {
+                ndk_command.env("ANDROID_HOME", sdk);
+                ndk_command.env("ANDROID_SDK_ROOT", sdk);
             }
             ndk_command.env("ANDROID_NDK_HOME", &ndk);
             ndk_command.env("ANDROID_NDK_ROOT", &ndk);
