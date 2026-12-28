@@ -211,7 +211,7 @@ auto-installer uses the same settings.
 From PowerShell, set `$JOLT` to the root of your JoltPhysics checkout:
 
 ```powershell
-$JOLT = "F:\htdocs\PRIVATE_SERVER\jolt\JoltPhysics"
+$JOLT = "C:\path\to\JoltPhysics"
 
 cmake -S "$JOLT\Build" -B "$JOLT\Build\Windows" `
   -DCMAKE_BUILD_TYPE=Release `
