@@ -4720,7 +4720,7 @@ impl VoodooEditorApp {
             show_panels: true,
             show_hierarchy: true,
             show_render_panel: true,
-            show_node_canvas: true,
+            show_node_canvas: false,
             node_canvas_fullscreen: false,
             node_canvas_panel_height: 285.0,
             show_assets_panel: true,
