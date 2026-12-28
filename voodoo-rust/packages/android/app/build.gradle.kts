@@ -55,4 +55,8 @@ dependencies {
     // Must match the android-game-activity glue selected by winit /
     // android-activity 0.6. GameActivity supplies the Android launcher Activity.
     implementation("androidx.games:games-activity:4.4.2")
+
+    // GameActivity exposes AndroidX Core window-insets interfaces in its
+    // public API; declare Core directly so javac can resolve those types.
+    implementation("androidx.core:core:1.16.0")
 }
