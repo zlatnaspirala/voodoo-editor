@@ -230,7 +230,7 @@ cargo clean -p voodoo-physics --release
 Remove-Item -Recurse -Force Build\out -ErrorAction SilentlyContinue
 
 ```powershell
-cmake -S Build -B Build/out -G "Visual Studio 17 2022" -A x64 `
+cmake -S Build -B Build/Windows -G "Visual Studio 17 2022" -A x64 `
   -DCROSS_PLATFORM_DETERMINISTIC=ON `
   -DUSE_STATIC_MSVC_RUNTIME_LIBRARY=OFF `
   -DINTERPROCEDURAL_OPTIMIZATION=OFF `
@@ -243,7 +243,7 @@ cmake -S Build -B Build/out -G "Visual Studio 17 2022" -A x64 `
   -DTARGET_UNIT_TESTS=OFF -DTARGET_HELLO_WORLD=OFF `
   -DTARGET_PERFORMANCE_TEST=OFF -DTARGET_SAMPLES=OFF -DTARGET_VIEWER=OFF
 
-cmake --build Build/out --config Release -j
+cmake --build Build/Windows --config Release -j
 ```
 
 
