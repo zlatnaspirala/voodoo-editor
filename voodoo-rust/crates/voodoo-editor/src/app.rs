@@ -87,7 +87,7 @@ impl Default for PackageConfig {
 impl PackageConfig {
     fn load() -> Self {
         let path = package_workspace_root().join("voodoo.package.config.json");
-        let mut config = std::fs::read_to_string(path)
+        let mut config: Self = std::fs::read_to_string(path)
             .ok()
             .and_then(|json| serde_json::from_str(&json).ok())
             .unwrap_or_default();
