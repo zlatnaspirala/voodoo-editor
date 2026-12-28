@@ -32,7 +32,7 @@ glue: `android-activity` supplies the Rust-compatible native glue.
    adb install -r app/build/outputs/apk/debug/app-debug.apk
    ```
 
-The native build must have populated `jniLibs/arm64-v8a/libvoodoo_editor.so`
+Gradle reads native libraries directly from `jniLibs/<abi>/`. The native build must have populated `jniLibs/arm64-v8a/libvoodoo_editor.so`
 before building the APK. The Editor's **Build Android** action now performs both
 stages and copies the resulting APK to `packages/android/voodoo-debug.apk`.
 
