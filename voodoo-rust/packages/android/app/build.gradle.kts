@@ -34,8 +34,7 @@ android {
 
     sourceSets {
         getByName("main") {
-            // Editor's native build writes here. The second path is also used
-            // by the existing signed-AAB packaging workflow.
+            // Editor's native build writes directly into the package-root folder.
             jniLibs.srcDirs("../jniLibs")
         }
     }
