@@ -134,7 +134,11 @@ if errorlevel 1 (
 popd
 
 echo [6/6] Bonus: Cloning & Building JoltPhysics C++ (JOLT_PHYSICS_DIR)...
-set "JOLT_DIR=%USERPROFILE%\JoltPhysics"
+if defined JOLT_PHYSICS_DIR (
+    set "JOLT_DIR=%JOLT_PHYSICS_DIR%"
+) else (
+    set "JOLT_DIR=%USERPROFILE%\JoltPhysics"
+)
 if not exist "%JOLT_DIR%\Build\CMakeLists.txt" (
     git clone https://github.com/jrouwe/JoltPhysics.git "%JOLT_DIR%"
 )
