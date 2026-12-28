@@ -550,8 +550,11 @@ fn build_android_jolt(
         .arg("-B")
         .arg(&build_dir)
         .arg("-G")
-        .arg("Ninja")
-        .arg(format!("-DCMAKE_MAKE_PROGRAM={}", ninja.display()))
+        .arg("Ninja");
+    if ninja.is_absolute() {
+        configure.arg(format!("-DCMAKE_MAKE_PROGRAM={}", ninja.display()));
+    }
+    configure
         .arg(format!("-DCMAKE_TOOLCHAIN_FILE={}", toolchain.display()))
         .arg("-DANDROID_PLATFORM=android-26")
         .arg(format!("-DANDROID_ABI={abi}"))
