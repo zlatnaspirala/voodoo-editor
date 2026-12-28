@@ -775,7 +775,7 @@ fn ensure_android_appcompat_theme(gradle_root: &Path) -> Result<(), String> {
     if !manifest.contains("android.permission.CAMERA") {
         manifest = manifest.replacen(
             "<uses-permission android:name=\"android.permission.INTERNET\" />",
-            "<uses-permission android:name=\"android.permission.INTERNET\" />\\n    <uses-permission android:name=\"android.permission.CAMERA\" />",
+            "<uses-permission android:name=\"android.permission.INTERNET\" />\n    <uses-permission android:name=\"android.permission.CAMERA\" />",
             1,
         );
     }
