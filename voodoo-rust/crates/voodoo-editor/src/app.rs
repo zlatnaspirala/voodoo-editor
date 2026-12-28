@@ -926,7 +926,12 @@ fn run_platform_package_build(
             }
             let native_libs_output = output_dir.join("jniLibs");
             let gradle_native_libs = gradle_root.join("jniLibs");
-            if native_libs_output != gradle_native_libs {
+            let same_native_libs_dir = native_libs_output == gradle_native_libs
+                || matches!(
+                    (native_libs_output.canonicalize(), gradle_native_libs.canonicalize()),
+                    (Ok(source), Ok(destination)) if source == destination
+                );
+            if !same_native_libs_dir {
                 if let Err(e) = copy_package_directory(&native_libs_output, &gradle_native_libs) {
                     return e;
                 }
