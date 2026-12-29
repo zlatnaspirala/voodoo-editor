@@ -350,7 +350,13 @@ fn deploy_android_apk(
         &PathBuf::from(config.android_sdk_path.trim()),
         &apk,
     )
-    .unwrap_or_else(|| "com.voodoo.rust.editor".to_owned());
+    .unwrap_or_else(|| {
+        if apk_file_name == "voodoo-runtime-debug.apk" {
+            "com.voodoo.rust.runtime".to_owned()
+        } else {
+            "com.voodoo.rust.editor".to_owned()
+        }
+    });
     let launch = Command::new(&adb)
         .arg("-s")
         .arg(serial)
