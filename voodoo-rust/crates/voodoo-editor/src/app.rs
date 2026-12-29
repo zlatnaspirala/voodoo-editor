@@ -446,6 +446,7 @@ struct PackageBuildOptions {
     web_project_json: Option<String>,
     windows_project_json: Option<String>,
     android_runtime_project_json: Option<String>,
+    android_runtime_assets: Vec<(String, Vec<u8>)>,
     windows_app_name: String,
     use_jolt: bool,
     run_web_worker: bool,
@@ -1041,6 +1042,128 @@ fn find_newest_package_artifact(root: &Path, file_name: &str) -> Option<PathBuf>
     newest.map(|(_, path)| path)
 }
 
+fn build_android_runtime_apk(
+    workspace: &Path,
+    output_dir: &Path,
+    options: &PackageBuildOptions,
+    config: &PackageConfig,
+) -> String {
+    let Some(project_json) = options.android_runtime_project_json.as_deref() else {
+        return "Android Runtime packaging requires an open project snapshot.".into();
+    };
+    let ndk = match config.validate_ndk() {
+        Ok(path) => path,
+        Err(error) => return format!("Android NDK validation failed: {error}"),
+    };
+    let sdk = match config.validate_android_sdk() {
+        Ok(path) => path,
+        Err(error) => return format!("Android SDK validation failed: {error}"),
+    };
+    let gradle_root = workspace.join("packages").join("android-runtime");
+    if !gradle_root.join("settings.gradle.kts").is_file()
+        || !gradle_root.join("app").join("build.gradle.kts").is_file()
+    {
+        return format!("Standalone Android Runtime Gradle project is incomplete: {}", gradle_root.display());
+    }
+
+    let staged_root = gradle_root.join("app/src/main/assets/voodoo-runtime");
+    if staged_root.exists() {
+        if let Err(error) = std::fs::remove_dir_all(&staged_root) {
+            return format!("Could not clear previous Android Runtime content staging: {error}");
+        }
+    }
+    let projects_dir = staged_root.join("projects");
+    if let Err(error) = std::fs::create_dir_all(&projects_dir) {
+        return format!("Could not create Android Runtime project staging directory: {error}");
+    }
+    if let Err(error) = std::fs::write(projects_dir.join("voodoo-runtime-project.json"), project_json) {
+        return format!("Could not stage the open project for Android Runtime: {error}");
+    }
+    let assets_root = staged_root.join("assets");
+    for (relative, bytes) in &options.android_runtime_assets {
+        let relative_path = Path::new(relative);
+        if relative_path.as_os_str().is_empty()
+            || relative_path.components().any(|component| !matches!(component, std::path::Component::Normal(_)))
+        {
+            return format!("Refusing unsafe Android Runtime asset path: {relative}");
+        }
+        let destination = assets_root.join(relative_path);
+        if let Some(parent) = destination.parent() {
+            if let Err(error) = std::fs::create_dir_all(parent) {
+                return format!("Could not create Android Runtime asset directory: {error}");
+            }
+        }
+        if let Err(error) = std::fs::write(&destination, bytes) {
+            return format!("Could not stage Android Runtime asset '{}': {error}", relative_path.display());
+        }
+    }
+
+    let native_output = gradle_root.join("jniLibs");
+    let arm64_dir = native_output.join("arm64-v8a");
+    if let Err(error) = std::fs::create_dir_all(&arm64_dir) {
+        return format!("Could not create Android Runtime native library directory: {error}");
+    }
+    let runtime_library = arm64_dir.join("libvoodoo_runtime.so");
+    if runtime_library.exists() {
+        if let Err(error) = std::fs::remove_file(&runtime_library) {
+            return format!("Could not remove stale Android Runtime library: {error}");
+        }
+    }
+    let target_dir = workspace.join("target").join("android-runtime");
+    let mut cargo_ndk = Command::new("cargo");
+    cargo_ndk.current_dir(workspace)
+        .env("CARGO_TARGET_DIR", &target_dir)
+        .env("ANDROID_NDK_HOME", &ndk)
+        .env("ANDROID_NDK_ROOT", &ndk)
+        .env("NDK_HOME", &ndk)
+        .env("ANDROID_HOME", &sdk)
+        .env("ANDROID_SDK_ROOT", &sdk)
+        .args(["ndk", "-t", "arm64-v8a", "-o"])
+        .arg(&native_output)
+        .args(["build", "-p", "voodoo-runtime", "--lib", "--release", "--features", "android-standalone"]);
+    if let Err(error) = run_package_command(&mut cargo_ndk, "Android Runtime native library build (cargo-ndk)") {
+        return error;
+    }
+    if !runtime_library.is_file() {
+        return format!("Cargo completed, but Android Runtime library was not found: {}", runtime_library.display());
+    }
+
+    let wrapper = if cfg!(windows) { "gradlew.bat" } else { "gradlew" };
+    let wrapper_path = gradle_root.join(wrapper);
+    let mut gradle = if wrapper_path.is_file() {
+        if cfg!(windows) {
+            let mut command = Command::new("cmd");
+            command.args(["/C", wrapper, ":app:assembleDebug"]);
+            command
+        } else {
+            let mut command = Command::new("./gradlew");
+            command.arg(":app:assembleDebug");
+            command
+        }
+    } else {
+        let mut command = Command::new("gradle");
+        command.arg(":app:assembleDebug");
+        command
+    };
+    gradle.current_dir(&gradle_root)
+        .env("ANDROID_HOME", &sdk)
+        .env("ANDROID_SDK_ROOT", &sdk)
+        .env("ANDROID_NDK_HOME", &ndk)
+        .env("ANDROID_NDK_ROOT", &ndk);
+    if let Err(error) = run_package_command(&mut gradle, "Android Runtime Gradle assembleDebug") {
+        return error;
+    }
+    let apk = gradle_root.join("app/build/outputs/apk/debug/app-debug.apk");
+    if !apk.is_file() {
+        return format!("Gradle completed, but Android Runtime APK was not found: {}", apk.display());
+    }
+    let destination = output_dir.join("voodoo-runtime-debug.apk");
+    if let Err(error) = std::fs::copy(&apk, &destination) {
+        return format!("Could not copy Android Runtime APK to {}: {error}", destination.display());
+    }
+    format!("Android Runtime APK ready: {}\\nProject and {} assets packaged. Install alongside the Editor; package id: com.voodoo.rust.runtime.", destination.display(), options.android_runtime_assets.len())
+}
+
 fn run_platform_package_build(
     target: PackageTarget,
     options: PackageBuildOptions,
@@ -1056,6 +1179,9 @@ fn run_platform_package_build(
     }
     if let Err(e) = std::fs::create_dir_all(&output_dir) {
         return format!("Could not create output folder: {e}");
+    }
+    if target == PackageTarget::AndroidRuntime {
+        return build_android_runtime_apk(&workspace, &output_dir, &options, &config);
     }
     if matches!(
         target,
@@ -4712,6 +4838,11 @@ impl VoodooEditorApp {
             web_project_json: if target == PackageTarget::Web { project_json.clone() } else { None },
             windows_project_json: if target == PackageTarget::Windows { project_json.clone() } else { None },
             android_runtime_project_json: if target == PackageTarget::AndroidRuntime { project_json } else { None },
+            android_runtime_assets: if target == PackageTarget::AndroidRuntime {
+                self.assets.entries.iter().filter_map(|entry| {
+                    self.assets.read_bytes(&entry.rel_path).map(|bytes| (entry.rel_path.clone(), bytes.to_vec()))
+                }).collect()
+            } else { Vec::new() },
             windows_app_name: if self.package_windows_app_name.trim().is_empty() { "Voodoo Rust Runtime".into() } else { self.package_windows_app_name.trim().to_owned() },
             output_dir: match target {
                 PackageTarget::Windows => self.package_windows_output.clone(),
