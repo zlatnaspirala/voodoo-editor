@@ -1147,6 +1147,10 @@ fn build_android_runtime_apk(
             command.arg(":app:assembleDebug");
             command
         }
+    } else if cfg!(windows) {
+        let mut command = Command::new("cmd");
+        command.args(["/C", "gradle", ":app:assembleDebug"]);
+        command
     } else {
         let mut command = Command::new("gradle");
         command.arg(":app:assembleDebug");
