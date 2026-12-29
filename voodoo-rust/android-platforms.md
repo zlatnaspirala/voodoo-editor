@@ -27,27 +27,58 @@ The next Android deliverable is a classic standalone game Runtime, equivalent in
 
 Keep the runtime engine crates shared. Platform launchers and packaging are target-specific; do not fork the renderer or project format for Android.
 
-### Confirmed implementation blockers in the current `dev` branch
+### Android Runtime implementation status — 2026-12-29
 
-1. **No Android Runtime entry point.** `crates/voodoo-runtime/src/bin/native.rs` ends in a desktop `EventLoop::new()` / `run_app()` main function. Unlike `voodoo-editor`, it does not expose an Android `android_main(AndroidApp)` entry point using winit's Android event-loop extension.
-2. **Missing Android target dependencies for Runtime.** `crates/voodoo-runtime/Cargo.toml` enables winit for non-Emscripten targets, but does not enable winit's `android-game-activity` feature or add the Android activity dependency used by the Editor launcher.
-3. **Runtime package root is desktop-oriented.** The native Runtime resolves its data directory from `std::env::current_exe()` and reads `projects/voodoo-runtime-project.json` plus an adjacent `assets/` directory. Android APKs do not provide this desktop executable-adjacent directory layout. Android packaging must bundle the project/assets and make them available through Android app storage or an Android asset-loading layer.
-4. **Current Android launcher is Editor-specific.** `packages/android/app/src/main/AndroidManifest.xml` names the native library `voodoo_editor`. The Runtime needs a distinct launcher/library identity so the experimental Editor build remains installable and testable.
+The first separate Runtime launcher slice is now committed on `dev`.
 
-### Recommended implementation sequence
+### Implemented
 
-1. Preserve the existing Editor Android target unchanged.
-2. Extract/reuse the standalone Runtime application loop behind a shared Runtime application module, so desktop and Android use the same game loop and systems.
-3. Add an Android Runtime library entry point using `android_main` and winit's `android-game-activity` integration. Keep Editor crates out of this dependency graph.
-4. Add a separate Android Runtime Gradle/application target and native library name; do not overwrite the Editor APK target.
-5. Define Android project packaging: include `voodoo-runtime-project.json` and referenced assets, then expose them through a safe app-private runtime data root. Preserve asset-relative references and avoid embedding large geometry into project JSON.
-6. Build and test the Runtime APK independently. Verify project loading, texture/mesh assets, input, VM execution, rendering, and logs on device.
-7. Identify and record the actual graphics backend on the device (Vulkan vs GLES/WebGL path) before optimizing performance.
+- `voodoo-runtime` can be built as an Android shared library (`cdylib`) as well as an ordinary Rust library.
+- The Runtime library exports its own `android_main` and creates a winit Android GameActivity event loop.
+- Android Runtime uses `android-activity` / `android_logger`; the desktop `main` remains the entry point for Windows/Linux/macOS.
+- The native Runtime resolves its Android data root from Android app-private storage rather than relying on the desktop executable directory.
+- A separate Gradle application exists under `packages/android-runtime/`, with application ID `com.voodoo.rust.runtime` and native library name `voodoo_runtime`.
+- The existing Editor package remains under `packages/android/`, with application ID `com.voodoo.rust.editor` and native library name `voodoo_editor`.
+- The Runtime launcher stages the packaged `voodoo-runtime/` asset directory into app-private storage before the Rust Runtime starts.
+
+### Build and package
+
+From the `voodoo-rust` workspace root, build the native Android library:
+
+```powershell
+cargo ndk -t arm64-v8a -o ./packages/android-runtime/jniLibs build -p voodoo-runtime --lib --release
+```
+
+Place the exported Runtime content under:
+
+```
+packages/android-runtime/app/src/main/assets/voodoo-runtime/
+  projects/voodoo-runtime-project.json
+  assets/...
+```
+
+Then build the APK:
+
+```powershell
+gradle -p ./packages/android-runtime :app:assembleDebug
+```
+
+See `packages/android-runtime/README.md` for the complete packaging notes.
+
+### Not yet verified / remaining work
+
+- The native Android Runtime library and APK have **not yet been built or run on a device** from this change.
+- The checked-in asset folder contains only a staging README; an exported project and every referenced asset must be copied into it before the game scene can load.
+- Verify the exact Android Rust toolchain build, Gradle packaging, install/launch, project loading, rendering, and logs on a physical device.
+- Validate touch/gameplay input. The native Runtime currently handles desktop keyboard/mouse events; Android touch controls need an explicit pass.
+- Validate physics backend behavior on Android. This initial path does not enable the optional C++ Jolt backend.
+- Identify the actual graphics backend (Vulkan vs GLES) on device before performance work.
 
 ### Acceptance criteria
 
 - Editor APK still launches the experimental full Editor.
-- Runtime APK launches directly into the game scene with no Editor UI or Editor crate dependencies.
-- Runtime loads its packaged project and all referenced assets without relying on `current_exe()` directory layout.
+- Runtime APK launches directly into the game scene with no Editor UI or Editor crate dependency.
+- Runtime loads its packaged project and all referenced assets from app-private storage.
 - Both targets can be built and installed independently.
+- Android Runtime input, VM execution, rendering, and logs are verified on device.
 - Android Runtime does not modify or vendor the external Jolt Physics source tree.
