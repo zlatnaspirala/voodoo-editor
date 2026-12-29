@@ -44,7 +44,11 @@ The first separate Runtime launcher slice is committed on `dev`. The native Runt
 
 ### Build and package
 
-From the `voodoo-rust` workspace root, build the standalone Android Runtime native library with its launcher feature enabled:
+The Editor now exposes a separate **Packages → Build Android Runtime APK…** action. It captures the currently open project, stages the project's registered assets into the Runtime APK, builds the Runtime shared library with the standalone launcher feature, and invokes the separate Gradle project under `packages/android-runtime/`.
+
+The output is written to `packages/android-runtime-build/voodoo-runtime-debug.apk` by default. The Editor Android action remains separate and continues to build the Editor APK.
+
+The equivalent native-library command, when building manually from the `voodoo-rust` workspace root, is:
 
 ```powershell
 cargo ndk -t arm64-v8a -o ./packages/android-runtime/jniLibs build -p voodoo-runtime --lib --release --features android-standalone
@@ -52,7 +56,7 @@ cargo ndk -t arm64-v8a -o ./packages/android-runtime/jniLibs build -p voodoo-run
 
 Do not enable `android-standalone` when building the Editor. The Editor build must continue to link its own Android launcher without a second exported `android_main` symbol.
 
-Place the exported Runtime content under:
+The build action stages content under:
 
 ```
 packages/android-runtime/app/src/main/assets/voodoo-runtime/
@@ -60,13 +64,7 @@ packages/android-runtime/app/src/main/assets/voodoo-runtime/
   assets/...
 ```
 
-Then build the APK:
-
-```powershell
-gradle -p ./packages/android-runtime :app:assembleDebug
-```
-
-See `packages/android-runtime/README.md` for the complete packaging notes.
+It then builds the APK through the separate Runtime Gradle project. See `packages/android-runtime/README.md` for details.
 
 ### Not yet verified / remaining work
 
