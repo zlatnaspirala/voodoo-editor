@@ -1,13 +1,13 @@
 //! Backend-independent runtime dependency boundary for Voodoo Rust.
+//!
+//! This crate intentionally does not depend on editor UI, windowing, packaging,
+//! or graphics-backend implementation crates. Games can depend on this facade
+//! to access the engine systems without pulling in the editor application.
 
 // The Android application loop is compiled from the native binary module. Alias
 // this library crate to its package name so that module's existing imports
 // resolve exactly as they do when it is built as the desktop binary.
 extern crate self as voodoo_runtime;
-//!
-//! This crate intentionally does not depend on editor UI, windowing, packaging,
-//! or graphics-backend implementation crates. Games can depend on this facade
-//! to access the engine systems without pulling in the editor application.
 
 pub mod animation;
 pub mod cinematic;
@@ -37,7 +37,6 @@ pub use voodoo_ui as ui;
 pub use networking::apply_replication_packets;
 pub use scripts::{execute_main_script_frame, execute_sub_script_event, execute_sub_script_frame, reset_sub_script_runtime};
 
- 
 // The standalone native game application is compiled into the Android library only.
 // It reuses this crate and shared engine systems without linking the Editor crate.
 #[cfg(target_os = "android")]
