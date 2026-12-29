@@ -33,9 +33,19 @@ namespace Layers {
 
 class BPLayerInterfaceImpl final : public JPH::BroadPhaseLayerInterface {
 public:
-    JPH::uint GetNumBroadPhaseLayers() const override { return Layers::NUM_LAYERS; }
+    JPH::uint GetNumBroadPhaseLayers() const override {
+        return Layers::NUM_LAYERS;
+    }
+
     JPH::BroadPhaseLayer GetBroadPhaseLayer(JPH::ObjectLayer inLayer) const override {
-        return JPH::BroadPhaseLayer(static_cast<JPH::BroadPhaseLayer::Type>(inLayer));
+        return JPH::BroadPhaseLayer(
+            static_cast<JPH::BroadPhaseLayer::Type>(inLayer)
+        );
+    }
+
+    const char *GetBroadPhaseLayerName(JPH::BroadPhaseLayer inLayer) const override {
+        (void)inLayer;
+        return "BroadPhase";
     }
 };
 
