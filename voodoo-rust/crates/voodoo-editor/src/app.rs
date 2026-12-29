@@ -1172,7 +1172,7 @@ fn build_android_runtime_apk(
     if let Err(error) = std::fs::copy(&apk, &destination) {
         return format!("Could not copy Android Runtime APK to {}: {error}", destination.display());
     }
-    format!("Android Runtime APK ready: {}\\nProject and {} assets packaged. Install alongside the Editor; package id: com.voodoo.rust.runtime.", destination.display(), options.android_runtime_assets.len())
+    format!("Android Runtime APK ready: {}\nProject and {} assets packaged. Install alongside the Editor; package id: com.voodoo.rust.runtime.", destination.display(), options.android_runtime_assets.len())
 }
 
 fn run_platform_package_build(
@@ -6675,6 +6675,7 @@ impl VoodooEditorApp {
                                 ("web-runtime", "HTML5 runtime target"),
                                 ("web-editor", "WebEditor target"),
                                 ("windows-package", "Windows package target"),
+                                ("android-runtime", "Android Runtime package target"),
                             ] {
                                 if ui.button(format!("Clear {label}")).clicked() {
                                     self.package_status = clear_target_subcache(folder, label)
