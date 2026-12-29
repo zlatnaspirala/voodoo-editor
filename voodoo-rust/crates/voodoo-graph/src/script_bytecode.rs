@@ -13,6 +13,36 @@ pub enum EventKind {
     OnUiClick,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RuntimePlatform {
+    Windows,
+    Linux,
+    MacOS,
+    Html5,
+    Android,
+    Ios,
+    Other,
+}
+
+impl RuntimePlatform {
+    pub const fn current() -> Self {
+        #[cfg(target_arch = "wasm32")]
+        { return Self::Html5; }
+        #[cfg(target_os = "android")]
+        { return Self::Android; }
+        #[cfg(target_os = "ios")]
+        { return Self::Ios; }
+        #[cfg(target_os = "windows")]
+        { return Self::Windows; }
+        #[cfg(target_os = "linux")]
+        { return Self::Linux; }
+        #[cfg(target_os = "macos")]
+        { return Self::MacOS; }
+        #[allow(unreachable_code)]
+        Self::Other
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum Value {
     Float(f32),
@@ -167,6 +197,7 @@ pub enum OpCode {
     Or { dst: u16, a: u16, b: u16 },
     Not { dst: u16, src: u16 },
     JumpIfFalse { cond: u16, target_ip: usize },
+    JumpIfPlatform { platform: RuntimePlatform, target_ip: usize },
     Jump { target_ip: usize },
 
     // Scene & Transform actions (Position, Rotation, Scale)
