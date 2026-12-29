@@ -1,5 +1,5 @@
 use crate::node::{GraphError, NodeGraph, NodeId, PinDef, PinDefault, PinType};
-use crate::script_bytecode::{CompiledProgram, EventKind, OpCode, Value};
+use crate::script_bytecode::{CompiledProgram, EventKind, OpCode, RuntimePlatform, Value};
 use glam::{Vec2, Vec3, Vec4};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -254,6 +254,7 @@ pub enum ScriptNodeKind {
     Vec4ToString,
 
     // Logic & Control Flow
+    PlatformBranch,
     CmpGt,
     CmpLt,
     CmpEq,
@@ -462,7 +463,8 @@ pub fn script_node_category(kind: ScriptNodeKind) -> ScriptNodeCategory {
         | ScriptNodeKind::Vec3ToString
         | ScriptNodeKind::Vec4ToString => ScriptNodeCategory::Conversions,
 
-        ScriptNodeKind::CmpGt
+        ScriptNodeKind::PlatformBranch
+        | ScriptNodeKind::CmpGt
         | ScriptNodeKind::CmpLt
         | ScriptNodeKind::CmpEq
         | ScriptNodeKind::And
@@ -642,6 +644,7 @@ pub fn script_node_catalog() -> &'static [ScriptNodeKind] {
         ScriptNodeKind::Vec3ToString,
         ScriptNodeKind::Vec4ToString,
         // Flow
+        ScriptNodeKind::PlatformBranch,
         ScriptNodeKind::CmpGt,
         ScriptNodeKind::CmpLt,
         ScriptNodeKind::CmpEq,
@@ -1229,6 +1232,19 @@ pub fn script_node_spec(kind: ScriptNodeKind) -> (&'static str, Vec<PinDef>, Vec
             "Not",
             vec![PinDef::input("x", PinType::Bool, PinDefault::Bool(false))],
             vec![PinDef::output("res", PinType::Bool)],
+        ),
+        ScriptNodeKind::PlatformBranch => (
+            "Platform",
+            vec![PinDef::input_exec("exec")],
+            vec![
+                PinDef::output("Windows", PinType::Exec),
+                PinDef::output("Linux", PinType::Exec),
+                PinDef::output("macOS", PinType::Exec),
+                PinDef::output("HTML5", PinType::Exec),
+                PinDef::output("Android", PinType::Exec),
+                PinDef::output("iOS", PinType::Exec),
+                PinDef::output("Other", PinType::Exec),
+            ],
         ),
         ScriptNodeKind::Branch => (
             "Branch (If)",
@@ -3032,7 +3048,9 @@ pub fn compile_visual_script_with_variables(
         let prelude_len = data_ops.len() + action_consts.len();
         for op in &mut chain {
             match op {
-                OpCode::JumpIfFalse { target_ip, .. } | OpCode::Jump { target_ip } => {
+                OpCode::JumpIfFalse { target_ip, .. }
+                | OpCode::JumpIfPlatform { target_ip, .. }
+                | OpCode::Jump { target_ip } => {
                     *target_ip += prelude_len;
                 }
                 OpCode::StoreVariable { refresh_prelude_len, .. } => {
@@ -3079,6 +3097,41 @@ fn emit_exec_node(
     };
 
     match node.kind {
+        ScriptNodeKind::PlatformBranch => {
+            let branches = [
+                (RuntimePlatform::Windows, 0),
+                (RuntimePlatform::Linux, 1),
+                (RuntimePlatform::MacOS, 2),
+                (RuntimePlatform::Html5, 3),
+                (RuntimePlatform::Android, 4),
+                (RuntimePlatform::Ios, 5),
+                (RuntimePlatform::Other, 6),
+            ];
+            let mut branch_jumps = Vec::with_capacity(branches.len());
+            for (platform, output_pin) in branches {
+                let jump_idx = ops.len();
+                ops.push(OpCode::JumpIfPlatform { platform, target_ip: 0 });
+                branch_jumps.push((jump_idx, output_pin));
+            }
+            let jump_end_idx = ops.len();
+            ops.push(OpCode::Jump { target_ip: 0 });
+            for ((jump_idx, output_pin), (platform, _)) in branch_jumps.iter().zip(branches.iter()) {
+                let branch_start = ops.len();
+                if let OpCode::JumpIfPlatform { target_ip, .. } = &mut ops[*jump_idx] {
+                    *target_ip = branch_start;
+                }
+                let mut branch_visited = HashSet::new();
+                for target in graph.exec_targets(node_id, *output_pin) {
+                    emit_exec_node(graph, target, variables, resolve_in, reg_map, ops, &mut branch_visited);
+                }
+                let _ = platform;
+            }
+            let end_ip = ops.len();
+            if let OpCode::Jump { target_ip } = &mut ops[jump_end_idx] {
+                *target_ip = end_ip;
+            }
+            return;
+        }
         ScriptNodeKind::Branch => {
             let cond = resolve_in(node_id, 1);
             let jmp_false_idx = ops.len();
