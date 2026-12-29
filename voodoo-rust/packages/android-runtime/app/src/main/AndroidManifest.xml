@@ -18,7 +18,7 @@
 
         <activity
             android:name="com.voodoo.rust.runtime.MainActivity"
-            android:theme="@android:style/Theme.Material.NoActionBar"
+            android:theme="@style/Theme.VoodooRuntime"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|keyboard|navigation|uiMode|density|layoutDirection"
             android:exported="true"
             android:launchMode="singleTask"
