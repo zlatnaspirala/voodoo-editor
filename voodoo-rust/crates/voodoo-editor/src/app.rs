@@ -856,6 +856,77 @@ fn ensure_android_appcompat_theme(gradle_root: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Configure the standalone Android Runtime launcher theme immediately before
+/// Gradle packaging. This is intentionally separate from the Android Editor
+/// theme setup: the Runtime launcher is a GameActivity/AppCompatActivity and
+/// must receive an AppCompat theme on its own activity declaration.
+fn ensure_android_runtime_appcompat_theme(gradle_root: &Path) -> Result<(), String> {
+    let app_dir = gradle_root.join("app");
+    let styles_path = app_dir.join("src/main/res/values/styles.xml");
+    let manifest_path = app_dir.join("src/main/AndroidManifest.xml");
+    let gradle_path = app_dir.join("build.gradle.kts");
+
+    let styles_dir = styles_path
+        .parent()
+        .ok_or_else(|| "Android Runtime styles path has no parent directory".to_string())?;
+    std::fs::create_dir_all(styles_dir)
+        .map_err(|e| format!("Could not create Android Runtime theme resources: {e}"))?;
+    let styles = r#"<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.VoodooRuntime" parent="Theme.AppCompat.Light.NoActionBar" />
+</resources>
+"#;
+    std::fs::write(&styles_path, styles)
+        .map_err(|e| format!("Could not write Android Runtime AppCompat theme {}: {e}", styles_path.display()))?;
+
+    let mut manifest = std::fs::read_to_string(&manifest_path)
+        .map_err(|e| format!("Could not read Android Runtime manifest {}: {e}", manifest_path.display()))?;
+    manifest = manifest.replace(
+        "@android:style/Theme.Material.NoActionBar",
+        "@style/Theme.VoodooRuntime",
+    );
+
+    let activity_name = "android:name=\"com.voodoo.rust.runtime.MainActivity\"";
+    let activity_start = manifest
+        .find(activity_name)
+        .ok_or_else(|| format!("Runtime MainActivity was not found in {}", manifest_path.display()))?;
+    let activity_open_end = manifest[activity_start..]
+        .find('>')
+        .map(|offset| activity_start + offset)
+        .ok_or_else(|| format!("Runtime MainActivity declaration is incomplete in {}", manifest_path.display()))?;
+    let activity_open = &manifest[activity_start..=activity_open_end];
+    if let Some(theme_attr) = activity_open.find("android:theme=\"") {
+        let value_start = activity_start + theme_attr + "android:theme=\"".len();
+        let value_end = manifest[value_start..]
+            .find('"')
+            .map(|offset| value_start + offset)
+            .ok_or_else(|| "Runtime MainActivity theme attribute is incomplete".to_string())?;
+        manifest.replace_range(value_start..value_end, "@style/Theme.VoodooRuntime");
+    } else {
+        manifest.insert_str(activity_open_end, " android:theme=\"@style/Theme.VoodooRuntime\"");
+    }
+    std::fs::write(&manifest_path, manifest)
+        .map_err(|e| format!("Could not apply Android Runtime AppCompat theme {}: {e}", manifest_path.display()))?;
+
+    let mut gradle = std::fs::read_to_string(&gradle_path)
+        .map_err(|e| format!("Could not read Android Runtime Gradle file {}: {e}", gradle_path.display()))?;
+    if !gradle.contains("androidx.appcompat:appcompat") {
+        let dependencies = "dependencies {";
+        let insert_at = gradle
+            .find(dependencies)
+            .map(|offset| offset + dependencies.len())
+            .ok_or_else(|| format!("Android Runtime dependencies block is missing in {}", gradle_path.display()))?;
+        gradle.insert_str(
+            insert_at,
+            "\n    implementation(\"androidx.appcompat:appcompat:1.7.1\")",
+        );
+        std::fs::write(&gradle_path, gradle)
+            .map_err(|e| format!("Could not add Android Runtime AppCompat dependency {}: {e}", gradle_path.display()))?;
+    }
+
+    Ok(())
+}
+
 fn cmake_version_from_dir(path: &Path) -> (u32, u32, u32) {
     let version = path.file_name().and_then(|name| name.to_str()).unwrap_or("");
     let mut parts = version.split('.').map(|part| {
@@ -1071,6 +1142,9 @@ fn build_android_runtime_apk(
         || !gradle_root.join("app").join("build.gradle.kts").is_file()
     {
         return format!("Standalone Android Runtime Gradle project is incomplete: {}", gradle_root.display());
+    }
+    if let Err(error) = ensure_android_runtime_appcompat_theme(&gradle_root) {
+        return format!("Could not configure Android Runtime AppCompat theme: {error}");
     }
 
     let staged_root = gradle_root.join("app/src/main/assets/voodoo-runtime");
