@@ -1120,6 +1120,14 @@ fn find_newest_package_artifact(root: &Path, file_name: &str) -> Option<PathBuf>
     newest.map(|(_, path)| path)
 }
 
+fn runtime_project_fingerprint(bytes: &[u8]) -> String {
+    // Stable across Editor and Android Runtime processes; used only to verify package identity.
+    let hash = bytes.iter().fold(0xcbf29ce484222325u64, |hash, byte| {
+        (hash ^ u64::from(*byte)).wrapping_mul(0x100000001b3)
+    });
+    format!("{hash:016x}")
+}
+
 fn build_android_runtime_apk(
     workspace: &Path,
     output_dir: &Path,
@@ -1157,9 +1165,28 @@ fn build_android_runtime_apk(
     if let Err(error) = std::fs::create_dir_all(&projects_dir) {
         return format!("Could not create Android Runtime project staging directory: {error}");
     }
-    if let Err(error) = std::fs::write(projects_dir.join("voodoo-runtime-project.json"), project_json) {
+    let project_path = projects_dir.join("voodoo-runtime-project.json");
+    if let Err(error) = std::fs::write(&project_path, project_json) {
         return format!("Could not stage the open project for Android Runtime: {error}");
     }
+    let project_bytes = match std::fs::read(&project_path) {
+        Ok(bytes) => bytes,
+        Err(error) => return format!("Could not verify staged Android Runtime project: {error}"),
+    };
+    if project_bytes != project_json.as_bytes() {
+        return "Android Runtime project staging verification failed: staged JSON differs from the open Editor snapshot.".into();
+    }
+    let project_value: serde_json::Value = match serde_json::from_slice(&project_bytes) {
+        Ok(value) => value,
+        Err(error) => return format!("Could not inspect staged Android Runtime project identity: {error}"),
+    };
+    let project_name = project_value.get("project_name").and_then(serde_json::Value::as_str).unwrap_or("<unnamed>");
+    let entity_count = project_value.get("entities").and_then(serde_json::Value::as_array).map_or(0, Vec::len);
+    let project_hash = runtime_project_fingerprint(&project_bytes);
+    eprintln!(
+        "[AndroidRuntimeBuild] source=open-editor-snapshot project='{}' entities={} bytes={} fnv1a64={} staged={}",
+        project_name, entity_count, project_bytes.len(), project_hash, project_path.display()
+    );
     let assets_root = staged_root.join("assets");
     if let Err(error) = std::fs::create_dir_all(&assets_root) {
         return format!("Could not create Android Runtime assets directory: {error}");
@@ -1282,7 +1309,7 @@ fn build_android_runtime_apk(
     if let Err(error) = std::fs::copy(&apk, &destination) {
         return format!("Could not copy Android Runtime APK to {}: {error}", destination.display());
     }
-    format!("Android Runtime APK ready: {}\nProject and {} assets packaged. Package id: com.voodoo.rust.runtime.", destination.display(), options.android_runtime_assets.len())
+    format!("Android Runtime APK ready: {}\nProject '{}' ({} entities, FNV-1a {}) and {} assets packaged. Package id: com.voodoo.rust.runtime.", destination.display(), project_name, entity_count, project_hash, options.android_runtime_assets.len())
 }
 
 fn run_platform_package_build(
