@@ -1321,6 +1321,7 @@ fn run_platform_package_build(
             }
             format!("Windows build completed: {}", destination.display())
         }
+        PackageTarget::AndroidRuntime => unreachable!("Android Runtime packaging is handled before the shared package builder"),
         PackageTarget::Android | PackageTarget::AndroidTv => {
             let ndk = match config.validate_ndk() {
                 Ok(path) => path,
@@ -8041,12 +8042,12 @@ impl VoodooEditorApp {
                                     ui.checkbox(&mut self.package_use_jolt, "Compile with Jolt Physics (jolt-cpp)");
                                 } else {
                                     ui.colored_label(egui::Color32::LIGHT_GREEN, "Uses the standalone voodoo-runtime launcher — no Editor UI.");
-                                    ui.small("Currently packages ARM64 (arm64-v8a) only. The open project and workspace assets are staged into the APK.");
+                                    ui.small("Currently packages ARM64 (arm64-v8a) only. The open project and its registered assets are staged into the APK.");
                                 }
                                 ui.separator();
                                 if target == PackageTarget::Android {
                                     ui.checkbox(&mut self.package_android_signing, "Create and sign Google Play AAB");
-                                } else {
+                                } else if target == PackageTarget::AndroidTv {
                                     ui.add_enabled(false, egui::Checkbox::new(
                                         &mut self.package_android_signing,
                                         "Google Play AAB (Android TV launcher not configured)",
