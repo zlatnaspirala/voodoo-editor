@@ -1,4 +1,9 @@
 //! Backend-independent runtime dependency boundary for Voodoo Rust.
+
+// The Android application loop is compiled from the native binary module. Alias
+// this library crate to its package name so that module's existing imports
+// resolve exactly as they do when it is built as the desktop binary.
+extern crate self as voodoo_runtime;
 //!
 //! This crate intentionally does not depend on editor UI, windowing, packaging,
 //! or graphics-backend implementation crates. Games can depend on this facade
