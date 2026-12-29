@@ -37,11 +37,11 @@ pub use voodoo_ui as ui;
 pub use networking::apply_replication_packets;
 pub use scripts::{execute_main_script_frame, execute_sub_script_event, execute_sub_script_frame, reset_sub_script_runtime};
 
-// The standalone native game application is compiled into the Android library only.
-// It reuses this crate and shared engine systems without linking the Editor crate.
-#[cfg(target_os = "android")]
+// The Android launcher symbol belongs only to the standalone Runtime APK.
+// The Editor links this crate as a dependency and provides its own android_main.
+#[cfg(all(target_os = "android", feature = "android-standalone"))]
 #[path = "bin/native.rs"]
 mod native_app;
 
-#[cfg(target_os = "android")]
+#[cfg(all(target_os = "android", feature = "android-standalone"))]
 pub use native_app::android_main;
