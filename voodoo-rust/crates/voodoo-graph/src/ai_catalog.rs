@@ -216,6 +216,10 @@ fn node_semantics(
             "Execution event fired on each visual-script update.",
             &["tick", "update", "every", "frame", "loop", "event", "exec"][..],
         ),
+        ScriptNodeKind::PlatformBranch => (
+            "Route execution to the output matching the current runtime platform: Windows, Linux, macOS, HTML5, Android, iOS, or Other.",
+            &["platform", "target", "operating system", "windows", "linux", "macos", "web", "html5", "android", "ios", "conditional", "branch"][..],
+        ),
         ScriptNodeKind::Branch => (
             "Choose an execution path based on a boolean condition.",
             &["if", "else", "condition", "branch", "decision", "logic"][..],
