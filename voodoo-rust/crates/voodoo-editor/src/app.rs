@@ -316,6 +316,7 @@ fn android_apk_package_name(sdk: &Path, apk: &Path) -> Option<String> {
 fn deploy_android_apk(
     config: &PackageConfig,
     output_dir: &str,
+    apk_file_name: &str,
     serial: &str,
 ) -> Result<String, String> {
     let adb = android_adb_path(config)?;
@@ -325,7 +326,7 @@ fn deploy_android_apk(
     } else {
         package_workspace_root().join(output_path)
     };
-    let apk = output_path.join("voodoo-debug.apk");
+    let apk = output_path.join(apk_file_name);
     if !apk.is_file() {
         return Err(format!("Android debug APK is missing: {}", apk.display()));
     }
@@ -1122,6 +1123,20 @@ fn build_android_runtime_apk(
             return format!("Could not remove stale Android Runtime library: {error}");
         }
     }
+    let jolt_root = if options.use_jolt {
+        let root = match config.validate_jolt() {
+            Ok(path) => path,
+            Err(error) => return format!("Jolt path validation failed: {error}"),
+        };
+        match build_android_jolt(&root, &ndk, Some(&sdk), "arm64-v8a") {
+            Ok(archive) => eprintln!("Android Jolt ready for arm64-v8a: {}", archive.display()),
+            Err(error) => return error,
+        }
+        Some(root)
+    } else {
+        None
+    };
+
     let target_dir = workspace.join("target").join("android-runtime");
     let mut cargo_ndk = Command::new("cargo");
     cargo_ndk.current_dir(workspace)
@@ -1133,7 +1148,16 @@ fn build_android_runtime_apk(
         .env("ANDROID_SDK_ROOT", &sdk)
         .args(["ndk", "-t", "arm64-v8a", "-o"])
         .arg(&native_output)
-        .args(["build", "-p", "voodoo-runtime", "--lib", "--release", "--features", "android-standalone"]);
+        .args(["build", "-p", "voodoo-runtime", "--lib", "--release"]);
+    if let Some(jolt) = jolt_root.as_deref() {
+        cargo_ndk.env("JOLT_PHYSICS_DIR", jolt);
+    }
+    let runtime_features = if options.use_jolt {
+        "android-standalone,voodoo-physics/jolt-cpp"
+    } else {
+        "android-standalone"
+    };
+    cargo_ndk.args(["--features", runtime_features]);
     if let Err(error) = run_package_command(&mut cargo_ndk, "Android Runtime native library build (cargo-ndk)") {
         return error;
     }
@@ -1184,7 +1208,7 @@ fn build_android_runtime_apk(
     if let Err(error) = std::fs::copy(&apk, &destination) {
         return format!("Could not copy Android Runtime APK to {}: {error}", destination.display());
     }
-    format!("Android Runtime APK ready: {}\nProject and {} assets packaged. Install alongside the Editor; package id: com.voodoo.rust.runtime.", destination.display(), options.android_runtime_assets.len())
+    format!("Android Runtime APK ready: {}\nProject and {} assets packaged. Package id: com.voodoo.rust.runtime.", destination.display(), options.android_runtime_assets.len())
 }
 
 fn run_platform_package_build(
@@ -4961,19 +4985,23 @@ impl VoodooEditorApp {
         });
     }
 
-    fn start_android_apk_deploy(&mut self) {
+    fn start_android_apk_deploy(&mut self, target: PackageTarget) {
         if self.adb_task_running || self.adb_selected_device.is_empty() {
             return;
         }
         let config = self.package_config.clone();
-        let output_dir = self.package_android_output.clone();
+        let (output_dir, apk_file_name) = if target == PackageTarget::AndroidRuntime {
+            (self.package_android_runtime_output.clone(), "voodoo-runtime-debug.apk")
+        } else {
+            (self.package_android_output.clone(), "voodoo-debug.apk")
+        };
         let serial = self.adb_selected_device.clone();
         let (tx, rx) = mpsc::channel();
         self.adb_task_running = true;
         self.adb_status = format!("Installing APK on {serial}…");
         self.adb_task_rx = Some(rx);
         std::thread::spawn(move || {
-            let result = deploy_android_apk(&config, &output_dir, &serial);
+            let result = deploy_android_apk(&config, &output_dir, apk_file_name, &serial);
             let _ = tx.send(AdbTaskResult::Deploy(result));
         });
     }
@@ -6766,7 +6794,7 @@ impl VoodooEditorApp {
                             if let Some(icon) = android_icon {
                                 ui.add(egui::Image::new((icon, egui::vec2(22.0, 22.0))));
                             }
-                            if ui.button("Build Android Editor…").clicked() {
+                            if ui.button("Build Android Editor… (EXPERIMENTAL)").clicked() {
                                 self.package_target_popup = Some(PackageTarget::Android);
                                 ui.close_menu();
                             }
@@ -6802,7 +6830,7 @@ impl VoodooEditorApp {
                                 self.package_target_popup = Some(PackageTarget::Web);
                                 ui.close_menu();
                             }
-                            if ui.button("Build WebEditor…").clicked() {
+                            if ui.button("Build WebEditor… (EXPERIMENTAL)").clicked() {
                                 self.package_target_popup = Some(PackageTarget::WebEditor);
                                 ui.close_menu();
                             }
@@ -7880,11 +7908,11 @@ impl VoodooEditorApp {
                     PackageTarget::Windows => "Build Windows Package",
                     PackageTarget::Linux => "Build Linux Package",
                     PackageTarget::MacOS => "Build macOS Package",
-                    PackageTarget::Android => "Build Android Editor Package",
+                    PackageTarget::Android => "Build Android Editor Package (EXPERIMENTAL)",
                     PackageTarget::AndroidRuntime => "Build Android Runtime APK",
                     PackageTarget::AndroidTv => "Build Android TV Package",
                     PackageTarget::Web => "Build Web Package",
-                    PackageTarget::WebEditor => "Build WebEditor Package",
+                    PackageTarget::WebEditor => "Build WebEditor Package (EXPERIMENTAL)",
                     PackageTarget::SteamDeck => "Build Steam Deck Package",
                     PackageTarget::RaspberryPi => "Build Raspberry Pi Package",
                 };
@@ -8051,9 +8079,21 @@ impl VoodooEditorApp {
                                         }
                                     });
                                 }
-                                if target != PackageTarget::AndroidRuntime {
-                                    ui.checkbox(&mut self.package_use_jolt, "Compile with Jolt Physics (jolt-cpp)");
-                                } else {
+                                ui.checkbox(&mut self.package_use_jolt, "Compile with Jolt Physics (jolt-cpp)");
+                                if self.package_use_jolt {
+                                    match self.package_config.validate_jolt() {
+                                        Ok(_) => {
+                                            ui.colored_label(egui::Color32::LIGHT_GREEN, "Jolt source path valid");
+                                            if target == PackageTarget::AndroidRuntime {
+                                                ui.small("Builds Jolt for arm64-v8a and links it into the standalone Runtime.");
+                                            }
+                                        }
+                                        Err(error) => {
+                                            ui.colored_label(egui::Color32::YELLOW, error);
+                                        }
+                                    }
+                                }
+                                if target == PackageTarget::AndroidRuntime {
                                     ui.colored_label(egui::Color32::LIGHT_GREEN, "Uses the standalone voodoo-runtime launcher — no Editor UI.");
                                     ui.small("Currently packages ARM64 (arm64-v8a) only. The open project and its registered assets are staged into the APK.");
                                 }
@@ -8156,16 +8196,21 @@ impl VoodooEditorApp {
                                     );
                                 });
                         }
+                        let (android_apk_output, android_apk_name) = if target == PackageTarget::AndroidRuntime {
+                            (&self.package_android_runtime_output, "voodoo-runtime-debug.apk")
+                        } else {
+                            (&self.package_android_output, "voodoo-debug.apk")
+                        };
                         let android_apk_path = {
-                            let output_dir = PathBuf::from(self.package_android_output.trim());
+                            let output_dir = PathBuf::from(android_apk_output.trim());
                             let output_dir = if output_dir.is_absolute() {
                                 output_dir
                             } else {
                                 package_workspace_root().join(output_dir)
                             };
-                            output_dir.join("voodoo-debug.apk")
+                            output_dir.join(android_apk_name)
                         };
-                        if target == PackageTarget::Android && android_apk_path.is_file() {
+                        if matches!(target, PackageTarget::Android | PackageTarget::AndroidRuntime) {
                             ui.separator();
                             ui.heading("USB Device Deployment");
                             ui.horizontal(|ui| {
@@ -8211,13 +8256,16 @@ impl VoodooEditorApp {
                                     }
                                 });
                             ui.add_enabled_ui(
-                                !self.adb_task_running && !self.adb_selected_device.is_empty(),
+                                android_apk_path.is_file() && !self.adb_task_running && !self.adb_selected_device.is_empty(),
                                 |ui| {
                                     if ui.button("Install & Launch on Device").clicked() {
-                                        self.start_android_apk_deploy();
+                                        self.start_android_apk_deploy(target);
                                     }
                                 },
                             );
+                            if !android_apk_path.is_file() {
+                                ui.small("Build the APK first to enable device installation.");
+                            }
                             ui.label(egui::RichText::new(&self.adb_status).small());
                             ui.small("Requires Android USB debugging. Accept the RSA authorization prompt on the device.");
                             if !authorized_devices.is_empty() {
