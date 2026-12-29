@@ -105,8 +105,14 @@ impl WgpuRhiDevice {
             power_preference: wgpu::PowerPreference::HighPerformance,
             compatible_surface: Some(&surface),
             force_fallback_adapter,
-        }))
-        .ok_or(RhiError::NoAdapter)?;
+        }));
+        let Some(adapter) = adapter else {
+            #[cfg(target_os = "android")]
+            log::error!(
+                "[AndroidGraphics] No compatible GPU adapter found. Tried Vulkan and OpenGL ES 3.x (wgpu GL backend); OpenGL ES 2.0 is not supported."
+            );
+            return Err(RhiError::NoAdapter);
+        };
 
         Ok((surface, adapter))
     }
@@ -205,6 +211,46 @@ impl WgpuRhiDevice {
             has_indirect,
             has_vs_storage
         );
+
+        #[cfg(target_os = "android")]
+        {
+            let api_description = match info.backend {
+                wgpu::Backend::Vulkan => "Vulkan selected; OpenGL ES fallback was not needed",
+                wgpu::Backend::Gl => "OpenGL ES 3.x selected; Vulkan was unavailable or not selected. GLES 2.0 is not supported by this wgpu backend",
+                _ => "Unexpected non-Android graphics backend",
+            };
+            log::info!(
+                "[AndroidGraphics] {}",
+                api_description
+            );
+            log::info!(
+                "[AndroidGraphics] Adapter: name='{}' vendor=0x{:04x} device=0x{:04x} type={:?} driver='{}' driver_info='{}'",
+                info.name,
+                info.vendor,
+                info.device,
+                info.device_type,
+                info.driver,
+                info.driver_info
+            );
+            log::info!(
+                "[AndroidGraphics] Capabilities: compute={} indirect={} vertex_storage={} subgroups={} multi_draw_indirect={} float32_filterable={} timestamp_query={} max_texture_2d={} max_storage_buffers_per_stage={}",
+                has_compute,
+                has_indirect,
+                has_vs_storage,
+                has_subgroups,
+                has_mdi,
+                has_f32_filter,
+                has_timestamps,
+                limits.max_texture_dimension_2d,
+                limits.max_storage_buffers_per_shader_stage
+            );
+            log::info!(
+                "[AndroidGraphics] Surface: format={:?} present_modes={:?} alpha_modes={:?}",
+                format,
+                surface_caps.present_modes,
+                surface_caps.alpha_modes
+            );
+        }
 
         let caps = DeviceCaps {
             subgroups: has_subgroups,
