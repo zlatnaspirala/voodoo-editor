@@ -2,6 +2,12 @@
 
 This is a separate Android application for the standalone game Runtime. It does not use the Editor launcher, Editor crate, or Editor UI.
 
+## Build from the Editor
+
+Use **Packages → Build Android Runtime APK…** in the Voodoo Editor. The action captures the currently open project, copies all registered project assets into the APK staging directory, builds the ARM64 Runtime native library with `android-standalone`, runs Gradle, and copies the finished APK to `packages/android-runtime-build/voodoo-runtime-debug.apk` by default.
+
+This is separate from **Build Android Editor…**. The Editor APK continues to use `voodoo_editor`; the standalone game APK uses `voodoo_runtime` and application ID `com.voodoo.rust.runtime`.
+
 ## Build the native Runtime library
 
 From the `voodoo-rust` workspace root:
@@ -28,7 +34,7 @@ Keep asset paths relative to the Runtime package's `assets/` directory. Do not p
 
 The launcher copies this directory to the app-private `files/voodoo-runtime/` directory before the Rust Runtime starts. The Runtime reads the project and assets from that directory.
 
-The checked-in `README.txt` is only a staging placeholder. A real exported project and all referenced assets must be copied here before expecting a game scene to load.
+The Editor build action recreates this staging directory from the currently open project on each build, including its registered assets. The checked-in `README.txt` is only a placeholder for manual Gradle builds.
 
 ## Build the APK
 
