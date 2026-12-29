@@ -7,8 +7,10 @@ This is a separate Android application for the standalone game Runtime. It does 
 From the `voodoo-rust` workspace root:
 
 ```powershell
-cargo ndk -t arm64-v8a -o ./packages/android-runtime/jniLibs build -p voodoo-runtime --lib --release
+cargo ndk -t arm64-v8a -o ./packages/android-runtime/jniLibs build -p voodoo-runtime --lib --release --features android-standalone
 ```
+
+The `android-standalone` feature enables the Runtime's exported `android_main` symbol. It is deliberately opt-in: when the Editor links `voodoo-runtime` as a dependency, that symbol stays disabled so it cannot collide with the Editor's own Android launcher.
 
 The Android library target exports `android_main` from `libvoodoo_runtime.so`. The existing Editor app continues to use its separate `voodoo_editor` library and package.
 
@@ -24,7 +26,7 @@ packages/android-runtime/app/src/main/assets/voodoo-runtime/
 
 Keep asset paths relative to the Runtime package's `assets/` directory. Do not place large geometry payloads inline in the project JSON.
 
-The launcher copies this directory to the app-private `files/voodoo-runtime/` directory before starting Rust. The Runtime reads the project and assets from that directory.
+The launcher copies this directory to the app-private `files/voodoo-runtime/` directory before the Rust Runtime starts. The Runtime reads the project and assets from that directory.
 
 The checked-in `README.txt` is only a staging placeholder. A real exported project and all referenced assets must be copied here before expecting a game scene to load.
 
