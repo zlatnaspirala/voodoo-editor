@@ -1080,6 +1080,13 @@ fn build_android_runtime_apk(
         return format!("Could not stage the open project for Android Runtime: {error}");
     }
     let assets_root = staged_root.join("assets");
+    if let Err(error) = std::fs::create_dir_all(&assets_root) {
+        return format!("Could not create Android Runtime assets directory: {error}");
+    }
+    // Keep the directory present in APKs even when the project has no external assets.
+    if let Err(error) = std::fs::write(assets_root.join(".voodoo-assets"), b"Voodoo Runtime assets") {
+        return format!("Could not initialize Android Runtime assets directory: {error}");
+    }
     for (relative, bytes) in &options.android_runtime_assets {
         let relative_path = Path::new(relative);
         if relative_path.as_os_str().is_empty()
@@ -8014,14 +8021,18 @@ impl VoodooEditorApp {
                                     Ok(_) => { ui.colored_label(egui::Color32::LIGHT_GREEN, "Android NDK ready"); }
                                     Err(e) => { ui.colored_label(egui::Color32::YELLOW, e); }
                                 }
-                                ui.horizontal(|ui| {
-                                    ui.checkbox(&mut self.package_android_arm64, "arm64-v8a");
-                                    if target == PackageTarget::AndroidTv {
-                                        ui.checkbox(&mut self.package_android_x86_64, "x86_64");
-                                    } else {
-                                        ui.checkbox(&mut self.package_android_armv7, "armeabi-v7a");
-                                    }
-                                });
+                                if target == PackageTarget::AndroidRuntime {
+                                    ui.label("ABI: arm64-v8a (required for the standalone Runtime APK)");
+                                } else {
+                                    ui.horizontal(|ui| {
+                                        ui.checkbox(&mut self.package_android_arm64, "arm64-v8a");
+                                        if target == PackageTarget::AndroidTv {
+                                            ui.checkbox(&mut self.package_android_x86_64, "x86_64");
+                                        } else {
+                                            ui.checkbox(&mut self.package_android_armv7, "armeabi-v7a");
+                                        }
+                                    });
+                                }
                                 if target != PackageTarget::AndroidRuntime {
                                     ui.checkbox(&mut self.package_use_jolt, "Compile with Jolt Physics (jolt-cpp)");
                                 } else {
@@ -8050,6 +8061,8 @@ impl VoodooEditorApp {
                                     ui.small("Builds app:bundleRelease and signs the resulting .aab for Google Play.");
                                 } else if target == PackageTarget::AndroidTv {
                                     ui.small("Builds Android TV native libraries only; the TV launcher package is a separate step.");
+                                } else if target == PackageTarget::AndroidRuntime {
+                                    ui.small("Builds a separate debug game APK from the currently open project. No Editor package or Editor UI is included.");
                                 } else {
                                     ui.small("Builds a debug APK by default. Enable signing to create a Google Play AAB.");
                                 }
