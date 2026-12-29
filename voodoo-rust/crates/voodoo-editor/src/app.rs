@@ -954,6 +954,9 @@ fn build_android_jolt(
         .arg("-DANDROID_PLATFORM=android-26")
         .arg(format!("-DANDROID_ABI={abi}"))
         .arg("-DCMAKE_BUILD_TYPE=Release")
+        // Voodoo does not use Jolt debug rendering. Keep the Jolt library ABI
+        // aligned with the bridge, which intentionally does not define JPH_DEBUG_RENDERER.
+        .arg("-DDEBUG_RENDERER_IN_DEBUG_AND_RELEASE=OFF")
         .arg("-DTARGET_HELLO_WORLD=OFF")
         .arg("-DTARGET_SAMPLES=OFF")
         .arg("-DTARGET_VIEWER=OFF");
