@@ -25,13 +25,42 @@ public final class MainActivity extends GameActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        File runtimeRoot = new File(getFilesDir(), ASSET_ROOT);
         try {
-            copyAssetDirectory(ASSET_ROOT, new File(getFilesDir(), ASSET_ROOT));
+            // Keep app-private content an exact mirror of this APK. Without clearing it,
+            // assets removed from a newer package can survive an app upgrade indefinitely.
+            deleteRecursively(runtimeRoot);
+            copyAssetDirectory(ASSET_ROOT, runtimeRoot);
+            File project = new File(runtimeRoot, "projects/voodoo-runtime-project.json");
+            if (!project.isFile() || project.length() == 0) {
+                throw new IOException("Packaged Runtime project is missing or empty: " + project);
+            }
+            Log.i(TAG, "Staged APK content package=" + getPackageName()
+                    + " project=" + project.getAbsolutePath()
+                    + " bytes=" + project.length());
         } catch (IOException error) {
             Log.e(TAG, "Could not stage packaged Runtime project/assets", error);
             throw new IllegalStateException("Could not stage Voodoo Runtime content", error);
         }
         super.onCreate(savedInstanceState);
+    }
+
+    private void deleteRecursively(File file) throws IOException {
+        if (!file.exists()) {
+            return;
+        }
+        if (file.isDirectory()) {
+            File[] children = file.listFiles();
+            if (children == null) {
+                throw new IOException("Could not list " + file);
+            }
+            for (File child : children) {
+                deleteRecursively(child);
+            }
+        }
+        if (!file.delete()) {
+            throw new IOException("Could not remove stale Runtime content: " + file);
+        }
     }
 
     private void copyAssetDirectory(String assetPath, File destination) throws IOException {
