@@ -215,6 +215,7 @@ enum PackageTarget {
     Linux,
     MacOS,
     Android,
+    AndroidRuntime,
     AndroidTv,
     Web,
     WebEditor,
@@ -444,6 +445,7 @@ struct PackageBuildOptions {
     output_dir: String,
     web_project_json: Option<String>,
     windows_project_json: Option<String>,
+    android_runtime_project_json: Option<String>,
     windows_app_name: String,
     use_jolt: bool,
     run_web_worker: bool,
@@ -4171,6 +4173,7 @@ pub struct VoodooEditorApp {
     package_linux_output: String,
     package_macos_output: String,
     package_android_output: String,
+    package_android_runtime_output: String,
     package_web_output: String,
     package_web_editor_output: String,
     package_steamdeck_output: String,
@@ -4701,19 +4704,21 @@ impl VoodooEditorApp {
         if self.package_build_running {
             return;
         }
-        let project_json = if matches!(target, PackageTarget::Web | PackageTarget::Windows) {
+        let project_json = if matches!(target, PackageTarget::Web | PackageTarget::Windows | PackageTarget::AndroidRuntime) {
             let doc = match self.capture_snapshot() { Ok(doc) => doc, Err(error) => { self.package_status = format!("Could not save project geometry assets: {error}"); return; } };
             match doc.to_json() { Ok(json)=>Some(json), Err(error)=>{self.package_status=format!("Could not serialize the open project for runtime packaging: {error}");return;} }
         } else { None };
         let options = PackageBuildOptions {
             web_project_json: if target == PackageTarget::Web { project_json.clone() } else { None },
-            windows_project_json: if target == PackageTarget::Windows { project_json } else { None },
+            windows_project_json: if target == PackageTarget::Windows { project_json.clone() } else { None },
+            android_runtime_project_json: if target == PackageTarget::AndroidRuntime { project_json } else { None },
             windows_app_name: if self.package_windows_app_name.trim().is_empty() { "Voodoo Rust Runtime".into() } else { self.package_windows_app_name.trim().to_owned() },
             output_dir: match target {
                 PackageTarget::Windows => self.package_windows_output.clone(),
                 PackageTarget::Linux => self.package_linux_output.clone(),
                 PackageTarget::MacOS => self.package_macos_output.clone(),
                 PackageTarget::Android => self.package_android_output.clone(),
+                PackageTarget::AndroidRuntime => self.package_android_runtime_output.clone(),
                 PackageTarget::AndroidTv => self.package_android_tv_output.clone(),
                 PackageTarget::Web => self.package_web_output.clone(),
                 PackageTarget::WebEditor => self.package_web_editor_output.clone(),
@@ -4732,7 +4737,7 @@ impl VoodooEditorApp {
             self.package_status = format!("Output path: {e}");
             return;
         }
-        if matches!(target, PackageTarget::Android | PackageTarget::AndroidTv) {
+        if matches!(target, PackageTarget::Android | PackageTarget::AndroidRuntime | PackageTarget::AndroidTv) {
             if let Err(e) = self.package_config.validate_ndk() {
                 self.package_status = format!("Android NDK: {e}");
                 return;
@@ -5206,6 +5211,7 @@ impl VoodooEditorApp {
             package_linux_output: "packages/linux".into(),
             package_macos_output: "packages/macos".into(),
             package_android_output: "packages/android-build".into(),
+            package_android_runtime_output: "packages/android-runtime-build".into(),
             package_web_output: "packages/web".into(),
             package_web_editor_output: "packages/web-editor".into(),
             package_steamdeck_output: "packages/steamdeck".into(),
@@ -6508,7 +6514,8 @@ impl VoodooEditorApp {
                                 ("windows", "Windows build output"),
                                 ("linux", "Linux build output"),
                                 ("macos", "macOS build output"),
-                                ("android-build", "Android APK build output"),
+                                ("android-build", "Android Editor APK build output"),
+                                ("android-runtime-build", "Android Runtime APK build output"),
                                 ("android-tv", "Android TV build output"),
                                 ("steamdeck", "Steam Deck build output"),
                                 ("raspberry-pi", "Raspberry Pi build output"),
@@ -6603,8 +6610,17 @@ impl VoodooEditorApp {
                             if let Some(icon) = android_icon {
                                 ui.add(egui::Image::new((icon, egui::vec2(22.0, 22.0))));
                             }
-                            if ui.button("Build Android…").clicked() {
+                            if ui.button("Build Android Editor…").clicked() {
                                 self.package_target_popup = Some(PackageTarget::Android);
+                                ui.close_menu();
+                            }
+                        });
+                        ui.horizontal(|ui| {
+                            if let Some(icon) = android_icon {
+                                ui.add(egui::Image::new((icon, egui::vec2(22.0, 22.0))));
+                            }
+                            if ui.button("Build Android Runtime APK…").clicked() {
+                                self.package_target_popup = Some(PackageTarget::AndroidRuntime);
                                 ui.close_menu();
                             }
                         });
@@ -7708,7 +7724,8 @@ impl VoodooEditorApp {
                     PackageTarget::Windows => "Build Windows Package",
                     PackageTarget::Linux => "Build Linux Package",
                     PackageTarget::MacOS => "Build macOS Package",
-                    PackageTarget::Android => "Build Android Package",
+                    PackageTarget::Android => "Build Android Editor Package",
+                    PackageTarget::AndroidRuntime => "Build Android Runtime APK",
                     PackageTarget::AndroidTv => "Build Android TV Package",
                     PackageTarget::Web => "Build Web Package",
                     PackageTarget::WebEditor => "Build WebEditor Package",
@@ -7741,7 +7758,12 @@ impl VoodooEditorApp {
                             PackageTarget::Android => (
                                 "android",
                                 include_bytes!("../../../assets/icons/android.png"),
-                                "Android",
+                                "Android Editor",
+                            ),
+                            PackageTarget::AndroidRuntime => (
+                                "android",
+                                include_bytes!("../../../assets/icons/android.png"),
+                                "Android Game Runtime",
                             ),
                             PackageTarget::AndroidTv => (
                                 "android",
@@ -7782,13 +7804,14 @@ impl VoodooEditorApp {
                             PackageTarget::Linux => &mut self.package_linux_output,
                             PackageTarget::MacOS => &mut self.package_macos_output,
                             PackageTarget::Android => &mut self.package_android_output,
+                            PackageTarget::AndroidRuntime => &mut self.package_android_runtime_output,
                             PackageTarget::AndroidTv => &mut self.package_android_tv_output,
                             PackageTarget::Web => &mut self.package_web_output,
                             PackageTarget::WebEditor => &mut self.package_web_editor_output,
                             PackageTarget::SteamDeck => &mut self.package_steamdeck_output,
                             PackageTarget::RaspberryPi => &mut self.package_raspberry_pi_output,
                         };
-                        ui.label(if target == PackageTarget::Android { "APK output folder (separate from Gradle project)" } else { "Output folder" });
+                        ui.label(if matches!(target, PackageTarget::Android | PackageTarget::AndroidRuntime) { "APK output folder (separate from Gradle project)" } else { "Output folder" });
                         ui.add(egui::TextEdit::singleline(output).desired_width(f32::INFINITY));
                         ui.small("Relative paths are resolved from the Voodoo Rust workspace root.");
                         if let Err(e) = package_path_status(output) {
@@ -7850,11 +7873,11 @@ impl VoodooEditorApp {
                                 }
                                 ui.small("Creates VoodooRust.app with Info.plist and bundled assets/.");
                             }
-                            PackageTarget::Android | PackageTarget::AndroidTv => {
-                                ui.label(if target == PackageTarget::AndroidTv {
-                                    "Android TV native libraries · cargo-ndk"
-                                } else {
-                                    "Android APK · cargo-ndk + Gradle"
+                            PackageTarget::Android | PackageTarget::AndroidRuntime | PackageTarget::AndroidTv => {
+                                ui.label(match target {
+                                    PackageTarget::AndroidTv => "Android TV native libraries · cargo-ndk",
+                                    PackageTarget::AndroidRuntime => "Standalone game APK · Runtime cdylib + Gradle",
+                                    _ => "Android Editor APK · cargo-ndk + Gradle",
                                 });
                                 match self.package_config.validate_ndk() {
                                     Ok(_) => { ui.colored_label(egui::Color32::LIGHT_GREEN, "Android NDK ready"); }
@@ -7868,7 +7891,12 @@ impl VoodooEditorApp {
                                         ui.checkbox(&mut self.package_android_armv7, "armeabi-v7a");
                                     }
                                 });
-                                ui.checkbox(&mut self.package_use_jolt, "Compile with Jolt Physics (jolt-cpp)");
+                                if target != PackageTarget::AndroidRuntime {
+                                    ui.checkbox(&mut self.package_use_jolt, "Compile with Jolt Physics (jolt-cpp)");
+                                } else {
+                                    ui.colored_label(egui::Color32::LIGHT_GREEN, "Uses the standalone voodoo-runtime launcher — no Editor UI.");
+                                    ui.small("Currently packages ARM64 (arm64-v8a) only. The open project and workspace assets are staged into the APK.");
+                                }
                                 ui.separator();
                                 if target == PackageTarget::Android {
                                     ui.checkbox(&mut self.package_android_signing, "Create and sign Google Play AAB");
