@@ -126,6 +126,10 @@ fn main() {
         build.define("NDEBUG", None);
     }
 
+    println!("cargo:warning=Jolt bridge target OS: {target_os}");
+    println!("cargo:warning=Jolt bridge target arch: {}", std::env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default());
+    println!("cargo:warning=Jolt bridge profile: {}", std::env::var("PROFILE").unwrap_or_default());
+    println!("cargo:warning=Jolt bridge deterministic: enabled");
     build
         .cpp(true)
         .std("c++17")
@@ -133,13 +137,15 @@ fn main() {
         .include("cpp")
         .file("cpp/joltc_bridge.cpp")
         .define("JPH_CROSS_PLATFORM_DETERMINISTIC", None);
-
     if target_os == "emscripten" {
-        // Keep the bridge ABI/configuration aligned with the documented
-        // Emscripten Jolt build (DISABLE_CUSTOM_ALLOCATOR=ON).
         build.define("JPH_DISABLE_CUSTOM_ALLOCATOR", None);
     } else if target_os == "ios" {
         build.define("JPH_DISABLE_CUSTOM_ALLOCATOR", None);
+    } else if target_os == "android" {
+        build.define("JPH_OBJECT_LAYER_BITS", Some("16"))
+          .define("JPH_OBJECT_STREAM", None)
+          .define("JPH_PROFILE_ENABLED", None)
+          .define("JPH_USE_CPU_COMPUTE", None);
     }
 
     build.compile("voodoo_joltc_bridge");
