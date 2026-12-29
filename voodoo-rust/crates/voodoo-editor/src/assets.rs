@@ -69,6 +69,9 @@ pub struct PbrMaterialDocument {
     pub name: String,
     #[serde(default)]
     pub textures: voodoo_gltf::PbrMaterialTextureSet,
+    /// Optional live video source settings; frames and GPU handles are runtime-only.
+    #[serde(default)]
+    pub video: Option<voodoo_gltf::VideoMaterialAsset>,
     #[serde(default = "default_factor")]
     pub metallic_factor: f32,
     #[serde(default = "default_factor")]
@@ -94,6 +97,7 @@ impl PbrMaterialDocument {
             type_name: "PBR".into(),
             name: name.into(),
             textures: Default::default(),
+            video: None,
             metallic_factor: 1.0,
             roughness_factor: 1.0,
             base_color_factor: [1.0; 4],
@@ -379,6 +383,93 @@ impl AssetRegistry {
         Ok(new_rel)
     }
 
+
+    /// Rename one user-owned asset while preserving its extension and folder.
+    /// Video material references are updated when an MP4 source is renamed.
+    pub fn rename_asset(&mut self, rel_path: &str, requested_name: &str) -> Result<String, String> {
+        let normalized = sanitize_rel_path(rel_path)
+            .ok_or_else(|| "Invalid asset path".to_string())?;
+        if self.bundled.contains_key(&normalized) {
+            return Err("Bundled engine assets cannot be renamed".into());
+        }
+        let extension = Path::new(&normalized)
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .ok_or_else(|| "Selected asset has no file extension".to_string())?
+            .to_ascii_lowercase();
+        if extension == "material" {
+            return self.rename_material_asset(&normalized, requested_name);
+        }
+
+        let safe_name: String = requested_name.trim().chars()
+            .map(|character| {
+                if character.is_ascii_alphanumeric() || character == '-' || character == '_' {
+                    character
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        let safe_name = safe_name.trim_matches('_');
+        if safe_name.is_empty() {
+            return Err("Enter a valid asset name".into());
+        }
+        let old_stem = Path::new(&normalized).file_stem()
+            .and_then(|stem| stem.to_str())
+            .ok_or_else(|| "Invalid current asset filename".to_string())?;
+        if old_stem == safe_name {
+            return Ok(normalized);
+        }
+
+        let root = self.root_dir.as_ref()
+            .ok_or_else(|| "Assets folder is unavailable".to_string())?;
+        let canonical_root = std::fs::canonicalize(root)
+            .map_err(|error| format!("Could not resolve assets folder: {error}"))?;
+        let old_path = root.join(&normalized);
+        let canonical_old = std::fs::canonicalize(&old_path)
+            .map_err(|error| format!("Could not resolve selected asset: {error}"))?;
+        if !canonical_old.starts_with(&canonical_root) || !canonical_old.is_file() {
+            return Err("Selected asset is not a file inside the assets folder".into());
+        }
+
+        let parent_rel = Path::new(&normalized).parent().unwrap_or_else(|| Path::new(""));
+        let new_rel = parent_rel.join(format!("{safe_name}.{extension}"))
+            .to_string_lossy().replace('\\', "/");
+        let new_path = root.join(&new_rel);
+        if new_path.exists() {
+            return Err(format!("An asset named '{safe_name}.{extension}' already exists in this folder"));
+        }
+        std::fs::rename(&canonical_old, &new_path)
+            .map_err(|error| format!("Could not rename asset: {error}"))?;
+        self.rescan();
+
+        if extension == "mp4" {
+            let material_paths: Vec<String> = self.entries.iter()
+                .filter(|entry| entry.extension() == "material")
+                .map(|entry| entry.rel_path.clone())
+                .collect();
+            for material_path in material_paths {
+                let Some(bytes) = self.read_bytes(&material_path) else { continue };
+                let Ok(mut document) = serde_json::from_slice::<PbrMaterialDocument>(&bytes) else { continue };
+                let mut changed = false;
+                if let Some(voodoo_gltf::VideoMaterialAsset {
+                    source: Some(voodoo_gltf::VideoMaterialSource::File { asset }),
+                    ..
+                }) = document.video.as_mut() {
+                    if asset == &normalized {
+                        *asset = new_rel.clone();
+                        changed = true;
+                    }
+                }
+                if changed {
+                    self.save_material_document(&material_path, &document)?;
+                }
+            }
+        }
+        self.rescan();
+        Ok(new_rel)
+    }
+
     /// Create a uniquely named standard PBR material in materials/ and return its asset path.
     pub fn create_pbr_material(&mut self, base_name: &str) -> Result<String, String> {
         let safe_name: String = base_name.trim().chars()
@@ -391,7 +482,7 @@ impl AssetRegistry {
             })
             .collect();
         let safe_name = if safe_name.is_empty() { "NewPBR".to_string() } else { safe_name };
-        let root = self.root_dir.as_ref()
+        let root = self.root_dir.clone()
             .ok_or_else(|| "Assets folder is unavailable".to_string())?;
         let dir = root.join("materials");
         let mut name = safe_name.clone();
@@ -402,6 +493,34 @@ impl AssetRegistry {
         }
         let rel_path = format!("materials/{name}.material");
         let document = PbrMaterialDocument::new_pbr(name);
+        self.save_material_document(&rel_path, &document)?;
+        Ok(rel_path)
+    }
+
+    /// Create a reusable video material asset. The source can be selected later in the Inspector.
+    pub fn create_video_material(&mut self, base_name: &str) -> Result<String, String> {
+        let safe_name: String = base_name.trim().chars()
+            .map(|character| {
+                if character.is_ascii_alphanumeric() || character == '-' || character == '_' {
+                    character
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        let safe_name = if safe_name.is_empty() { "NewVideo".to_string() } else { safe_name };
+        let root = self.root_dir.as_ref()
+            .ok_or_else(|| "Assets folder is unavailable".to_string())?;
+        let dir = root.join("materials");
+        let mut name = safe_name.clone();
+        let mut suffix = 1usize;
+        while dir.join(format!("{name}.material")).exists() {
+            name = format!("{safe_name}{suffix}");
+            suffix += 1;
+        }
+        let rel_path = format!("materials/{name}.material");
+        let mut document = PbrMaterialDocument::new_pbr(name);
+        document.video = Some(voodoo_gltf::VideoMaterialAsset::default());
         self.save_material_document(&rel_path, &document)?;
         Ok(rel_path)
     }
@@ -608,6 +727,24 @@ mod material_asset_tests {
         assert_eq!(material.name, "Stone");
         assert_eq!(material.emissive_factor, [0.0; 3]);
         assert!(material.shader_graph.is_none());
+    }
+
+    #[test]
+    fn video_material_documents_round_trip_source_and_playback_settings() {
+        let mut material = PbrMaterialDocument::new_pbr("Screen");
+        material.video = Some(voodoo_gltf::VideoMaterialAsset {
+            source: Some(voodoo_gltf::VideoMaterialSource::Webcam { device_id: None }),
+            autoplay: false,
+            looping: true,
+            muted: true,
+            fit: voodoo_gltf::VideoMaterialFit::Contain,
+            uv_scale: [1.0, 1.0],
+            uv_offset: [0.0, 0.0],
+        });
+        let json = serde_json::to_string(&material).unwrap();
+        let decoded: PbrMaterialDocument = serde_json::from_str(&json).unwrap();
+        assert!(matches!(decoded.video.unwrap().source,
+            Some(voodoo_gltf::VideoMaterialSource::Webcam { device_id: None })));
     }
 
     #[test]

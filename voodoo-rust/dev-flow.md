@@ -122,3 +122,15 @@ LAST:
 3. Kinematic bodies: accept updates from their authority.
 4. Static bodies: replicate only when their transform actually changes.
 5. Test two clients: push a cube on Client A; Client B should see it move smoothly. Client B must not overwrite Client A's simulation.
+
+## Destructible mesh foundation
+
+The next planned feature is documented in [destructible-mesh.md](destructible-mesh.md).
+Build it in small vertical slices: inspect current mesh/Jolt APIs, implement deterministic cube plane slicing, render two fragments, add cheap AABB debris motion through `KinematicCustomSystem`, then add optional Jolt convex-body simulation. Explosion fragmentation, arbitrary mesh robustness, editor/VM integration, persistence, and networking come later.
+
+Architectural constraints:
+- Keep fracture geometry independent of editor UI and physics backends.
+- Keep `KinematicCustomSystem` a cheap AABB kinematic solver; do not turn it into a rigid-body engine.
+- Use Jolt convex shapes for natural rotation and rigid chunk collisions on supported native targets; do not make Jolt mandatory for Web.
+- Keep source mesh assets immutable and generated geometry out of project JSON; use normal/internal assets for large payloads.
+- Start the next session with Stage 0 inspection and Stage 1 cube plane-slice tests only.

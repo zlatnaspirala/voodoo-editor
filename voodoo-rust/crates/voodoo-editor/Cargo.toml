@@ -43,6 +43,9 @@ path = "../../examples/09_softbody_physics.rs"
 [[example]]
 name = "10_kinematic_custom_aabb"
 path = "../../examples/10_kinematic_custom_aabb.rs"
+[[example]]
+name = "11_gpu_fluid_falling_block"
+path = "../../examples/11_gpu_fluid_falling_block.rs"
 
 [dependencies]
 voodoo-runtime = { path = "../voodoo-runtime", features = ["fluid-simulation"] }
@@ -61,6 +64,9 @@ image = { version = "0.25.10", default-features = false, features = ["png", "web
 log = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { version = "0.58", features = ["Win32_Media_MediaFoundation", "Win32_System_Com"] }
 
 [target.'cfg(not(target_os = "emscripten"))'.dependencies]
 voodoo-rhi-wgpu = { path = "../voodoo-rhi-wgpu" }

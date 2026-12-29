@@ -128,10 +128,14 @@ pub trait RhiDevice {
         entries: &[BindGroupEntry],
     ) -> BindGroupHandle;
     fn destroy_bind_group(&mut self, bg: BindGroupHandle);
+    fn destroy_bind_group_layout(&mut self, _layout: BindGroupLayoutHandle) {}
+    fn destroy_shader(&mut self, _shader: ShaderHandle) {}
 
     fn create_render_pipeline(&mut self, desc: &RenderPipelineDescriptor<'_>) -> RenderPipelineHandle;
     fn try_create_render_pipeline(&mut self, desc: &RenderPipelineDescriptor<'_>) -> Result<RenderPipelineHandle, RhiError> { Ok(self.create_render_pipeline(desc)) }
     fn create_compute_pipeline(&mut self, desc: &ComputePipelineDescriptor<'_>) -> ComputePipelineHandle;
+    fn destroy_render_pipeline(&mut self, _pipeline: RenderPipelineHandle) {}
+    fn destroy_compute_pipeline(&mut self, _pipeline: ComputePipelineHandle) {}
     fn try_create_compute_pipeline(
         &mut self,
         desc: &ComputePipelineDescriptor<'_>,

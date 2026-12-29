@@ -160,6 +160,13 @@ fn cs_cull_standard(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
 
     let mesh = meshes[inst.mesh_id];
+    // XPBD meshes use a deliberately conservative instance bound. Do not apply
+    // static meshlet bounds or Hi-Z rejection to their deformed geometry.
+    if (inst.world_sphere.w >= 999999.0) {
+        let lod = pick_lod(mesh, inst.world_sphere);
+        append_draw(idx, lod.first_index, lod.index_count, lod.base_vertex);
+        return;
+    }
     if (params.cull_mode == 1u && mesh.meshlet_count > 0u) {
         for (var i = 0u; i < mesh.meshlet_count; i = i + 1u) {
             let meshlet = meshlets[mesh.meshlet_offset + i];

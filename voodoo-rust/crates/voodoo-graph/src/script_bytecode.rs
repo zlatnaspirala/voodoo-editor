@@ -275,6 +275,14 @@ pub enum OpCode {
         slot_reg: u16,
     },
 
+    // GPU Fluid Simulation controls
+    FluidGetFloat { dst: u16, slot_reg: u16, property_reg: u16 },
+    FluidSetFloat { slot_reg: u16, property_reg: u16, value_reg: u16 },
+    FluidGetVec3 { dst: u16, slot_reg: u16, property_reg: u16 },
+    FluidSetVec3 { slot_reg: u16, property_reg: u16, value_reg: u16 },
+    FluidSetEnabled { slot_reg: u16, enabled_reg: u16 },
+    FluidReset { slot_reg: u16 },
+
     // Core Non-Physics Custom AABB Collision (KinematicCustomSystem)
     AddKinematicBox {
         slot_reg: u16,

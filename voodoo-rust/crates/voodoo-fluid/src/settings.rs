@@ -101,6 +101,9 @@ pub enum FluidSettingsError {
     InvalidDensity,
     InvalidTimeStep,
     InvalidBounds,
+    InvalidPhysicalParameter,
+    InvalidGravity,
+    InvalidPerformanceTarget,
 }
 
 impl FluidSettings {
@@ -116,6 +119,17 @@ impl FluidSettings {
         }
         if !self.rest_density.is_finite() || self.rest_density <= 0.0 {
             return Err(FluidSettingsError::InvalidDensity);
+        }
+        if !self.pressure_stiffness.is_finite() || self.pressure_stiffness < 0.0
+            || !self.viscosity.is_finite() || self.viscosity < 0.0
+            || !self.particle_mass.is_finite() || self.particle_mass <= 0.0 {
+            return Err(FluidSettingsError::InvalidPhysicalParameter);
+        }
+        if self.gravity.iter().any(|v| !v.is_finite()) {
+            return Err(FluidSettingsError::InvalidGravity);
+        }
+        if !self.target_simulation_ms.is_finite() || self.target_simulation_ms <= 0.0 {
+            return Err(FluidSettingsError::InvalidPerformanceTarget);
         }
         if !self.fixed_time_step.is_finite() || self.fixed_time_step <= 0.0
             || self.fixed_time_step > 1.0 / 15.0 || self.max_substeps == 0 || self.max_substeps > 8 {

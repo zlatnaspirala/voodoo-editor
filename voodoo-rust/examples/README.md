@@ -14,6 +14,7 @@ Single-source Rust WebGPU examples that compile natively (Linux/macOS/Windows/An
 | `08_pseudo2d_spritesheet` | Orthogonal (`ProjectionMode::Orthographic`) Pseudo-2D platformer with 8×4 animated spritesheet atlas, alpha-cutout depth prepass, parallax tiles, and 3D lights/shadows |
 | `09_softbody_physics` | Live XPBD softbody physics (`SoftBodyMesh`) deforming a Gel Cube, Gel Sphere over rigid pedestal, and wind-rippled Cloth Banner via `MegaGeometryPool::update_mesh_vertices` |
 | `10_kinematic_custom_aabb` | Zero-physics `voodoo_core::KinematicCustomSystem` (`kinematicCustomSystem`) demo with cheap AABB wall-sliding, stair step-ups, `TriggerZone` pickups, and slab raycasts (no Jolt/Ammo) |
+| `11_gpu_fluid_falling_block` | Deterministic 512-particle GPU SPH falling block with fixed-step compute, depth-aware sphere rendering and live solver diagnostics |
 
 ## Run Natively
 ```bash
@@ -27,6 +28,7 @@ cargo run -p voodoo-editor --example 07_first_person_controller
 cargo run -p voodoo-editor --example 08_pseudo2d_spritesheet
 cargo run -p voodoo-editor --example 09_softbody_physics
 cargo run -p voodoo-editor --example 10_kinematic_custom_aabb
+cargo run -p voodoo-editor --example 11_gpu_fluid_falling_block
 ```
 
 ## Build for Browser WebGPU (Emscripten)

@@ -217,6 +217,8 @@ impl WgpuRhiDevice {
             compute_supported: has_compute,
             indirect_draw_supported: has_indirect,
             storage_buffers_in_vertex: has_vs_storage,
+            max_storage_buffer_binding_size: limits.max_storage_buffer_binding_size as u64,
+            max_storage_buffers_per_shader_stage: limits.max_storage_buffers_per_shader_stage,
             backend_name,
             surface_format: convert::from_wgpu_format(format),
         };
@@ -867,6 +869,22 @@ impl RhiDevice for WgpuRhiDevice {
         }
     }
 
+    fn destroy_bind_group_layout(&mut self, layout: BindGroupLayoutHandle) {
+        self.resources.write().unwrap().bg_layouts.remove(layout);
+    }
+
+    fn destroy_shader(&mut self, shader: ShaderHandle) {
+        self.resources.write().unwrap().shaders.remove(shader);
+    }
+
+    fn destroy_render_pipeline(&mut self, pipeline: RenderPipelineHandle) {
+        self.resources.write().unwrap().render_pipelines.remove(pipeline);
+    }
+
+    fn destroy_compute_pipeline(&mut self, pipeline: ComputePipelineHandle) {
+        self.resources.write().unwrap().compute_pipelines.remove(pipeline);
+    }
+
     fn create_render_pipeline(&mut self, desc: &RenderPipelineDescriptor<'_>) -> RenderPipelineHandle {
         let res = self.resources.read().unwrap();
         let layouts: Vec<&wgpu::BindGroupLayout> = desc
@@ -1066,5 +1084,94 @@ impl RhiDevice for WgpuRhiDevice {
         res.retired_views.clear();
         res.retired_textures.clear();
         res.retired_buffers.clear();
+    }
+}
+
+
+#[cfg(test)]
+mod fluid_wgpu_validation_tests {
+    #[test]
+    fn native_wgpu_validates_every_fluid_compute_and_render_entry_point() {
+        let instance = wgpu::Instance::default();
+        let Some(adapter) = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::LowPower,
+            force_fallback_adapter: false,
+            compatible_surface: None,
+        })) else {
+            eprintln!("Skipping native WGPU fluid pipeline validation: no adapter available");
+            return;
+        };
+        let limits = adapter.limits();
+        let (device, _queue) = pollster::block_on(adapter.request_device(
+            &wgpu::DeviceDescriptor {
+                label: Some("voodoo-fluid-validation-device"),
+                required_features: wgpu::Features::empty(),
+                required_limits: limits,
+                memory_hints: wgpu::MemoryHints::Performance,
+            },
+            None,
+        )).expect("native WGPU validation device must initialize");
+
+        device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let compute_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("fluid_sph_validation"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("../../voodoo-fluid/shaders/fluid_sph.wgsl").into()),
+        });
+        for entry_point in [
+            "clear_grid",
+            "insert_particles",
+            "compute_density_pressure",
+            "compute_forces",
+            "integrate_particles",
+        ] {
+            let _pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some(entry_point),
+                layout: None,
+                module: &compute_shader,
+                entry_point: Some(entry_point),
+                compilation_options: Default::default(),
+                cache: None,
+            });
+        }
+
+        let render_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("fluid_particles_validation"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("../../voodoo-render/src/shaders/fluid_particles.wgsl").into()),
+        });
+        let color_targets = [Some(wgpu::ColorTargetState {
+            format: wgpu::TextureFormat::Rgba16Float,
+            blend: None,
+            write_mask: wgpu::ColorWrites::ALL,
+        })];
+        let _render_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("fluid_particle_validation"),
+            layout: None,
+            vertex: wgpu::VertexState {
+                module: &render_shader,
+                entry_point: Some("vs_main"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &render_shader,
+                entry_point: Some("fs_main"),
+                compilation_options: Default::default(),
+                targets: &color_targets,
+            }),
+            primitive: Default::default(),
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: true,
+                depth_compare: wgpu::CompareFunction::LessEqual,
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: Default::default(),
+            multiview: None,
+            cache: None,
+        });
+        if let Some(error) = pollster::block_on(device.pop_error_scope()) {
+            panic!("native WGPU rejected a fluid shader entry point or pipeline: {error}");
+        }
     }
 }

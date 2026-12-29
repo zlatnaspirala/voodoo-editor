@@ -64,13 +64,14 @@ See **[Platform Testing & Contributors](test-contributors.md)** for the current 
 
 
 > **Project status:** Voodoo Rust is under active development (0.3 beta work in progress). Platform support and feature maturity vary by target; consult the build guide before planning a production release.
-> Tested targets :
->  - windows
->  - html5
+> Tested targets:
+>  - ✔️ windows
+>  - ✔️ html5
+>  - 🐛 android
 
 
 > **Interest features:** 
-> - Loading ply, glb, obj
+> - Loading ply, glb, obj, video textures, camera targets.
 > - Html5 builds comes with web worker support.
 > - AI top level tool for node gen (experimental)
 

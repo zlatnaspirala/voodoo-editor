@@ -21,6 +21,10 @@
 #include <mutex>
 #include <memory>
 
+#if defined(__ANDROID__)
+#include <android/log.h>
+#endif
+
 namespace Layers {
     static constexpr JPH::ObjectLayer NON_MOVING = 0;
     static constexpr JPH::ObjectLayer MOVING = 1;
@@ -29,9 +33,19 @@ namespace Layers {
 
 class BPLayerInterfaceImpl final : public JPH::BroadPhaseLayerInterface {
 public:
-    JPH::uint GetNumBroadPhaseLayers() const override { return Layers::NUM_LAYERS; }
+    JPH::uint GetNumBroadPhaseLayers() const override {
+        return Layers::NUM_LAYERS;
+    }
+
     JPH::BroadPhaseLayer GetBroadPhaseLayer(JPH::ObjectLayer inLayer) const override {
-        return JPH::BroadPhaseLayer(static_cast<JPH::BroadPhaseLayer::Type>(inLayer));
+        return JPH::BroadPhaseLayer(
+            static_cast<JPH::BroadPhaseLayer::Type>(inLayer)
+        );
+    }
+
+    const char *GetBroadPhaseLayerName(JPH::BroadPhaseLayer inLayer) const override {
+        (void)inLayer;
+        return "BroadPhase";
     }
 };
 
@@ -101,9 +115,19 @@ static inline JPH::EMotionType map_motion(uint8_t mt) {
 }
 
 VoodooJoltWorld* voodoo_jolt_create(float gx, float gy, float gz) {
+    // if (!JPH::VerifyJoltVersionID()) {
+    //     return nullptr;
+    // }
     if (!JPH::VerifyJoltVersionID()) {
+#if defined(__ANDROID__)
+        __android_log_print(
+            ANDROID_LOG_ERROR,
+            "VoodooJolt",
+            "Jolt version/configuration ID mismatch"
+        );
+#endif
         return nullptr;
-    }
+   }
 
     JPH::RegisterDefaultAllocator();
     if (!JPH::Factory::sInstance) {

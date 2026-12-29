@@ -166,6 +166,14 @@ pub trait EngineScriptHost {
         (0, false, false)
     }
 
+    // GPU Fluid Simulation controls. Property names are stable snake_case strings.
+    fn fluid_get_float(&self, _slot: usize, _property: &str) -> f32 { 0.0 }
+    fn fluid_set_float(&mut self, _slot: usize, _property: &str, _value: f32) {}
+    fn fluid_get_vec3(&self, _slot: usize, _property: &str) -> Vec3 { Vec3::ZERO }
+    fn fluid_set_vec3(&mut self, _slot: usize, _property: &str, _value: Vec3) {}
+    fn fluid_set_enabled(&mut self, _slot: usize, _enabled: bool) {}
+    fn fluid_reset(&mut self, _slot: usize) {}
+
     // Core Non-Physics Custom AABB Collision (KinematicCustomSystem)
     fn add_kinematic_box(&mut self, _slot: usize, _role: u32, _half_extents: Vec3) {}
     fn kinematic_move_and_slide(&mut self, _slot: usize, _delta: Vec3) -> (bool, bool) {
@@ -906,6 +914,37 @@ impl ScriptVm {
                     self.registers[*dst_is_kinematic as usize] = Value::Bool(is_kin);
                     self.registers[*dst_is_rigidbody as usize] = Value::Bool(is_rb);
                 }
+                OpCode::FluidGetFloat { dst, slot_reg, property_reg } => {
+                    let slot = self.registers[*slot_reg as usize].as_usize();
+                    let property = self.registers[*property_reg as usize].as_str();
+                    self.registers[*dst as usize] = Value::Float(host.fluid_get_float(slot, &property));
+                }
+                OpCode::FluidSetFloat { slot_reg, property_reg, value_reg } => {
+                    let slot = self.registers[*slot_reg as usize].as_usize();
+                    let property = self.registers[*property_reg as usize].as_str();
+                    let value = self.registers[*value_reg as usize].as_f32();
+                    host.fluid_set_float(slot, &property, value);
+                }
+                OpCode::FluidGetVec3 { dst, slot_reg, property_reg } => {
+                    let slot = self.registers[*slot_reg as usize].as_usize();
+                    let property = self.registers[*property_reg as usize].as_str();
+                    self.registers[*dst as usize] = Value::Vec3(host.fluid_get_vec3(slot, &property));
+                }
+                OpCode::FluidSetVec3 { slot_reg, property_reg, value_reg } => {
+                    let slot = self.registers[*slot_reg as usize].as_usize();
+                    let property = self.registers[*property_reg as usize].as_str();
+                    let value = self.registers[*value_reg as usize].as_vec3();
+                    host.fluid_set_vec3(slot, &property, value);
+                }
+                OpCode::FluidSetEnabled { slot_reg, enabled_reg } => {
+                    let slot = self.registers[*slot_reg as usize].as_usize();
+                    let enabled = self.registers[*enabled_reg as usize].as_bool();
+                    host.fluid_set_enabled(slot, enabled);
+                }
+                OpCode::FluidReset { slot_reg } => {
+                    let slot = self.registers[*slot_reg as usize].as_usize();
+                    host.fluid_reset(slot);
+                }
                 OpCode::AddKinematicBox {
                     slot_reg,
                     role_reg,
@@ -1599,5 +1638,72 @@ mod variable_tests {
         };
         vm.execute(&program, EventKind::OnStart, &mut host);
         assert!(matches!(vm.variables.get(&9), Some(Value::Str(value)) if value == json));
+    }
+}
+
+
+#[cfg(test)]
+mod fluid_vm_tests {
+    use super::*;
+
+    #[derive(Default)]
+    struct FluidHost {
+        viscosity: f32,
+        gravity: Vec3,
+        enabled: bool,
+        resets: usize,
+    }
+
+    impl EngineScriptHost for FluidHost {
+        fn time_sec(&self) -> f32 { 0.0 }
+        fn delta_time(&self) -> f32 { 1.0 / 60.0 }
+        fn rotate_entity(&mut self, _slot: usize, _axis: Vec3, _angle_rad: f32) {}
+        fn apply_impulse(&mut self, _slot: usize, _impulse: Vec3) {}
+        fn set_sun_intensity(&mut self, _intensity: f32) {}
+        fn fluid_get_float(&self, _slot: usize, property: &str) -> f32 {
+            if property == "viscosity" { self.viscosity } else { 0.0 }
+        }
+        fn fluid_set_float(&mut self, _slot: usize, property: &str, value: f32) {
+            if property == "viscosity" { self.viscosity = value; }
+        }
+        fn fluid_get_vec3(&self, _slot: usize, property: &str) -> Vec3 {
+            if property == "gravity" { self.gravity } else { Vec3::ZERO }
+        }
+        fn fluid_set_vec3(&mut self, _slot: usize, property: &str, value: Vec3) {
+            if property == "gravity" { self.gravity = value; }
+        }
+        fn fluid_set_enabled(&mut self, _slot: usize, enabled: bool) { self.enabled = enabled; }
+        fn fluid_reset(&mut self, _slot: usize) { self.resets += 1; }
+    }
+
+    #[test]
+    fn typed_fluid_vm_controls_round_trip_and_execute_actions() {
+        let program = CompiledProgram {
+            on_start: vec![
+                OpCode::LoadConst { dst: 0, val: Value::Float(3.0) },
+                OpCode::LoadConst { dst: 1, val: Value::Str("viscosity".into()) },
+                OpCode::LoadConst { dst: 2, val: Value::Float(0.24) },
+                OpCode::FluidSetFloat { slot_reg: 0, property_reg: 1, value_reg: 2 },
+                OpCode::FluidGetFloat { dst: 3, slot_reg: 0, property_reg: 1 },
+                OpCode::LoadConst { dst: 4, val: Value::Str("gravity".into()) },
+                OpCode::LoadConst { dst: 5, val: Value::Vec3(Vec3::new(0.0, -3.0, 0.5)) },
+                OpCode::FluidSetVec3 { slot_reg: 0, property_reg: 4, value_reg: 5 },
+                OpCode::FluidGetVec3 { dst: 6, slot_reg: 0, property_reg: 4 },
+                OpCode::LoadConst { dst: 7, val: Value::Bool(false) },
+                OpCode::FluidSetEnabled { slot_reg: 0, enabled_reg: 7 },
+                OpCode::FluidReset { slot_reg: 0 },
+            ],
+            ..Default::default()
+        };
+        let mut vm = ScriptVm::new();
+        let mut host = FluidHost::default();
+        vm.execute(&program, EventKind::OnStart, &mut host);
+
+        assert!((host.viscosity - 0.24).abs() < f32::EPSILON);
+        assert!(matches!(&vm.registers[3], Value::Float(value) if (*value - 0.24).abs() < f32::EPSILON));
+        assert_eq!(host.gravity, Vec3::new(0.0, -3.0, 0.5));
+        assert!(matches!(&vm.registers[6], Value::Vec3(value) if *value == host.gravity));
+        assert!(!host.enabled);
+        assert_eq!(host.resets, 1);
     }
 }

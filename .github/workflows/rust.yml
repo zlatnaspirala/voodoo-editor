@@ -130,6 +130,10 @@ jobs:
         working-directory: voodoo-rust
         run: cargo ndk -t arm64-v8a build -p voodoo-editor --release
 
+      - name: Build Android Standalone Runtime
+        working-directory: voodoo-rust
+        run: cargo ndk -t arm64-v8a -o ./packages/android-runtime/jniLibs build -p voodoo-runtime --lib --release --features android-standalone
+
   # ==========================================
   # ANDROID TV
   # ==========================================

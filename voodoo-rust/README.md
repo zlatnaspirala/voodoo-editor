@@ -195,64 +195,48 @@ native integration tests for direct-room packet relay and matchmaking assignment
 
 ## Enabling Full Jolt Physics C++ (`voodoo-physics/jolt-cpp`)
 
-1. Build JoltPhysics static library with `JPH_CROSS_PLATFORM_DETERMINISTIC`:
-   ```bash
-   git clone https://github.com/jrouwe/JoltPhysics.git
-   cmake -S JoltPhysics/Build -B JoltPhysics/Build/out \
-     -DCMAKE_BUILD_TYPE=Release \
-     -DCROSS_PLATFORM_DETERMINISTIC=ON \
-     -DENABLE_ALL_WARNINGS=OFF
-   cmake --build JoltPhysics/Build/out -j
-   ```
-   *(For Emscripten web builds, configure CMake with `emcmake cmake ...` so `libJolt.a` targets `wasm32`.)*
-2. Point `JOLT_PHYSICS_DIR` to `JoltPhysics` and pass `--features voodoo-physics/jolt-cpp`:
-   ```bash
-   export JOLT_PHYSICS_DIR=/absolute/path/to/JoltPhysics
-   cargo run -p voodoo-editor --release --features voodoo-physics/jolt-cpp
-   ```
+For Windows, use the **tested safe Release configuration** below. It keeps Jolt's
+version-feature flags aligned with the Voodoo C++ bridge. This matters because
+the bridge calls `JPH::VerifyJoltVersionID()` before creating the physics world;
+a mismatch causes Jolt initialization to fail even when linking succeeds.
 
-> Quick build (one line)
-
-cmake -S JoltPhysics/Build -B JoltPhysics/Build/out -DCMAKE_BUILD_TYPE=Release -DCROSS_PLATFORM_DETERMINISTIC=ON -DENABLE_ALL_WARNINGS=OFF
-
-cmake --build JoltPhysics/Build/out -j
-
-> Check
-dir /s /b Build\out\*Jolt.lib
-
-For old computers:
-
-```bash
-cargo clean -p voodoo-physics --release
-```
-
-> powershell
-Remove-Item -Recurse -Force Build\out -ErrorAction SilentlyContinue
+From PowerShell, set `$JOLT` to the root of your JoltPhysics checkout:
 
 ```powershell
-cmake -S Build -B Build/out -G "Visual Studio 17 2022" -A x64 `
-  -DCROSS_PLATFORM_DETERMINISTIC=ON `
-  -DUSE_STATIC_MSVC_RUNTIME_LIBRARY=OFF `
-  -DINTERPROCEDURAL_OPTIMIZATION=OFF `
-  -DENABLE_OBJECT_STREAM=OFF `
-  -DDEBUG_RENDERER_IN_DEBUG_AND_RELEASE=OFF `
-  -DPROFILER_IN_DEBUG_AND_RELEASE=OFF `
-  -DUSE_AVX2=OFF -DUSE_AVX=OFF -DUSE_SSE4_1=OFF -DUSE_SSE4_2=OFF `
-  -DUSE_LZCNT=OFF -DUSE_TZCNT=OFF -DUSE_F16C=OFF -DUSE_FMADD=OFF `
-  -DENABLE_ALL_WARNINGS=OFF `
-  -DTARGET_UNIT_TESTS=OFF -DTARGET_HELLO_WORLD=OFF `
-  -DTARGET_PERFORMANCE_TEST=OFF -DTARGET_SAMPLES=OFF -DTARGET_VIEWER=OFF
+$JOLT = "C:\path\to\JoltPhysics"
 
-cmake --build Build/out --config Release -j
+cmake -S "$JOLT\Build" -B "$JOLT\Build\Windows" `
+  -DCMAKE_BUILD_TYPE=Release `
+  -DCROSS_PLATFORM_DETERMINISTIC=ON `
+  -DENABLE_ALL_WARNINGS=OFF `
+  -DFLOATING_POINT_EXCEPTIONS_ENABLED=OFF `
+  -DDEBUG_RENDERER_IN_DEBUG_AND_RELEASE=OFF `
+  -DDEBUG_RENDERER_IN_DISTRIBUTION=OFF `
+  -DPROFILER_IN_DEBUG_AND_RELEASE=OFF `
+  -DPROFILER_IN_DISTRIBUTION=OFF `
+  -DENABLE_OBJECT_STREAM=OFF
+
+cmake --build "$JOLT\Build\Windows" --config Release --target Jolt --parallel
 ```
 
+Then build Voodoo from the `voodoo-rust/` workspace directory:
 
-The bridge checks that the Jolt headers and linked library have matching versions
-and build settings before registering types. If world creation reports a mismatch,
-rebuild Jolt from the same `JOLT_PHYSICS_DIR` source tree with
-`CROSS_PLATFORM_DETERMINISTIC=ON`, then rebuild the application. On Windows, the
-build script prefers `Jolt.lib` under `Build/out` and reports the selected library
-path during compilation.
+```powershell
+$env:JOLT_PHYSICS_DIR = $JOLT
+cargo run -p voodoo-editor --release --features voodoo-physics/jolt-cpp
+```
+
+The Windows build script searches `Build/Windows/**/Jolt.lib` and reports the
+selected library path during compilation. Keep the Jolt source tree, headers,
+and library from the same checkout and configuration. If you change Jolt's
+version-feature options, the bridge's compile definitions must be updated to
+match as well.
+
+**Other targets:** Linux/macOS use their platform-specific native Jolt build
+and output location. Emscripten requires a separate WebAssembly `libJolt.a`;
+a Windows `Jolt.lib` cannot be linked into the Web Runtime. Follow the
+platform-specific procedures in
+[`how-to-build-engine.md`](how-to-build-engine.md).
 
 ---
 

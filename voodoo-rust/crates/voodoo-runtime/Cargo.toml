@@ -4,10 +4,14 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[lib]
+crate-type = ["rlib", "cdylib"]
+
 [features]
 default = ["native-runtime"]
-native-runtime = []
-web-runtime = []
+native-runtime = ["fluid-simulation"]
+android-standalone = ["native-runtime"]
+web-runtime = ["fluid-simulation"]
 web-physics-worker = ["web-runtime"]
 fluid-simulation = ["dep:voodoo-fluid"]
 
@@ -41,6 +45,11 @@ image = { version = "0.25.10", default-features = false, features = ["png", "web
 voodoo-rhi-wgpu = { path = "../voodoo-rhi-wgpu" }
 winit = "0.30"
 env_logger = "0.11"
+
+[target.'cfg(target_os = "android")'.dependencies]
+winit = { version = "0.30", features = ["android-game-activity"] }
+android-activity = "0.6"
+android_logger = "0.14"
 
 [target.'cfg(target_os = "emscripten")'.dependencies]
 voodoo-rhi-emdawn = { path = "../voodoo-rhi-emdawn" }

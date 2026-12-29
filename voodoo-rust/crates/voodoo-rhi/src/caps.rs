@@ -20,6 +20,10 @@ pub struct DeviceCaps {
     pub compute_supported: bool,
     pub indirect_draw_supported: bool,
     pub storage_buffers_in_vertex: bool,
+    /// Maximum size of one storage-buffer binding, in bytes.
+    pub max_storage_buffer_binding_size: u64,
+    /// Maximum storage-buffer bindings visible to one shader stage.
+    pub max_storage_buffers_per_shader_stage: u32,
     pub backend_name: &'static str,
     pub surface_format: crate::TextureFormat,
 }

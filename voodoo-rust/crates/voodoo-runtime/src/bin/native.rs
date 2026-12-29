@@ -1,6 +1,6 @@
 //! Standalone native game runtime; independent from voodoo-editor and egui.
 #![cfg_attr(target_os="windows",windows_subsystem="windows")]
-use std::{collections::{BTreeSet,HashMap,HashSet},io::Write,sync::{Arc,Mutex},time::{Instant,SystemTime,UNIX_EPOCH}};
+use std::{collections::{BTreeSet,HashMap,HashSet},io::Write,sync::{Arc,Mutex,OnceLock},time::{Instant,SystemTime,UNIX_EPOCH}};
 use glam::{EulerRot,Mat4,Quat,Vec3};
 use voodoo_core::{EntityId,ProjectionMode,Scene,Transform};
 use voodoo_runtime::physics::{BodyDesc,BodyShape,CollisionEvent,MotionType,PhysicsWorld};
@@ -16,9 +16,11 @@ use voodoo_runtime::animation::RuntimeAnimation;
 use voodoo_runtime::cinematic::RuntimeCinematicPlayback;
 use voodoo_runtime::orbit_camera::OrbitCameraController;
 use voodoo_runtime::softbody::SoftBodyRuntimeSystem;
+use voodoo_runtime::FluidRuntimeSystem;
 use voodoo_runtime::project::{SavedCinematicPath,SavedGeometryRef,SavedMaterial,SavedMeshGeometry,SavedPrimitiveKind,SavedProjectFile};
-use winit::{application::ApplicationHandler,dpi::{LogicalSize,PhysicalPosition},event::{ElementState,MouseButton,MouseScrollDelta,WindowEvent},event_loop::{ActiveEventLoop,ControlFlow,EventLoop},keyboard::{KeyCode,PhysicalKey},window::{Fullscreen,Window,WindowId}};
-    fn runtime_root()->std::path::PathBuf{std::env::current_exe().ok().and_then(|p|p.parent().map(std::path::Path::to_path_buf)).unwrap_or_else(||std::env::current_dir().unwrap_or_default())}
+use winit::{application::ApplicationHandler,dpi::{LogicalSize,PhysicalPosition},event::{ElementState,MouseButton,MouseScrollDelta,WindowEvent},event_loop::{ActiveEventLoop,EventLoop},keyboard::{KeyCode,PhysicalKey},window::{Fullscreen,Window,WindowId}};
+    static RUNTIME_ROOT: OnceLock<std::path::PathBuf> = OnceLock::new();
+    fn runtime_root()->std::path::PathBuf{RUNTIME_ROOT.get().cloned().unwrap_or_else(||std::env::current_exe().ok().and_then(|p|p.parent().map(std::path::Path::to_path_buf)).unwrap_or_else(||std::env::current_dir().unwrap_or_default()))}
 
     struct RuntimeFileLogger {
         file: Mutex<Option<std::fs::File>>,
@@ -87,6 +89,8 @@ use winit::{application::ApplicationHandler,dpi::{LogicalSize,PhysicalPosition},
         name: String,
         #[serde(default)]
         textures: PbrMaterialTextureSet,
+        #[serde(default)]
+        video: Option<voodoo_gltf::VideoMaterialAsset>,
         #[serde(default = "runtime_material_default_color")]
         base_color_factor: [f32; 4],
         #[serde(default = "runtime_material_default_factor")]
@@ -213,7 +217,7 @@ use winit::{application::ApplicationHandler,dpi::{LogicalSize,PhysicalPosition},
         material_textures: &mut HashMap<voodoo_core::MaterialId, PbrMaterialTextureSet>,
     ) -> voodoo_core::MaterialId {
         let document = material_asset.and_then(load_runtime_material_document);
-        let (material_name, base_color, metallic, roughness, emissive, textures) =
+        let (material_name, base_color, metallic, roughness, emissive, textures, video) =
             if let Some(document) = document {
                 (
                     if document.name.is_empty() { name.clone() } else { document.name },
@@ -222,6 +226,7 @@ use winit::{application::ApplicationHandler,dpi::{LogicalSize,PhysicalPosition},
                     document.roughness_factor,
                     document.emissive_factor,
                     document.textures,
+                    document.video,
                 )
             } else if let Some(inline) = inline {
                 (
@@ -231,6 +236,7 @@ use winit::{application::ApplicationHandler,dpi::{LogicalSize,PhysicalPosition},
                     inline.roughness,
                     inline.emissive,
                     inline.textures.clone(),
+                    inline.video.clone(),
                 )
             } else {
                 (
@@ -240,6 +246,7 @@ use winit::{application::ApplicationHandler,dpi::{LogicalSize,PhysicalPosition},
                     0.35,
                     [0.0; 3],
                     PbrMaterialTextureSet::default(),
+                    None,
                 )
             };
 
@@ -256,6 +263,15 @@ use winit::{application::ApplicationHandler,dpi::{LogicalSize,PhysicalPosition},
             },
         );
         material_textures.insert(material, textures);
+        if let Some(video_settings) = video {
+            match video_settings.source.as_ref() {
+                Some(voodoo_gltf::VideoMaterialSource::CameraRenderTarget { target }) => {
+                    renderer.set_material_camera_target(rhi, material, Some(target.clone()));
+                }
+                Some(_) => log::warn!("[RuntimeVideo] File/webcam playback is not enabled in the native runtime yet."),
+                None => {}
+            }
+        }
         material
     }
 
@@ -319,7 +335,7 @@ use winit::{application::ApplicationHandler,dpi::{LogicalSize,PhysicalPosition},
     fn load_project(
         rhi: &mut dyn RhiDevice,
         renderer: &mut VoodooRenderer,
-    ) -> Result<(Scene, u8, CompiledProgram, HashMap<EntityId, CompiledProgram>, PhysicsWorld, SoftBodyRuntimeSystem, OrbitCameraController, Vec<RuntimeAnimation>, Vec<SavedCinematicPath>, Vec<(u32, u32, f32)>), String> {
+    ) -> Result<(Scene, u8, CompiledProgram, HashMap<EntityId, CompiledProgram>, PhysicsWorld, SoftBodyRuntimeSystem, OrbitCameraController, Vec<RuntimeAnimation>, Vec<SavedCinematicPath>, Vec<(u32, u32, f32)>, FluidRuntimeSystem), String> {
         let json = std::fs::read_to_string(runtime_root().join("projects").join("voodoo-runtime-project.json"))
             .map_err(|error| format!("Could not read packaged project projects/voodoo-runtime-project.json: {error}"))?;
         let doc = SavedProjectFile::from_json(&json)?;
@@ -359,6 +375,7 @@ use winit::{application::ApplicationHandler,dpi::{LogicalSize,PhysicalPosition},
         let mut saved_entity_ids = Vec::with_capacity(doc.entities.len());
         let mut entity_sub_scripts = HashMap::new();
         let mut soft_bodies = SoftBodyRuntimeSystem::default();
+        let mut fluid_runtime = FluidRuntimeSystem::default();
 
         for saved in &doc.entities {
             let entity = if saved.primitive == SavedPrimitiveKind::PlanarWater {
@@ -381,8 +398,17 @@ use winit::{application::ApplicationHandler,dpi::{LogicalSize,PhysicalPosition},
                 meta.name = saved.name.clone();
                 meta.active = saved.active;
             }
+            if let Some(camera) = saved.scene_camera.clone() {
+                scene.attach_scene_camera(entity, camera);
+            }
             entities_by_name.insert(saved.name.clone(), entity);
             saved_entity_ids.push(entity);
+            if let Some(fluid_settings) = saved.fluid.as_ref() {
+                let key = scene.transforms.slot_of(entity).unwrap_or(0) as u64;
+                if let Err(error) = fluid_runtime.attach(rhi, renderer, key, fluid_settings) {
+                    log::warn!("[Fluid] Could not initialize '{}' in native runtime: {error:?}", saved.name);
+                }
+            }
             if let Some(sub_script) = &saved.sub_script {
                 // match compile_visual_script(&sub_script.graph) {
                 match compile_visual_script_with_variables(&sub_script.graph, &doc.script_variables).or_else(|_| compile_visual_script(&sub_script.graph)) {
@@ -492,7 +518,7 @@ use winit::{application::ApplicationHandler,dpi::{LogicalSize,PhysicalPosition},
             let Some(&mesh) = uploaded_meshes.get(&slot.geometry_index) else { continue };
             let Some(geometry) = buckets.get(&slot.geometry_index) else { continue };
             let world = scene.transforms.world(entity).unwrap_or(Mat4::IDENTITY);
-            if let Err(error) = soft_bodies.attach(entity, mesh, geometry, world, settings) {
+            if let Err(error) = soft_bodies.attach(&mut scene, &mut *renderer, entity, mesh, geometry, world, settings) {
                 log::warn!("[SoftBody] Could not restore '{}' in native runtime: {error}", saved.name);
             }
         }
@@ -632,13 +658,14 @@ use winit::{application::ApplicationHandler,dpi::{LogicalSize,PhysicalPosition},
             })
             .collect();
         log::info!("[RuntimeScript] Compiled {} entity sub-scripts", entity_sub_scripts.len());
-        Ok((scene, doc.camera_mode, script, entity_sub_scripts, physics, soft_bodies, orbit, runtime_animations, cinematic_paths, network_settings))
+        Ok((scene, doc.camera_mode, script, entity_sub_scripts, physics, soft_bodies, orbit, runtime_animations, cinematic_paths, network_settings, fluid_runtime))
     }
 
     struct RuntimeScriptHost<'a> {
         scene: &'a mut Scene,
         renderer: &'a mut VoodooRenderer,
         rhi: &'a mut dyn RhiDevice,
+        fluid_runtime: &'a mut FluidRuntimeSystem,
         physics: &'a mut PhysicsWorld,
         net: &'a mut NetworkSession,
         animations: &'a mut Vec<RuntimeAnimation>,
@@ -1107,6 +1134,34 @@ use winit::{application::ApplicationHandler,dpi::{LogicalSize,PhysicalPosition},
             }
         }
 
+        fn fluid_get_float(&self, slot: usize, property: &str) -> f32 {
+            self.fluid_runtime.get_float_property(slot as u64, property).unwrap_or(0.0)
+        }
+        fn fluid_set_float(&mut self, slot: usize, property: &str, value: f32) {
+            if let Err(error) = self.fluid_runtime.set_float_property(slot as u64, property, value) {
+                log::warn!("[Fluid] Could not set '{property}' on runtime entity slot {slot}: {error:?}");
+            }
+        }
+        fn fluid_get_vec3(&self, slot: usize, property: &str) -> Vec3 {
+            self.fluid_runtime.get_vec3_property(slot as u64, property)
+                .map(Vec3::from_array).unwrap_or(Vec3::ZERO)
+        }
+        fn fluid_set_vec3(&mut self, slot: usize, property: &str, value: Vec3) {
+            if let Err(error) = self.fluid_runtime.set_vec3_property(slot as u64, property, value.to_array()) {
+                log::warn!("[Fluid] Could not set '{property}' on runtime entity slot {slot}: {error:?}");
+            }
+        }
+        fn fluid_set_enabled(&mut self, slot: usize, enabled: bool) {
+            if let Err(error) = self.fluid_runtime.set_enabled(self.rhi, self.renderer, slot as u64, enabled) {
+                log::warn!("[Fluid] Could not change enabled state for runtime entity slot {slot}: {error:?}");
+            }
+        }
+        fn fluid_reset(&mut self, slot: usize) {
+            if let Err(error) = self.fluid_runtime.reset(self.rhi, self.renderer, slot as u64) {
+                log::warn!("[Fluid] Could not reset runtime simulation for entity slot {slot}: {error:?}");
+            }
+        }
+
         fn add_mesh(
             &mut self,
             name: &str,
@@ -1251,7 +1306,7 @@ use winit::{application::ApplicationHandler,dpi::{LogicalSize,PhysicalPosition},
     }
 
 
-struct RuntimeState{rhi:WgpuRhiDevice,renderer:VoodooRenderer,scene:Scene,net:NetworkSession,net_entities_scratch:Vec<EntityId>,remote_motion_types:HashMap<EntityId,MotionType>,soft_bodies:SoftBodyRuntimeSystem,animations:Vec<RuntimeAnimation>,cinematic_paths:Vec<SavedCinematicPath>,cinematic_playback:RuntimeCinematicPlayback,orbit:OrbitCameraController,physics:PhysicsWorld,physics_collisions:Vec<CollisionEvent>,script:CompiledProgram,vm:ScriptVm,started:bool,vm_running:bool,entity_sub_scripts:HashMap<EntityId,CompiledProgram>,entity_sub_script_vms:HashMap<EntityId,ScriptVm>,sub_scripts_dispatched_loaded:HashSet<EntityId>,active_sub_script_ids:Vec<EntityId>,collision_entities_scratch:Vec<EntityId>,width:u32,height:u32,yaw:f32,pitch:f32,cursor:Option<PhysicalPosition<f64>>,drag:bool,keys:[bool;8],mode:u8,character_controller:bool,feet:Vec3,velocity:Vec3,grounded:bool,bob:f32}
+struct RuntimeState{rhi:WgpuRhiDevice,renderer:VoodooRenderer,scene:Scene,fluid_runtime:FluidRuntimeSystem,net:NetworkSession,net_entities_scratch:Vec<EntityId>,remote_motion_types:HashMap<EntityId,MotionType>,soft_bodies:SoftBodyRuntimeSystem,animations:Vec<RuntimeAnimation>,cinematic_paths:Vec<SavedCinematicPath>,cinematic_playback:RuntimeCinematicPlayback,orbit:OrbitCameraController,physics:PhysicsWorld,physics_collisions:Vec<CollisionEvent>,script:CompiledProgram,vm:ScriptVm,started:bool,vm_running:bool,entity_sub_scripts:HashMap<EntityId,CompiledProgram>,entity_sub_script_vms:HashMap<EntityId,ScriptVm>,sub_scripts_dispatched_loaded:HashSet<EntityId>,active_sub_script_ids:Vec<EntityId>,collision_entities_scratch:Vec<EntityId>,width:u32,height:u32,yaw:f32,pitch:f32,cursor:Option<PhysicalPosition<f64>>,drag:bool,keys:[bool;8],mode:u8,character_controller:bool,feet:Vec3,velocity:Vec3,grounded:bool,bob:f32}
 fn key_i(k:KeyCode)->Option<usize>{match k{KeyCode::KeyW|KeyCode::ArrowUp=>Some(0),KeyCode::KeyS|KeyCode::ArrowDown=>Some(1),KeyCode::KeyA|KeyCode::ArrowLeft=>Some(2),KeyCode::KeyD|KeyCode::ArrowRight=>Some(3),KeyCode::KeyQ=>Some(4),KeyCode::KeyE=>Some(5),KeyCode::ShiftLeft|KeyCode::ShiftRight=>Some(6),KeyCode::Space=>Some(7),_=>None}}
 fn look(s:&mut RuntimeState,x:f32,y:f32){if s.mode==0{if s.drag{s.orbit.rotate(x,y);s.scene.camera.position=s.orbit.position();s.scene.camera.forward=s.orbit.forward()}return}if s.mode!=1&&!s.drag{return}s.yaw-=x*0.005;s.pitch=(s.pitch-y*0.005).clamp(-1.52,1.52);s.scene.camera.forward=Vec3::new(s.pitch.cos()*s.yaw.sin(),s.pitch.sin(),s.pitch.cos()*s.yaw.cos()).normalize_or_zero()}
 fn frame(s:&mut RuntimeState,dt:f32){
@@ -1280,7 +1335,7 @@ fn frame(s:&mut RuntimeState,dt:f32){
      }
      // The server relays packets to their sender too.
      // Never apply our own authoritative transforms back onto locally simulated bodies.
-     if state.net.owns_entity(slot)
+     if s.net.owns_entity(slot)
          && matches!(
              &packet,
              ReplicationPacket::TransformSnapshot { .. }
@@ -1336,7 +1391,7 @@ fn frame(s:&mut RuntimeState,dt:f32){
    });
   }
   let has_net_events=!incoming_net.is_empty();
-  {let mut host=RuntimeScriptHost{scene:&mut s.scene,renderer:&mut s.renderer,rhi:&mut s.rhi,physics:&mut s.physics,net:&mut s.net,animations:&mut s.animations,cinematic_paths:&s.cinematic_paths,cinematic_playback:&mut s.cinematic_playback,active_script_entity:None,dt};execute_main_script_frame(&mut s.vm,&s.script,&mut s.started,has_collisions,has_net_events,&mut host)}
+  {let mut host=RuntimeScriptHost{scene:&mut s.scene,renderer:&mut s.renderer,rhi:&mut s.rhi,physics:&mut s.physics,net:&mut s.net,animations:&mut s.animations,cinematic_paths:&s.cinematic_paths,cinematic_playback:&mut s.cinematic_playback,fluid_runtime:&mut s.fluid_runtime,active_script_entity:None,dt};execute_main_script_frame(&mut s.vm,&s.script,&mut s.started,has_collisions,has_net_events,&mut host)}
   // Collect after main-script events so entities spawned during OnStart/OnTick are included.
   s.active_sub_script_ids.clear();
   for &entity in s.entity_sub_scripts.keys(){if s.scene.entities.contains_key(entity){s.active_sub_script_ids.push(entity)}}
@@ -1365,7 +1420,7 @@ fn frame(s:&mut RuntimeState,dt:f32){
   }
   s.net_entities_scratch.sort_unstable();
   s.net_entities_scratch.dedup();
-  {let mut host=RuntimeScriptHost{scene:&mut s.scene,renderer:&mut s.renderer,rhi:&mut s.rhi,physics:&mut s.physics,net:&mut s.net,animations:&mut s.animations,cinematic_paths:&s.cinematic_paths,cinematic_playback:&mut s.cinematic_playback,active_script_entity:None,dt};execute_sub_script_frame(&s.entity_sub_scripts,&mut s.entity_sub_script_vms,&mut s.sub_scripts_dispatched_loaded,&s.active_sub_script_ids,&s.collision_entities_scratch,&s.net_entities_scratch,&mut host)}
+  {let mut host=RuntimeScriptHost{scene:&mut s.scene,renderer:&mut s.renderer,rhi:&mut s.rhi,physics:&mut s.physics,net:&mut s.net,animations:&mut s.animations,cinematic_paths:&s.cinematic_paths,cinematic_playback:&mut s.cinematic_playback,fluid_runtime:&mut s.fluid_runtime,active_script_entity:None,dt};execute_sub_script_frame(&s.entity_sub_scripts,&mut s.entity_sub_script_vms,&mut s.sub_scripts_dispatched_loaded,&s.active_sub_script_ids,&s.collision_entities_scratch,&s.net_entities_scratch,&mut host)}
   for (slot_u32, _) in s.net.tracked_slots() {
    if !s.net.owns_entity(slot_u32) { continue; }
    let slot = slot_u32 as usize;
@@ -1387,12 +1442,12 @@ fn frame(s:&mut RuntimeState,dt:f32){
  if s.mode==1{let yf=Vec3::new(s.yaw.sin(),0.0,s.yaw.cos()).normalize_or_zero();let r=yf.cross(Vec3::Y).normalize_or_zero();let wish=(yf*((s.keys[0]as i8-s.keys[1]as i8)as f32)+r*((s.keys[3]as i8-s.keys[2]as i8)as f32)).normalize_or_zero();let v=wish*(6.2*if s.keys[6]{1.65}else{1.0});let a=if s.grounded{18.0}else{5.5};let b=(a*dt).clamp(0.0,1.0);s.velocity.x+=(v.x-s.velocity.x)*b;s.velocity.z+=(v.z-s.velocity.z)*b;if s.grounded{if s.velocity.y<0.0{s.velocity.y=0.0}if s.keys[7]{s.velocity.y=8.0;s.grounded=false}}else{s.velocity.y-=21.0*dt}if s.character_controller{if let Some(character)=s.physics.move_character(s.velocity,dt){s.feet=character.position;s.velocity=character.velocity;s.grounded=character.grounded}}else{s.velocity.y-=21.0*dt;s.feet+=s.velocity*dt;if s.feet.y<=0.0{s.feet.y=0.0;s.velocity.y=0.0;s.grounded=true}else{s.grounded=false}}let hs=s.velocity.x.hypot(s.velocity.z);if s.grounded&&hs>0.4{s.bob+=dt*hs*2.1}else{s.bob*=(1.0-10.0*dt).max(0.0)}s.scene.camera.position=s.feet+Vec3::Y*(1.72+if s.grounded{s.bob.sin()*0.055}else{0.0});s.scene.camera.forward=Vec3::new(s.pitch.cos()*s.yaw.sin(),s.pitch.sin(),s.pitch.cos()*s.yaw.cos()).normalize_or_zero()
  }else if s.mode==0{let v=6.0*dt*if s.keys[6]{1.65}else{1.0};let h=(s.keys[3]as i8-s.keys[2]as i8)as f32*v;let fw=(s.keys[0]as i8-s.keys[1]as i8)as f32*v;let y=(s.keys[5]as i8-s.keys[4]as i8)as f32*v;s.orbit.pan(h,y,fw);s.scene.camera.position=s.orbit.position();s.scene.camera.forward=s.orbit.forward()}else{let r=Vec3::new(f.z,0.0,-f.x).normalize_or_zero();let v=6.0*dt*if s.keys[6]{1.65}else{1.0};if s.keys[0]{s.scene.camera.position+=f*v}if s.keys[1]{s.scene.camera.position-=f*v}if s.keys[2]{s.scene.camera.position-=r*v}if s.keys[3]{s.scene.camera.position+=r*v}if s.keys[4]{s.scene.camera.position.y-=v}if s.keys[5]{s.scene.camera.position.y+=v}}
   if let Some(pose)=s.cinematic_playback.update(&s.cinematic_paths,dt){s.scene.camera.position=pose.position;s.scene.camera.forward=(pose.look_at-pose.position).normalize_or_zero();s.scene.camera.fov_y_rad=pose.fov_deg.to_radians();}
-let view=match s.rhi.acquire_surface_view(){Ok(v)=>v,Err(e)=>{log::warn!("Runtime surface error: {e}");return}};let mut enc=s.rhi.create_command_encoder("Voodoo Runtime Frame");s.renderer.render_frame(&mut s.rhi,&s.scene,view,enc.as_mut());s.rhi.submit_and_present(enc,view)
+let view=match s.rhi.acquire_surface_view(){Ok(v)=>v,Err(e)=>{log::warn!("Runtime surface error: {e}");return}};let mut enc=s.rhi.create_command_encoder("Voodoo Runtime Frame");if s.vm_running{s.fluid_runtime.record_frame(&mut s.rhi,&mut s.renderer,enc.as_mut(),dt,true);}s.renderer.render_frame(&mut s.rhi,&s.scene,view,enc.as_mut());s.rhi.submit_and_present(enc,view)
 }
 struct RuntimeApp{window:Option<Arc<Window>>,state:Option<RuntimeState>,last:Instant}
 impl Default for RuntimeApp{fn default()->Self{Self{window:None,state:None,last:Instant::now()}}}
 impl ApplicationHandler for RuntimeApp{
- fn resumed(&mut self,el:&ActiveEventLoop){if self.window.is_some(){return}let root=runtime_root();let app_name=std::fs::read_to_string(root.join("voodoo.runtime.json")).ok().and_then(|j|serde_json::from_str::<serde_json::Value>(&j).ok()).and_then(|v|v.get("app_name").and_then(serde_json::Value::as_str).map(str::to_owned)).filter(|name|!name.trim().is_empty()).unwrap_or_else(||"Voodoo Rust Runtime".to_owned());let full=std::fs::read_to_string(root.join("voodoo.desktop.config.json")).ok().and_then(|j|serde_json::from_str::<serde_json::Value>(&j).ok()).and_then(|v|v.get("desktop_start_fullscreen").and_then(serde_json::Value::as_bool)).unwrap_or(false);let attrs=Window::default_attributes().with_title(&app_name).with_inner_size(LogicalSize::new(1280.0,720.0)).with_fullscreen(if full{Some(Fullscreen::Borderless(None))}else{None});let win=Arc::new(el.create_window(attrs).expect("create runtime window"));let z=win.inner_size();let mut rhi=WgpuRhiDevice::new(win.clone(),z.width.max(1),z.height.max(1)).expect("initialize native RHI");let mut renderer=VoodooRenderer::new(&mut rhi);let(mut scene,mode,script,entity_sub_scripts,mut physics,soft_bodies,orbit,animations,cinematic_paths,network_settings)=load_project(&mut rhi,&mut renderer).unwrap_or_else(|e|panic!("Runtime project startup failed: {e}"));let f=scene.camera.forward.normalize_or_zero();let yaw=f.x.atan2(f.z);let feet=if mode==1{Vec3::new(scene.camera.position.x,100.0,scene.camera.position.z)}else{scene.camera.position-Vec3::Y*1.72};if mode==1{scene.camera.position=feet+Vec3::Y*1.72;scene.camera.forward=Vec3::new(yaw.sin(),0.0,yaw.cos()).normalize_or_zero();}let character_controller=if mode==1{let created=physics.create_character(feet,0.35,0.55);if created{log::info!("[RuntimePhysics] FPS character controller created at {:?} (backend: {})",feet,physics.backend_name());}else{log::error!("[RuntimePhysics] FPS character controller creation failed; using legacy movement");}created}else{false};let sub_script_count=entity_sub_scripts.len();let mut net=NetworkSession::new();for(slot,mask,rate_hz)in network_settings{net.set_entity_sync(slot,voodoo_net::NetEmitMask(mask),rate_hz);}self.state=Some(RuntimeState{rhi,renderer,scene,net,net_entities_scratch:Vec::with_capacity(128),remote_motion_types:HashMap::with_capacity(64),soft_bodies,animations,cinematic_paths,cinematic_playback:RuntimeCinematicPlayback::default(),orbit,physics,physics_collisions:Vec::with_capacity(64),script,vm:ScriptVm::new(),started:false,vm_running:true,entity_sub_script_vms:entity_sub_scripts.keys().copied().map(|entity|(entity,ScriptVm::new())).collect(),entity_sub_scripts,sub_scripts_dispatched_loaded:HashSet::with_capacity(sub_script_count),active_sub_script_ids:Vec::with_capacity(sub_script_count),collision_entities_scratch:Vec::with_capacity(128),width:z.width.max(1),height:z.height.max(1),yaw,pitch:if mode==1{0.0}else{f.y.clamp(-1.0,1.0).asin()},cursor:None,drag:false,keys:[false;8],mode,character_controller,feet,velocity:Vec3::ZERO,grounded:true,bob:0.0});self.window=Some(win);self.last=Instant::now()}
+ fn resumed(&mut self,el:&ActiveEventLoop){if self.window.is_some(){return}let root=runtime_root();let app_name=std::fs::read_to_string(root.join("voodoo.runtime.json")).ok().and_then(|j|serde_json::from_str::<serde_json::Value>(&j).ok()).and_then(|v|v.get("app_name").and_then(serde_json::Value::as_str).map(str::to_owned)).filter(|name|!name.trim().is_empty()).unwrap_or_else(||"Voodoo Rust Runtime".to_owned());let full=std::fs::read_to_string(root.join("voodoo.desktop.config.json")).ok().and_then(|j|serde_json::from_str::<serde_json::Value>(&j).ok()).and_then(|v|v.get("desktop_start_fullscreen").and_then(serde_json::Value::as_bool)).unwrap_or(false);let attrs=Window::default_attributes().with_title(&app_name).with_inner_size(LogicalSize::new(1280.0,720.0)).with_fullscreen(if full{Some(Fullscreen::Borderless(None))}else{None});let win=Arc::new(el.create_window(attrs).expect("create runtime window"));let z=win.inner_size();let mut rhi=WgpuRhiDevice::new(win.clone(),z.width.max(1),z.height.max(1)).expect("initialize native RHI");let mut renderer=VoodooRenderer::new(&mut rhi);let(mut scene,mode,script,entity_sub_scripts,mut physics,soft_bodies,orbit,animations,cinematic_paths,network_settings,fluid_runtime)=load_project(&mut rhi,&mut renderer).unwrap_or_else(|e|panic!("Runtime project startup failed: {e}"));let f=scene.camera.forward.normalize_or_zero();let yaw=f.x.atan2(f.z);let feet=if mode==1{Vec3::new(scene.camera.position.x,100.0,scene.camera.position.z)}else{scene.camera.position-Vec3::Y*1.72};if mode==1{scene.camera.position=feet+Vec3::Y*1.72;scene.camera.forward=Vec3::new(yaw.sin(),0.0,yaw.cos()).normalize_or_zero();}let character_controller=if mode==1{let created=physics.create_character(feet,0.35,0.55);if created{log::info!("[RuntimePhysics] FPS character controller created at {:?} (backend: {})",feet,physics.backend_name());}else{log::error!("[RuntimePhysics] FPS character controller creation failed; using legacy movement");}created}else{false};let sub_script_count=entity_sub_scripts.len();let mut net=NetworkSession::new();for(slot,mask,rate_hz)in network_settings{net.set_entity_sync(slot,voodoo_net::NetEmitMask(mask),rate_hz);}self.state=Some(RuntimeState{rhi,renderer,scene,fluid_runtime,net,net_entities_scratch:Vec::with_capacity(128),remote_motion_types:HashMap::with_capacity(64),soft_bodies,animations,cinematic_paths,cinematic_playback:RuntimeCinematicPlayback::default(),orbit,physics,physics_collisions:Vec::with_capacity(64),script,vm:ScriptVm::new(),started:false,vm_running:true,entity_sub_script_vms:entity_sub_scripts.keys().copied().map(|entity|(entity,ScriptVm::new())).collect(),entity_sub_scripts,sub_scripts_dispatched_loaded:HashSet::with_capacity(sub_script_count),active_sub_script_ids:Vec::with_capacity(sub_script_count),collision_entities_scratch:Vec::with_capacity(128),width:z.width.max(1),height:z.height.max(1),yaw,pitch:if mode==1{0.0}else{f.y.clamp(-1.0,1.0).asin()},cursor:None,drag:false,keys:[false;8],mode,character_controller,feet,velocity:Vec3::ZERO,grounded:true,bob:0.0});self.window=Some(win);self.last=Instant::now()}
  fn window_event(&mut self,el:&ActiveEventLoop,_:WindowId,e:WindowEvent){match e{
  WindowEvent::CloseRequested=>el.exit(),
  WindowEvent::Resized(z)=>if let Some(s)=self.state.as_mut(){if z.width>0&&z.height>0{s.rhi.resize_surface(z.width,z.height);s.renderer.resize(&mut s.rhi,z.width,z.height);s.width=z.width;s.height=z.height}},
@@ -1404,4 +1459,28 @@ impl ApplicationHandler for RuntimeApp{
  WindowEvent::RedrawRequested=>if let Some(s)=self.state.as_mut(){let n=Instant::now();let dt=n.duration_since(self.last).as_secs_f32().clamp(0.001,0.1);self.last=n;frame(s,dt)},_=>{}}}
  fn about_to_wait(&mut self,_:&ActiveEventLoop){if let Some(w)=self.window.as_ref(){w.request_redraw()}}
 }
-fn main(){init_runtime_logging();let e=EventLoop::new().expect("create event loop");e.set_control_flow(ControlFlow::Poll);e.run_app(&mut RuntimeApp::default()).expect("run runtime")}
+#[cfg(not(target_os = "android"))]
+fn main(){init_runtime_logging();let e=EventLoop::new().expect("create event loop");e.set_control_flow(winit::event_loop::ControlFlow::Poll);e.run_app(&mut RuntimeApp::default()).expect("run runtime")}
+
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub fn android_main(app: android_activity::AndroidApp) {
+    use winit::platform::android::EventLoopBuilderExtAndroid;
+
+    android_logger::init_once(
+        android_logger::Config::default().with_max_level(log::LevelFilter::Info),
+    );
+    let data_root = app
+        .internal_data_path()
+        .expect("Android app internal data directory is unavailable")
+        .join("voodoo-runtime");
+    let _ = RUNTIME_ROOT.set(data_root);
+    log::info!("[Runtime] Starting standalone Android Runtime");
+    let event_loop = EventLoop::builder()
+        .with_android_app(app)
+        .build()
+        .expect("build Android Runtime event loop");
+    event_loop
+        .run_app(&mut RuntimeApp::default())
+        .expect("run Android Runtime");
+}

@@ -200,20 +200,39 @@ also configure the Emscripten SDK root in **Package Configuration → Web / Emsc
 The Editor uses these saved paths; you do not need to set shell environment variables
 or activate EMSDK manually.
 
-### Native desktop Jolt
+### Windows native Jolt — tested safe Release configuration
 
-From the JoltPhysics repository root:
+This is the tested Windows configuration used by the Voodoo Rust bridge. Keep
+these options in sync with the bridge's compile definitions: Jolt embeds
+feature flags in `JPH_VERSION_ID`, and `JPH::VerifyJoltVersionID()` rejects
+a library/header mismatch before the physics world is created. The Windows
+auto-installer uses the same settings.
 
-```bash
-cmake -S Build -B Build/out \
-  -DCMAKE_BUILD_TYPE=Release \
-  -DCROSS_PLATFORM_DETERMINISTIC=ON \
-  -DENABLE_ALL_WARNINGS=OFF
-cmake --build Build/out --config Release --parallel
+From PowerShell, set `$JOLT` to the root of your JoltPhysics checkout:
+
+```powershell
+$JOLT = "C:\path\to\JoltPhysics"
+
+cmake -S "$JOLT\Build" -B "$JOLT\Build\Windows" `
+  -DCMAKE_BUILD_TYPE=Release `
+  -DCROSS_PLATFORM_DETERMINISTIC=ON `
+  -DENABLE_ALL_WARNINGS=OFF `
+  -DFLOATING_POINT_EXCEPTIONS_ENABLED=OFF `
+  -DDEBUG_RENDERER_IN_DEBUG_AND_RELEASE=OFF `
+  -DDEBUG_RENDERER_IN_DISTRIBUTION=OFF `
+  -DPROFILER_IN_DEBUG_AND_RELEASE=OFF `
+  -DPROFILER_IN_DISTRIBUTION=OFF `
+  -DENABLE_OBJECT_STREAM=OFF
+
+cmake --build "$JOLT\Build\Windows" --config Release --target Jolt --parallel
 ```
 
-On Windows, the Editor's native build looks for `Build/out/**/Jolt.lib`.
-Set `JOLT_PHYSICS_DIR` to the JoltPhysics source root when building Cargo manually.
+On Windows, the Editor's native build looks for `Build/Windows/**/Jolt.lib`
+and reports the selected archive during compilation. Set `JOLT_PHYSICS_DIR`
+to the JoltPhysics source root when building Cargo manually. Keep the Jolt
+headers and library from the same checkout. Do not replace this tested option
+set with a shorter generic CMake command: leaving the Release feature options
+at their defaults can make the bridge's version check fail.
 
 ### Jolt WebAssembly (Emscripten)
 

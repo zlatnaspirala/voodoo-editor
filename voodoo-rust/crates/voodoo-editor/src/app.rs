@@ -23,7 +23,7 @@ use voodoo_runtime::{
 use voodoo_graph::compile_visual_script;
 use voodoo_core::{
     Aabb, EntityId, KinematicCollider, KinematicRole, LightData, LightId, LightKind, MaterialId,
-    MeshId, ProbeId, ProjectionMode, ReflectionProbeData, Scene, SplatId, Transform,
+    MeshId, ProbeId, ProjectionMode, ReflectionProbeData, Scene, SceneCameraData, SplatId, Transform,
     VertexAnimMode, WaterPlaneData,
 };
 use voodoo_gltf::{
@@ -77,7 +77,11 @@ impl Default for PackageConfig {
             emsdk_path: std::env::var("EMSDK").unwrap_or_default(),
             desktop_icon_path: String::new(),
             desktop_start_fullscreen: false,
-            android_gradle_project: String::new(),
+            android_gradle_project: package_workspace_root()
+                .join("packages")
+                .join("android")
+                .to_string_lossy()
+                .into_owned(),
             android_keystore_path: String::new(),
             android_key_alias: String::new(),
         }
@@ -87,10 +91,18 @@ impl Default for PackageConfig {
 impl PackageConfig {
     fn load() -> Self {
         let path = package_workspace_root().join("voodoo.package.config.json");
-        std::fs::read_to_string(path)
+        let mut config: Self = std::fs::read_to_string(path)
             .ok()
             .and_then(|json| serde_json::from_str(&json).ok())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        if config.android_gradle_project.trim().is_empty() {
+            config.android_gradle_project = package_workspace_root()
+                .join("packages")
+                .join("android")
+                .to_string_lossy()
+                .into_owned();
+        }
+        config
     }
 
     fn save(&self) -> Result<(), String> {
@@ -203,11 +215,163 @@ enum PackageTarget {
     Linux,
     MacOS,
     Android,
+    AndroidRuntime,
     AndroidTv,
     Web,
     WebEditor,
     SteamDeck,
     RaspberryPi,
+}
+
+#[derive(Debug, Clone)]
+struct AdbDevice {
+    serial: String,
+    state: String,
+    model: Option<String>,
+}
+
+enum AdbTaskResult {
+    Devices(Result<Vec<AdbDevice>, String>),
+    Deploy(Result<String, String>),
+}
+
+
+fn android_adb_path(config: &PackageConfig) -> Result<PathBuf, String> {
+    let sdk = config.validate_android_sdk()?;
+    let executable = if cfg!(windows) { "adb.exe" } else { "adb" };
+    let adb = sdk.join("platform-tools").join(executable);
+    if !adb.is_file() {
+        return Err(format!("Android platform-tools adb executable not found: {}", adb.display()));
+    }
+    Ok(adb)
+}
+
+fn scan_android_devices(config: &PackageConfig) -> Result<Vec<AdbDevice>, String> {
+    let adb = android_adb_path(config)?;
+    let output = Command::new(&adb)
+        .arg("devices")
+        .arg("-l")
+        .output()
+        .map_err(|error| format!("Could not start adb ({}): {error}", adb.display()))?;
+    if !output.status.success() {
+        return Err(format!(
+            "adb devices failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let devices = stdout
+        .lines()
+        .skip(1)
+        .filter_map(|line| {
+            let mut fields = line.split_whitespace();
+            let serial = fields.next()?.to_owned();
+            let state = fields.next()?.to_owned();
+            if serial.is_empty() {
+                return None;
+            }
+            let model = fields
+                .filter_map(|field| field.strip_prefix("model:"))
+                .next()
+                .map(|value| value.replace('_', " "));
+            Some(AdbDevice { serial, state, model })
+        })
+        .collect();
+    Ok(devices)
+}
+
+fn android_apk_package_name(sdk: &Path, apk: &Path) -> Option<String> {
+    let tools_dir = sdk.join("build-tools");
+    let mut versions: Vec<PathBuf> = std::fs::read_dir(tools_dir)
+        .ok()?
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| path.is_dir())
+        .collect();
+    versions.sort();
+    versions.reverse();
+
+    let aapt_name = if cfg!(windows) { "aapt.exe" } else { "aapt" };
+    for version in versions {
+        let aapt = version.join(aapt_name);
+        if !aapt.is_file() {
+            continue;
+        }
+        let output = Command::new(aapt).arg("dump").arg("badging").arg(apk).output().ok()?;
+        if !output.status.success() {
+            continue;
+        }
+        let text = String::from_utf8_lossy(&output.stdout);
+        if let Some(package) = text.lines().find_map(|line| {
+            let rest = line.strip_prefix("package: name='")?;
+            rest.split('\'').next()
+        }) {
+            return Some(package.to_owned());
+        }
+    }
+    None
+}
+
+fn deploy_android_apk(
+    config: &PackageConfig,
+    output_dir: &str,
+    apk_file_name: &str,
+    serial: &str,
+) -> Result<String, String> {
+    let adb = android_adb_path(config)?;
+    let output_path = PathBuf::from(output_dir.trim());
+    let output_path = if output_path.is_absolute() {
+        output_path
+    } else {
+        package_workspace_root().join(output_path)
+    };
+    let apk = output_path.join(apk_file_name);
+    if !apk.is_file() {
+        return Err(format!("Android debug APK is missing: {}", apk.display()));
+    }
+
+    let install = Command::new(&adb)
+        .arg("-s")
+        .arg(serial)
+        .arg("install")
+        .arg("-r")
+        .arg(&apk)
+        .output()
+        .map_err(|error| format!("Could not start adb install: {error}"))?;
+    if !install.status.success() {
+        return Err(format!(
+            "APK installation failed on {serial}: {}{}",
+            String::from_utf8_lossy(&install.stdout).trim(),
+            String::from_utf8_lossy(&install.stderr).trim()
+        ));
+    }
+
+    let package_name = android_apk_package_name(
+        &PathBuf::from(config.android_sdk_path.trim()),
+        &apk,
+    )
+    .unwrap_or_else(|| {
+        if apk_file_name == "voodoo-runtime-debug.apk" {
+            "com.voodoo.rust.runtime".to_owned()
+        } else {
+            "com.voodoo.rust.editor".to_owned()
+        }
+    });
+    let launch = Command::new(&adb)
+        .arg("-s")
+        .arg(serial)
+        .args(["shell", "monkey", "-p", &package_name, "1"])
+        .output()
+        .map_err(|error| format!("APK installed, but app launch command failed: {error}"))?;
+    if launch.status.success() {
+        Ok(format!("Installed and launched {package_name} on {serial}."))
+    } else {
+        Ok(format!(
+            "APK installed on {serial}, but automatic launch failed: {}",
+            String::from_utf8_lossy(&launch.stderr).trim()
+        ))
+    }
 }
 
 fn package_command_available(cmd: &str) -> bool {
@@ -288,6 +452,8 @@ struct PackageBuildOptions {
     output_dir: String,
     web_project_json: Option<String>,
     windows_project_json: Option<String>,
+    android_runtime_project_json: Option<String>,
+    android_runtime_assets: Vec<(String, Vec<u8>)>,
     windows_app_name: String,
     use_jolt: bool,
     run_web_worker: bool,
@@ -311,44 +477,94 @@ fn package_workspace_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-/// Clear generated target caches without touching target/release, which may
-/// contain the currently running editor executable.
+/// Remove one known generated directory without following symlinks.
+fn clear_generated_directory(path: &Path, label: &str) -> Result<String, String> {
+    if !path.exists() {
+        return Ok(format!("{label} is already clear."));
+    }
+    let canonical_root = std::fs::canonicalize(package_workspace_root())
+        .map_err(|error| format!("Could not resolve workspace: {error}"))?;
+    let canonical_path = std::fs::canonicalize(path)
+        .map_err(|error| format!("Could not resolve {}: {error}", path.display()))?;
+    if !canonical_path.starts_with(&canonical_root) || canonical_path == canonical_root {
+        return Err(format!("Refusing to clear an unsafe path: {}", path.display()));
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Ok(exe) = std::fs::canonicalize(exe) {
+            if exe.starts_with(&canonical_path) {
+                return Err(format!("Cannot clear {label}: it contains the running Editor."));
+            }
+        }
+    }
+    let metadata = std::fs::symlink_metadata(path)
+        .map_err(|error| format!("Could not inspect {}: {error}", path.display()))?;
+    if metadata.file_type().is_symlink() {
+        std::fs::remove_file(path)
+            .map_err(|error| format!("Could not remove {}: {error}", path.display()))?;
+    } else if metadata.is_dir() {
+        std::fs::remove_dir_all(path)
+            .map_err(|error| format!("Could not clear {}: {error}", path.display()))?;
+    } else {
+        std::fs::remove_file(path)
+            .map_err(|error| format!("Could not remove {}: {error}", path.display()))?;
+    }
+    Ok(format!("{label} cleared."))
+}
+
+fn clear_package_output(folder: &str, label: &str) -> Result<String, String> {
+    clear_generated_directory(&package_workspace_root().join("packages").join(folder), label)
+}
+
+fn clear_target_subcache(folder: &str, label: &str) -> Result<String, String> {
+    // The isolated target directories are deliberately allow-listed by callers.
+    clear_generated_directory(&package_workspace_root().join("target").join(folder), label)
+}
+
+/// Clear generated target caches while protecting the running Editor's
+/// build directory on every host OS. Keep target/release intact.
 fn clear_target_cache() -> Result<String, String> {
     let target_root = package_workspace_root().join("target");
     if !target_root.exists() {
         return Ok("Target cache is already empty.".into());
     }
-
+    let canonical_target = std::fs::canonicalize(&target_root)
+        .map_err(|error| format!("Could not resolve target cache {}: {error}", target_root.display()))?;
+    let running_exe = std::env::current_exe().ok()
+        .and_then(|path| std::fs::canonicalize(path).ok());
+    let running_target_entry = running_exe.as_ref()
+        .filter(|exe| exe.starts_with(&canonical_target))
+        .and_then(|exe| exe.strip_prefix(&canonical_target).ok())
+        .and_then(|relative| relative.components().next())
+        .map(|component| component.as_os_str().to_owned());
     let mut removed = Vec::new();
+    let mut preserved = Vec::new();
     for entry in std::fs::read_dir(&target_root)
         .map_err(|error| format!("Could not read {}: {error}", target_root.display()))?
     {
         let entry = entry.map_err(|error| format!("Could not inspect target cache: {error}"))?;
         let path = entry.path();
-        // The editor runs from target/release on Windows. Never remove or
-        // modify this directory while the editor may be running.
-        if entry.file_name() == "release" {
+        let name = entry.file_name();
+        if name == "release" || running_target_entry.as_ref() == Some(&name) {
+            preserved.push(name.to_string_lossy().into_owned());
             continue;
         }
-
-        if path.is_dir() {
+        let file_type = entry.file_type()
+            .map_err(|error| format!("Could not inspect {}: {error}", path.display()))?;
+        if file_type.is_dir() {
             std::fs::remove_dir_all(&path)
                 .map_err(|error| format!("Could not clear {}: {error}", path.display()))?;
-        } else {
+        } else if file_type.is_file() || file_type.is_symlink() {
             std::fs::remove_file(&path)
                 .map_err(|error| format!("Could not clear {}: {error}", path.display()))?;
         }
-        removed.push(entry.file_name().to_string_lossy().into_owned());
+        removed.push(name.to_string_lossy().into_owned());
     }
-
-    if removed.is_empty() {
-        Ok("Target cache is already clear. The editor release directory was preserved.".into())
+    Ok(if removed.is_empty() {
+        format!("Target cache is already clear. Preserved: {}.", preserved.join(", "))
     } else {
-        Ok(format!(
-            "Target cache cleared: {}. The target/release editor build was preserved.",
-            removed.join(", ")
-        ))
-    }
+        format!("Target cache cleared: {}. Preserved: {}.",
+            removed.join(", "), if preserved.is_empty() { "nothing".to_owned() } else { preserved.join(", ") })
+    })
 }
 
 fn windows_package_file_stem(name: &str) -> String {
@@ -490,6 +706,370 @@ fn run_package_command(command: &mut Command, label: &str) -> Result<(), String>
     }
 }
 
+/// Recreate the default Android Gradle project when users clear generated
+/// Android output or accidentally remove packages/android. The template bytes
+/// are embedded in the Editor executable at compile time, so recovery does not
+/// depend on the deleted directory still existing at runtime.
+fn ensure_android_gradle_project(gradle_root: &Path) -> Result<(), String> {
+    const TEMPLATE_FILES: &[(&str, &[u8])] = &[
+        ("README.md", include_bytes!("../../../packages/android/README.md")),
+        ("build.gradle.kts", include_bytes!("../../../packages/android/build.gradle.kts")),
+        ("gradle.properties", include_bytes!("../../../packages/android/gradle.properties")),
+        ("settings.gradle.kts", include_bytes!("../../../packages/android/settings.gradle.kts")),
+        ("gradlew", include_bytes!("../../../packages/android/gradlew")),
+        ("gradlew.bat", include_bytes!("../../../packages/android/gradlew.bat")),
+        ("gradle/wrapper/gradle-wrapper.jar", include_bytes!("../../../packages/android/gradle/wrapper/gradle-wrapper.jar")),
+        ("gradle/wrapper/gradle-wrapper.properties", include_bytes!("../../../packages/android/gradle/wrapper/gradle-wrapper.properties")),
+        ("app/build.gradle.kts", include_bytes!("../../../packages/android/app/build.gradle.kts")),
+        ("app/src/main/AndroidManifest.xml", include_bytes!("../../../packages/android/app/src/main/AndroidManifest.xml")),
+        ("app/src/main/java/com/voodoo/rust/editor/MainActivity.java", include_bytes!("../../../packages/android/app/src/main/java/com/voodoo/rust/editor/MainActivity.java")),
+        ("app/src/main/res/values/strings.xml", include_bytes!("../../../packages/android/app/src/main/res/values/strings.xml")),
+        ("app/src/main/res/values/styles.xml", include_bytes!("../../../packages/android/app/src/main/res/values/styles.xml")),
+    ];
+
+    for (relative, contents) in TEMPLATE_FILES {
+        let destination = gradle_root.join(*relative);
+        if destination.is_file() {
+            continue;
+        }
+        if let Some(parent) = destination.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|error| format!("Could not create Android project folder {}: {error}", parent.display()))?;
+        }
+        std::fs::write(&destination, *contents)
+            .map_err(|error| format!("Could not restore Android project file {}: {error}", destination.display()))?;
+    }
+
+    let wrapper = gradle_root.join("gradlew");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if wrapper.is_file() {
+            let mut permissions = std::fs::metadata(&wrapper)
+                .map_err(|error| format!("Could not inspect {}: {error}", wrapper.display()))?
+                .permissions();
+            permissions.set_mode(0o755);
+            std::fs::set_permissions(&wrapper, permissions)
+                .map_err(|error| format!("Could not make {} executable: {error}", wrapper.display()))?;
+        }
+    }
+
+    Ok(())
+}
+
+fn ensure_android_appcompat_theme(gradle_root: &Path) -> Result<(), String> {
+    let app_dir = gradle_root.join("app");
+    let styles_path = app_dir.join("src/main/res/values/styles.xml");
+    let gradle_path = app_dir.join("build.gradle.kts");
+    let manifest_path = app_dir.join("src/main/AndroidManifest.xml");
+
+    let mut styles = std::fs::read_to_string(&styles_path)
+        .map_err(|e| format!("Could not read Android theme resource {}: {e}", styles_path.display()))?;
+    let style_start = styles
+        .find("<style name=\"VoodooTheme\"")
+        .ok_or_else(|| format!("Android theme VoodooTheme was not found in {}", styles_path.display()))?;
+    let open_end = styles[style_start..]
+        .find('>')
+        .map(|offset| style_start + offset)
+        .ok_or_else(|| format!("VoodooTheme opening tag is incomplete in {}", styles_path.display()))?;
+
+    let open_tag = &styles[style_start..=open_end];
+    if let Some(parent_attr) = open_tag.find("parent=\"") {
+        let value_start = style_start + parent_attr + "parent=\"".len();
+        let value_end = styles[value_start..]
+            .find('"')
+            .map(|offset| value_start + offset)
+            .ok_or_else(|| format!("VoodooTheme parent attribute is incomplete in {}", styles_path.display()))?;
+        if &styles[value_start..value_end] != "Theme.AppCompat.NoActionBar" {
+            styles.replace_range(value_start..value_end, "Theme.AppCompat.NoActionBar");
+            std::fs::write(&styles_path, &styles)
+                .map_err(|e| format!("Could not update Android AppCompat theme {}: {e}", styles_path.display()))?;
+        }
+    } else {
+        styles.insert_str(open_end, " parent=\"Theme.AppCompat.NoActionBar\"");
+        std::fs::write(&styles_path, &styles)
+            .map_err(|e| format!("Could not add Android AppCompat theme parent {}: {e}", styles_path.display()))?;
+    }
+
+    let mut gradle = std::fs::read_to_string(&gradle_path)
+        .map_err(|e| format!("Could not read Android app Gradle file {}: {e}", gradle_path.display()))?;
+    if !gradle.contains("appcompat") {
+        let dependencies = "dependencies {";
+        let insert_at = gradle
+            .find(dependencies)
+            .map(|offset| offset + dependencies.len())
+            .ok_or_else(|| format!("Android AppCompat dependency is missing and no dependencies block exists in {}", gradle_path.display()))?;
+        gradle.insert_str(
+            insert_at,
+            "\n    implementation(\"androidx.appcompat:appcompat:1.7.1\")",
+        );
+        std::fs::write(&gradle_path, &gradle)
+            .map_err(|e| format!("Could not add AndroidX AppCompat dependency {}: {e}", gradle_path.display()))?;
+    }
+
+    let mut manifest = std::fs::read_to_string(&manifest_path)
+        .map_err(|e| format!("Could not read Android manifest {}: {e}", manifest_path.display()))?;
+
+    // Enforce the theme on the launcher activity itself as well as the application.
+    // A dependency manifest can contribute activity-level attributes during merging.
+    let activity_name = "android:name=\"com.voodoo.rust.editor.MainActivity\"";
+    let activity_start = manifest.find(activity_name)
+        .ok_or_else(|| format!("MainActivity was not found in {}", manifest_path.display()))?;
+    let activity_open_end = manifest[activity_start..]
+        .find('>')
+        .map(|offset| activity_start + offset)
+        .ok_or_else(|| format!("MainActivity declaration is incomplete in {}", manifest_path.display()))?;
+    let activity_open = &manifest[activity_start..=activity_open_end];
+    if let Some(theme_attr) = activity_open.find("android:theme=\"") {
+        let value_start = activity_start + theme_attr + "android:theme=\"".len();
+        let value_end = manifest[value_start..]
+            .find('"')
+            .map(|offset| value_start + offset)
+            .ok_or_else(|| format!("MainActivity theme attribute is incomplete in {}", manifest_path.display()))?;
+        if &manifest[value_start..value_end] != "@style/VoodooTheme" {
+            manifest.replace_range(value_start..value_end, "@style/VoodooTheme");
+        }
+    } else {
+        manifest.insert_str(activity_open_end, " android:theme=\"@style/VoodooTheme\"");
+    }
+
+    if !manifest.contains("android.permission.CAMERA") {
+        manifest = manifest.replacen(
+            "<uses-permission android:name=\"android.permission.INTERNET\" />",
+            "<uses-permission android:name=\"android.permission.INTERNET\" />\n    <uses-permission android:name=\"android.permission.CAMERA\" />",
+            1,
+        );
+    }
+    if !manifest.contains("android.hardware.camera") {
+        manifest = manifest.replacen(
+            "    <application",
+            "    <uses-feature android:name=\"android.hardware.camera\" android:required=\"false\" />
+
+    <application",
+            1,
+        );
+    }
+
+    std::fs::write(&manifest_path, &manifest)
+        .map_err(|e| format!("Could not update Android manifest {}: {e}", manifest_path.display()))?;
+
+    Ok(())
+}
+
+/// Configure the standalone Android Runtime launcher theme immediately before
+/// Gradle packaging. This is intentionally separate from the Android Editor
+/// theme setup: the Runtime launcher is a GameActivity/AppCompatActivity and
+/// must receive an AppCompat theme on its own activity declaration.
+fn ensure_android_runtime_appcompat_theme(gradle_root: &Path) -> Result<(), String> {
+    let app_dir = gradle_root.join("app");
+    let styles_path = app_dir.join("src/main/res/values/styles.xml");
+    let manifest_path = app_dir.join("src/main/AndroidManifest.xml");
+    let gradle_path = app_dir.join("build.gradle.kts");
+
+    let styles_dir = styles_path
+        .parent()
+        .ok_or_else(|| "Android Runtime styles path has no parent directory".to_string())?;
+    std::fs::create_dir_all(styles_dir)
+        .map_err(|e| format!("Could not create Android Runtime theme resources: {e}"))?;
+    let styles = r#"<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.VoodooRuntime" parent="Theme.AppCompat.Light.NoActionBar" />
+</resources>
+"#;
+    std::fs::write(&styles_path, styles)
+        .map_err(|e| format!("Could not write Android Runtime AppCompat theme {}: {e}", styles_path.display()))?;
+
+    let mut manifest = std::fs::read_to_string(&manifest_path)
+        .map_err(|e| format!("Could not read Android Runtime manifest {}: {e}", manifest_path.display()))?;
+    manifest = manifest.replace(
+        "@android:style/Theme.Material.NoActionBar",
+        "@style/Theme.VoodooRuntime",
+    );
+
+    let activity_name = "android:name=\"com.voodoo.rust.runtime.MainActivity\"";
+    let activity_start = manifest
+        .find(activity_name)
+        .ok_or_else(|| format!("Runtime MainActivity was not found in {}", manifest_path.display()))?;
+    let activity_open_end = manifest[activity_start..]
+        .find('>')
+        .map(|offset| activity_start + offset)
+        .ok_or_else(|| format!("Runtime MainActivity declaration is incomplete in {}", manifest_path.display()))?;
+    let activity_open = &manifest[activity_start..=activity_open_end];
+    if let Some(theme_attr) = activity_open.find("android:theme=\"") {
+        let value_start = activity_start + theme_attr + "android:theme=\"".len();
+        let value_end = manifest[value_start..]
+            .find('"')
+            .map(|offset| value_start + offset)
+            .ok_or_else(|| "Runtime MainActivity theme attribute is incomplete".to_string())?;
+        manifest.replace_range(value_start..value_end, "@style/Theme.VoodooRuntime");
+    } else {
+        manifest.insert_str(activity_open_end, " android:theme=\"@style/Theme.VoodooRuntime\"");
+    }
+    std::fs::write(&manifest_path, manifest)
+        .map_err(|e| format!("Could not apply Android Runtime AppCompat theme {}: {e}", manifest_path.display()))?;
+
+    let mut gradle = std::fs::read_to_string(&gradle_path)
+        .map_err(|e| format!("Could not read Android Runtime Gradle file {}: {e}", gradle_path.display()))?;
+    if !gradle.contains("androidx.appcompat:appcompat") {
+        let dependencies = "dependencies {";
+        let insert_at = gradle
+            .find(dependencies)
+            .map(|offset| offset + dependencies.len())
+            .ok_or_else(|| format!("Android Runtime dependencies block is missing in {}", gradle_path.display()))?;
+        gradle.insert_str(
+            insert_at,
+            "\n    implementation(\"androidx.appcompat:appcompat:1.7.1\")",
+        );
+        std::fs::write(&gradle_path, gradle)
+            .map_err(|e| format!("Could not add Android Runtime AppCompat dependency {}: {e}", gradle_path.display()))?;
+    }
+
+    Ok(())
+}
+
+fn cmake_version_from_dir(path: &Path) -> (u32, u32, u32) {
+    let version = path.file_name().and_then(|name| name.to_str()).unwrap_or("");
+    let mut parts = version.split('.').map(|part| {
+        part.chars()
+            .take_while(|character| character.is_ascii_digit())
+            .collect::<String>()
+            .parse::<u32>()
+            .unwrap_or(0)
+    });
+    (
+        parts.next().unwrap_or(0),
+        parts.next().unwrap_or(0),
+        parts.next().unwrap_or(0),
+    )
+}
+
+fn resolve_android_cmake_ninja(sdk_root: Option<&Path>) -> Result<(PathBuf, PathBuf), String> {
+    let cmake_name = if cfg!(windows) { "cmake.exe" } else { "cmake" };
+    let ninja_name = if cfg!(windows) { "ninja.exe" } else { "ninja" };
+
+    if let Some(sdk) = sdk_root {
+        let cmake_root = sdk.join("cmake");
+        let mut installations = std::fs::read_dir(&cmake_root)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| path.is_dir() && cmake_version_from_dir(path) >= (3, 20, 0))
+            .collect::<Vec<_>>();
+        // Compare numeric version components: lexical sorting incorrectly ranks
+        // 3.10.2 above 3.22.1, which can select a CMake too old for Jolt.
+        installations.sort_by_key(|path| cmake_version_from_dir(path));
+        installations.reverse();
+        for installation in installations {
+            let bin = installation.join("bin");
+            let cmake = bin.join(cmake_name);
+            let ninja = bin.join(ninja_name);
+            if cmake.is_file() && ninja.is_file() {
+                return Ok((cmake, ninja));
+            }
+        }
+    }
+
+    if package_command_available("cmake") && package_command_available("ninja") {
+        return Ok((PathBuf::from("cmake"), PathBuf::from("ninja")));
+    }
+
+    Err(
+        "Android Jolt requires CMake 3.20+ and Ninja. Install a recent CMake from Android SDK Manager (SDK Tools → CMake) or add both cmake and ninja to PATH."
+            .into(),
+    )
+}
+
+fn apply_android_build_env(
+    command: &mut Command,
+    ndk_root: &Path,
+    sdk_root: Option<&Path>,
+) {
+    command
+        .env("ANDROID_NDK_HOME", ndk_root)
+        .env("ANDROID_NDK_ROOT", ndk_root)
+        .env("NDK_HOME", ndk_root);
+
+    if let Some(sdk) = sdk_root {
+        command
+            .env("ANDROID_HOME", sdk)
+            .env("ANDROID_SDK_ROOT", sdk);
+    }
+}
+
+fn build_android_jolt(
+    jolt_root: &Path,
+    ndk_root: &Path,
+    sdk_root: Option<&Path>,
+    abi: &str,
+) -> Result<PathBuf, String> {
+    let (cmake, ninja) = resolve_android_cmake_ninja(sdk_root)?;
+    // Keep Android Jolt artifacts separate from upstream's default Build/Android tree.
+    // The same path is consumed by voodoo-physics/build.rs when Cargo links each ABI.
+    let build_dir = jolt_root
+        .join("Build")
+        .join("Voodoo")
+        .join("Android")
+        .join(abi);
+    let toolchain = ndk_root.join("build").join("cmake").join("android.toolchain.cmake");
+    if !toolchain.is_file() {
+        return Err(format!("Android NDK CMake toolchain is missing: {}", toolchain.display()));
+    }
+
+    let mut configure = Command::new(&cmake);
+    apply_android_build_env(&mut configure, ndk_root, sdk_root);
+    configure
+        .current_dir(jolt_root)
+        .arg("-S")
+        .arg(jolt_root.join("Build"))
+        .arg("-B")
+        .arg(&build_dir)
+        .arg("-G")
+        .arg("Ninja");
+    if ninja.is_absolute() {
+        configure.arg(format!("-DCMAKE_MAKE_PROGRAM={}", ninja.display()));
+    }
+    configure
+        .arg("-DCROSS_PLATFORM_DETERMINISTIC=ON")
+        .arg(format!("-DCMAKE_TOOLCHAIN_FILE={}", toolchain.display()))
+        .arg("-DANDROID_PLATFORM=android-26")
+        .arg(format!("-DANDROID_ABI={abi}"))
+        .arg("-DCMAKE_BUILD_TYPE=Release")
+        // Voodoo does not use Jolt debug rendering. Keep the Jolt library ABI
+        // aligned with the bridge, which intentionally does not define JPH_DEBUG_RENDERER.
+        .arg("-DDEBUG_RENDERER_IN_DEBUG_AND_RELEASE=OFF")
+        .arg("-DTARGET_HELLO_WORLD=OFF")
+        .arg("-DTARGET_SAMPLES=OFF")
+        .arg("-DTARGET_VIEWER=OFF");
+    if let Err(error) = run_package_command(&mut configure, &format!("Jolt Android CMake configure ({abi})")) {
+        return Err(format!(
+            "{error}\nCheck that Android SDK CMake and Ninja are installed. Jolt build directory: {}",
+            build_dir.display()
+        ));
+    }
+
+    let mut build = Command::new(&cmake);
+    apply_android_build_env(&mut build, ndk_root, sdk_root);
+    build
+        .current_dir(jolt_root)
+        .arg("--build")
+        .arg(&build_dir)
+        .arg("--config")
+        .arg("Release")
+        .arg("--target")
+        .arg("Jolt");
+    run_package_command(&mut build, &format!("Jolt Android native build ({abi})"))?;
+
+    let archive = build_dir.join("libJolt.a");
+    if !archive.is_file() {
+        return Err(format!(
+            "Jolt build reported success but the expected Android archive is missing: {}",
+            archive.display()
+        ));
+    }
+    Ok(archive)
+}
+
 fn find_package_artifact(root: &Path, file_name: &str) -> Option<PathBuf> {
     let entries = std::fs::read_dir(root).ok()?;
     for entry in entries.flatten() {
@@ -540,6 +1120,171 @@ fn find_newest_package_artifact(root: &Path, file_name: &str) -> Option<PathBuf>
     newest.map(|(_, path)| path)
 }
 
+fn build_android_runtime_apk(
+    workspace: &Path,
+    output_dir: &Path,
+    options: &PackageBuildOptions,
+    config: &PackageConfig,
+) -> String {
+    let Some(project_json) = options.android_runtime_project_json.as_deref() else {
+        return "Android Runtime packaging requires an open project snapshot.".into();
+    };
+    let ndk = match config.validate_ndk() {
+        Ok(path) => path,
+        Err(error) => return format!("Android NDK validation failed: {error}"),
+    };
+    let sdk = match config.validate_android_sdk() {
+        Ok(path) => path,
+        Err(error) => return format!("Android SDK validation failed: {error}"),
+    };
+    let gradle_root = workspace.join("packages").join("android-runtime");
+    if !gradle_root.join("settings.gradle.kts").is_file()
+        || !gradle_root.join("app").join("build.gradle.kts").is_file()
+    {
+        return format!("Standalone Android Runtime Gradle project is incomplete: {}", gradle_root.display());
+    }
+    if let Err(error) = ensure_android_runtime_appcompat_theme(&gradle_root) {
+        return format!("Could not configure Android Runtime AppCompat theme: {error}");
+    }
+
+    let staged_root = gradle_root.join("app/src/main/assets/voodoo-runtime");
+    if staged_root.exists() {
+        if let Err(error) = std::fs::remove_dir_all(&staged_root) {
+            return format!("Could not clear previous Android Runtime content staging: {error}");
+        }
+    }
+    let projects_dir = staged_root.join("projects");
+    if let Err(error) = std::fs::create_dir_all(&projects_dir) {
+        return format!("Could not create Android Runtime project staging directory: {error}");
+    }
+    if let Err(error) = std::fs::write(projects_dir.join("voodoo-runtime-project.json"), project_json) {
+        return format!("Could not stage the open project for Android Runtime: {error}");
+    }
+    let assets_root = staged_root.join("assets");
+    if let Err(error) = std::fs::create_dir_all(&assets_root) {
+        return format!("Could not create Android Runtime assets directory: {error}");
+    }
+    // Keep the directory present in APKs even when the project has no external assets.
+    if let Err(error) = std::fs::write(assets_root.join(".voodoo-assets"), b"Voodoo Runtime assets") {
+        return format!("Could not initialize Android Runtime assets directory: {error}");
+    }
+    for (relative, bytes) in &options.android_runtime_assets {
+        let relative_path = Path::new(relative);
+        if relative_path.as_os_str().is_empty()
+            || relative_path.components().any(|component| !matches!(component, std::path::Component::Normal(_)))
+        {
+            return format!("Refusing unsafe Android Runtime asset path: {relative}");
+        }
+        let destination = assets_root.join(relative_path);
+        if let Some(parent) = destination.parent() {
+            if let Err(error) = std::fs::create_dir_all(parent) {
+                return format!("Could not create Android Runtime asset directory: {error}");
+            }
+        }
+        if let Err(error) = std::fs::write(&destination, bytes) {
+            return format!("Could not stage Android Runtime asset '{}': {error}", relative_path.display());
+        }
+    }
+
+    let native_output = gradle_root.join("jniLibs");
+    let arm64_dir = native_output.join("arm64-v8a");
+    if let Err(error) = std::fs::create_dir_all(&arm64_dir) {
+        return format!("Could not create Android Runtime native library directory: {error}");
+    }
+    let runtime_library = arm64_dir.join("libvoodoo_runtime.so");
+    if runtime_library.exists() {
+        if let Err(error) = std::fs::remove_file(&runtime_library) {
+            return format!("Could not remove stale Android Runtime library: {error}");
+        }
+    }
+    let jolt_root = if options.use_jolt {
+        let root = match config.validate_jolt() {
+            Ok(path) => path,
+            Err(error) => return format!("Jolt path validation failed: {error}"),
+        };
+        match build_android_jolt(&root, &ndk, Some(&sdk), "arm64-v8a") {
+            Ok(archive) => eprintln!("Android Jolt ready for arm64-v8a: {}", archive.display()),
+            Err(error) => return error,
+        }
+        Some(root)
+    } else {
+        None
+    };
+
+    let target_dir = workspace.join("target").join("android-runtime");
+    let mut cargo_ndk = Command::new("cargo");
+    cargo_ndk.current_dir(workspace)
+        .env("CARGO_TARGET_DIR", &target_dir)
+        .env("ANDROID_NDK_HOME", &ndk)
+        .env("ANDROID_NDK_ROOT", &ndk)
+        .env("NDK_HOME", &ndk)
+        .env("ANDROID_HOME", &sdk)
+        .env("ANDROID_SDK_ROOT", &sdk)
+        .args(["ndk", "-t", "arm64-v8a", "-o"])
+        .arg(&native_output)
+        .args(["build", "-p", "voodoo-runtime", "--lib", "--release"]);
+    if let Some(jolt) = jolt_root.as_deref() {
+        cargo_ndk.env("JOLT_PHYSICS_DIR", jolt);
+    }
+    let runtime_features = if options.use_jolt {
+        "android-standalone,voodoo-physics/jolt-cpp"
+    } else {
+        "android-standalone"
+    };
+    cargo_ndk.args(["--features", runtime_features]);
+    if let Err(error) = run_package_command(&mut cargo_ndk, "Android Runtime native library build (cargo-ndk)") {
+        return error;
+    }
+    if !runtime_library.is_file() {
+        return format!("Cargo completed, but Android Runtime library was not found: {}", runtime_library.display());
+    }
+
+    let wrapper = if cfg!(windows) { "gradlew.bat" } else { "gradlew" };
+    // Reuse the Editor Android project's checked-in Gradle wrapper when the
+    // standalone Runtime project does not carry its own wrapper distribution.
+    let wrapper_path = if gradle_root.join(wrapper).is_file() {
+        gradle_root.join(wrapper)
+    } else {
+        workspace.join("packages").join("android").join(wrapper)
+    };
+    let mut gradle = if wrapper_path.is_file() {
+        if cfg!(windows) {
+            let mut command = Command::new("cmd");
+            command.arg("/C").arg(&wrapper_path).arg("-p").arg(&gradle_root).arg(":app:assembleDebug");
+            command
+        } else {
+            let mut command = Command::new(&wrapper_path);
+            command.arg("-p").arg(&gradle_root).arg(":app:assembleDebug");
+            command
+        }
+    } else if cfg!(windows) {
+        let mut command = Command::new("cmd");
+        command.args(["/C", "gradle", ":app:assembleDebug"]);
+        command
+    } else {
+        let mut command = Command::new("gradle");
+        command.arg(":app:assembleDebug");
+        command
+    };
+    gradle.current_dir(&gradle_root)
+        .env("ANDROID_HOME", &sdk)
+        .env("ANDROID_SDK_ROOT", &sdk)
+        .env("ANDROID_NDK_HOME", &ndk)
+        .env("ANDROID_NDK_ROOT", &ndk);
+    if let Err(error) = run_package_command(&mut gradle, "Android Runtime Gradle assembleDebug") {
+        return error;
+    }
+    let apk = gradle_root.join("app/build/outputs/apk/debug/app-debug.apk");
+    if !apk.is_file() {
+        return format!("Gradle completed, but Android Runtime APK was not found: {}", apk.display());
+    }
+    let destination = output_dir.join("voodoo-runtime-debug.apk");
+    if let Err(error) = std::fs::copy(&apk, &destination) {
+        return format!("Could not copy Android Runtime APK to {}: {error}", destination.display());
+    }
+    format!("Android Runtime APK ready: {}\nProject and {} assets packaged. Package id: com.voodoo.rust.runtime.", destination.display(), options.android_runtime_assets.len())
+}
+
 fn run_platform_package_build(
     target: PackageTarget,
     options: PackageBuildOptions,
@@ -555,6 +1300,9 @@ fn run_platform_package_build(
     }
     if let Err(e) = std::fs::create_dir_all(&output_dir) {
         return format!("Could not create output folder: {e}");
+    }
+    if target == PackageTarget::AndroidRuntime {
+        return build_android_runtime_apk(&workspace, &output_dir, &options, &config);
     }
     if matches!(
         target,
@@ -683,6 +1431,7 @@ fn run_platform_package_build(
             }
             format!("Windows build completed: {}", destination.display())
         }
+        PackageTarget::AndroidRuntime => unreachable!("Android Runtime packaging is handled before the shared package builder"),
         PackageTarget::Android | PackageTarget::AndroidTv => {
             let ndk = match config.validate_ndk() {
                 Ok(path) => path,
@@ -691,19 +1440,48 @@ fn run_platform_package_build(
             if !options.android_arm64 && !options.android_armv7 && !options.android_x86_64 {
                 return "Select at least one Android ABI".into();
             }
+            let sdk = if !config.android_sdk_path.trim().is_empty() {
+                match config.validate_android_sdk() {
+                    Ok(path) => Some(path),
+                    Err(error) => return format!("Android SDK validation failed: {error}"),
+                }
+            } else {
+                None
+            };
+            if options.use_jolt {
+                let jolt_root = match config.validate_jolt() {
+                    Ok(path) => path,
+                    Err(error) => return format!("Jolt path validation failed: {error}"),
+                };
+                let mut required_abis = Vec::new();
+                if options.android_arm64 {
+                    required_abis.push("arm64-v8a");
+                }
+                if options.android_armv7 {
+                    required_abis.push("armeabi-v7a");
+                }
+                if target == PackageTarget::AndroidTv && options.android_x86_64 {
+                    required_abis.push("x86_64");
+                }
+                for abi in required_abis {
+                    match build_android_jolt(&jolt_root, &ndk, sdk.as_deref(), abi) {
+                        Ok(archive) => {
+                            eprintln!("Android Jolt ready for {abi}: {}", archive.display());
+                        }
+                        Err(error) => return error,
+                    }
+                }
+            }
             command.env("ANDROID_NDK_HOME", &ndk);
             command.env("ANDROID_NDK_ROOT", &ndk);
             command.env("NDK_HOME", &ndk);
             let mut ndk_command = Command::new("cargo");
+            ndk_command.arg("ndk");
             ndk_command.current_dir(&workspace);
             ndk_command.env("CARGO_TARGET_DIR", &target_dir);
-            if !config.android_sdk_path.trim().is_empty() {
-                let sdk = match config.validate_android_sdk() {
-                    Ok(path) => path,
-                    Err(e) => return format!("Android SDK validation failed: {e}"),
-                };
-                ndk_command.env("ANDROID_HOME", &sdk);
-                ndk_command.env("ANDROID_SDK_ROOT", &sdk);
+            if let Some(sdk) = sdk.as_deref() {
+                ndk_command.env("ANDROID_HOME", sdk);
+                ndk_command.env("ANDROID_SDK_ROOT", sdk);
             }
             ndk_command.env("ANDROID_NDK_HOME", &ndk);
             ndk_command.env("ANDROID_NDK_ROOT", &ndk);
@@ -742,37 +1520,72 @@ fn run_platform_package_build(
                 return e;
             }
 
-            if !options.android_signing {
+            // Android TV still exposes the native-library stage while its
+            // Leanback-specific launcher is developed separately.
+            if target == PackageTarget::AndroidTv && !options.android_signing {
                 return format!(
-                    "Android native libraries built in {}. For a Google Play AAB, configure an Android Gradle project and enable signing.",
+                    "Android TV native libraries built in {}.",
                     output_dir.join("jniLibs").display()
                 );
             }
+
             let gradle_root = PathBuf::from(config.android_gradle_project.trim());
-            if !gradle_root.is_absolute() || !gradle_root.join("app").is_dir() {
-                return "Signing requested, but the Android Gradle project path is invalid (expected an absolute path containing app/).".into();
+            if !gradle_root.is_absolute() {
+                return "Android Gradle project path must be absolute.".into();
             }
-            if config.android_keystore_path.trim().is_empty()
-                || !Path::new(config.android_keystore_path.trim()).is_file()
-                || config.android_key_alias.trim().is_empty()
-                || options.android_keystore_password.is_empty()
+            let default_gradle_root = workspace.join("packages").join("android");
+            if gradle_root == default_gradle_root {
+                if let Err(error) = ensure_android_gradle_project(&gradle_root) {
+                    return format!("Android Gradle project recovery failed: {error}");
+                }
+            }
+            if !gradle_root.join("app").is_dir() {
+                return format!(
+                    "Android Gradle project is incomplete: {}. The default packages/android project can be restored from the Editor template; custom Gradle paths must be restored manually.",
+                    gradle_root.display()
+                );
+            }
+            if let Err(error) = ensure_android_appcompat_theme(&gradle_root) {
+                return format!("Android AppCompat theme setup failed: {error}");
+            }
+            eprintln!(
+                "Android AppCompat theme verified in {}",
+                gradle_root.join("app/src/main/res/values/styles.xml").display()
+            );
+            if options.android_signing
+                && (config.android_keystore_path.trim().is_empty()
+                    || !Path::new(config.android_keystore_path.trim()).is_file()
+                    || config.android_key_alias.trim().is_empty()
+                    || options.android_keystore_password.is_empty())
             {
                 return "Signing requires an existing keystore file, key alias, and keystore password.".into();
             }
-            if let Err(e) = copy_package_directory(
-                &output_dir.join("jniLibs"),
-                &gradle_root.join("app/src/main/jniLibs"),
-            ) {
-                return e;
+            let native_libs_output = output_dir.join("jniLibs");
+            let gradle_native_libs = gradle_root.join("jniLibs");
+            let same_native_libs_dir = native_libs_output == gradle_native_libs
+                || matches!(
+                    (native_libs_output.canonicalize(), gradle_native_libs.canonicalize()),
+                    (Ok(source), Ok(destination)) if source == destination
+                );
+            if !same_native_libs_dir {
+                if let Err(e) = copy_package_directory(&native_libs_output, &gradle_native_libs) {
+                    return e;
+                }
             }
+
             let gradle = if cfg!(windows) { "gradlew.bat" } else { "gradlew" };
+            let gradle_task = if options.android_signing {
+                "bundleRelease"
+            } else {
+                "assembleDebug"
+            };
             let mut gradle_cmd = if cfg!(windows) {
                 let mut c = Command::new("cmd");
-                c.args(["/C", gradle, "bundleRelease"]);
+                c.args(["/C", gradle, gradle_task]);
                 c
             } else {
                 let mut c = Command::new("./gradlew");
-                c.arg("bundleRelease");
+                c.arg(gradle_task);
                 c
             };
             gradle_cmd.current_dir(&gradle_root);
@@ -784,8 +1597,27 @@ fn run_platform_package_build(
                 gradle_cmd.env("ANDROID_HOME", &sdk);
                 gradle_cmd.env("ANDROID_SDK_ROOT", &sdk);
             }
-            if let Err(e) = run_package_command(&mut gradle_cmd, "Android Gradle bundleRelease") {
+            let gradle_stage = if options.android_signing {
+                "Android Gradle bundleRelease"
+            } else {
+                "Android Gradle assembleDebug"
+            };
+            if let Err(e) = run_package_command(&mut gradle_cmd, gradle_stage) {
                 return e;
+            }
+
+            if !options.android_signing {
+                let debug_apk = gradle_root.join("app/build/outputs/apk/debug/app-debug.apk");
+                if !debug_apk.is_file() {
+                    return format!("Gradle completed, but debug APK was not found at {}", debug_apk.display());
+                }
+                let packaged_apk = output_dir.join("voodoo-debug.apk");
+                if debug_apk != packaged_apk {
+                    if let Err(error) = std::fs::copy(&debug_apk, &packaged_apk) {
+                        return format!("Could not copy debug APK to {}: {error}", packaged_apk.display());
+                    }
+                }
+                return format!("Android debug APK ready: {}", packaged_apk.display());
             }
             let unsigned_aab = gradle_root.join("app/build/outputs/bundle/release/app-release.aab");
             if !unsigned_aab.is_file() {
@@ -1362,6 +2194,8 @@ struct AppScriptHost<'a> {
     physics: &'a mut PhysicsWorld,
     renderer: &'a mut VoodooRenderer,
     rhi: &'a mut dyn RhiDevice,
+    entity_fluid_settings: &'a mut HashMap<EntityId, voodoo_runtime::fluid::FluidSettings>,
+    fluid_runtime: &'a mut voodoo_runtime::FluidRuntimeSystem,
     imported_animations: &'a mut Vec<(AnimationClip, Vec<EntityId>, bool, f32, f32, f32, bool)>,
     cinematic_paths: &'a [SavedCinematicPath],
     hierarchy_hidden_entities: &'a mut HashSet<EntityId>,
@@ -1823,6 +2657,10 @@ impl<'a> EngineScriptHost for AppScriptHost<'a> {
             return;
         }
         let eid = self.scene.transforms.entity_at_slot(slot);
+        if let Some(fluid_key) = self.scene.transforms.slot_of(eid).map(|slot| slot as u64) {
+            self.fluid_runtime.remove(self.rhi, self.renderer, fluid_key);
+        }
+        self.entity_fluid_settings.remove(&eid);
         self.physics.remove_entity(eid);
         self.scene.despawn_entity(eid);
     }
@@ -2188,6 +3026,40 @@ impl<'a> EngineScriptHost for AppScriptHost<'a> {
             Some(MotionType::Kinematic) => (1, true, false),
             Some(MotionType::Dynamic) => (2, false, true),
             _ => (0, false, false),
+        }
+    }
+
+    fn fluid_get_float(&self, slot: usize, property: &str) -> f32 {
+        self.fluid_runtime.get_float_property(slot as u64, property).unwrap_or(0.0)
+    }
+
+    fn fluid_set_float(&mut self, slot: usize, property: &str, value: f32) {
+        if let Err(error) = self.fluid_runtime.set_float_property(slot as u64, property, value) {
+            log::warn!("[Fluid] Could not set '{property}' on entity slot {slot}: {error:?}");
+        }
+    }
+
+    fn fluid_get_vec3(&self, slot: usize, property: &str) -> Vec3 {
+        self.fluid_runtime.get_vec3_property(slot as u64, property)
+            .map(Vec3::from_array)
+            .unwrap_or(Vec3::ZERO)
+    }
+
+    fn fluid_set_vec3(&mut self, slot: usize, property: &str, value: Vec3) {
+        if let Err(error) = self.fluid_runtime.set_vec3_property(slot as u64, property, value.to_array()) {
+            log::warn!("[Fluid] Could not set '{property}' on entity slot {slot}: {error:?}");
+        }
+    }
+
+    fn fluid_set_enabled(&mut self, slot: usize, enabled: bool) {
+        if let Err(error) = self.fluid_runtime.set_enabled(self.rhi, self.renderer, slot as u64, enabled) {
+            log::warn!("[Fluid] Could not change enabled state for entity slot {slot}: {error:?}");
+        }
+    }
+
+    fn fluid_reset(&mut self, slot: usize) {
+        if let Err(error) = self.fluid_runtime.reset(self.rhi, self.renderer, slot as u64) {
+            log::warn!("[Fluid] Could not reset simulation for entity slot {slot}: {error:?}");
         }
     }
 
@@ -3461,9 +4333,25 @@ fn apply_editor_appearance(
 
 pub type AppTickHook = Box<dyn FnMut(&mut VoodooEditorApp, f32)>;
 pub type AppGpuTickHook = Box<dyn FnMut(&mut VoodooEditorApp, &mut dyn RhiDevice, f32)>;
+/// Records custom compute work into the frame's existing command encoder.
+pub type AppGpuComputeHook = Box<dyn FnMut(
+    &mut VoodooEditorApp,
+    &mut dyn RhiDevice,
+    &mut dyn voodoo_rhi::RhiCommandEncoder,
+    f32,
+)>;
 pub type AppHudHook = Box<dyn FnMut(&mut VoodooEditorApp, &egui::Context)>;
 
 pub struct VoodooEditorApp {
+    #[cfg(target_os = "windows")]
+    video_playback: Option<crate::video_playback::VideoPlayback>,
+    #[cfg(target_os = "windows")]
+    active_video_asset: Option<String>,
+    #[cfg(target_os = "windows")]
+    video_first_frame_uploaded: bool,
+    #[cfg(target_os = "windows")]
+    active_video_materials: Vec<MaterialId>,
+
     pub scene: Scene,
     pub physics: PhysicsWorld,
     pub renderer: VoodooRenderer,
@@ -3485,6 +4373,8 @@ pub struct VoodooEditorApp {
     pub entity_primitives: HashMap<EntityId, SavedPrimitiveKind>,
     pub entity_physics_desc: HashMap<EntityId, BodyDesc>,
     pub soft_bodies: SoftBodyRuntimeSystem,
+    pub entity_fluid_settings: HashMap<EntityId, voodoo_runtime::fluid::FluidSettings>,
+    pub fluid_runtime: voodoo_runtime::FluidRuntimeSystem,
     pub net: NetworkSession,
     pub imported_animations: Vec<(AnimationClip, Vec<EntityId>, bool, f32, f32, f32, bool)>,
     pub cinematic_paths: Vec<SavedCinematicPath>,
@@ -3531,6 +4421,7 @@ pub struct VoodooEditorApp {
     package_linux_output: String,
     package_macos_output: String,
     package_android_output: String,
+    package_android_runtime_output: String,
     package_web_output: String,
     package_web_editor_output: String,
     package_steamdeck_output: String,
@@ -3551,6 +4442,11 @@ pub struct VoodooEditorApp {
     package_build_target: Option<PackageTarget>,
     package_build_rx: Option<Receiver<String>>,
     pending_package_build: Option<PackageTarget>,
+    adb_devices: Vec<AdbDevice>,
+    adb_selected_device: String,
+    adb_status: String,
+    adb_task_running: bool,
+    adb_task_rx: Option<Receiver<AdbTaskResult>>,
     entity_clipboard: Option<SavedEntity>,
     entity_clipboard_paste_count: u32,
     undo_stack: Vec<SavedProjectFile>,
@@ -3589,6 +4485,7 @@ pub struct VoodooEditorApp {
     imported_asset_cache: HashMap<String, CachedModelAsset>,
     pub tick_hook: Option<AppTickHook>,
     pub gpu_tick_hook: Option<AppGpuTickHook>,
+    pub gpu_compute_hook: Option<AppGpuComputeHook>,
     pub hud_hook: Option<AppHudHook>,
 }
 
@@ -3871,7 +4768,9 @@ impl VoodooEditorApp {
         }
     }
 
-    fn despawn_entity_full(&mut self, eid: EntityId) {
+    fn despawn_entity_full(&mut self, rhi: &mut dyn RhiDevice, eid: EntityId) {
+        // Restore the source mesh before cleaning per-mesh editor metadata.
+        self.soft_bodies.remove(eid, &mut self.scene);
         for instance in self.scene.instances.iter().filter(|instance| instance.entity == eid) {
             let material_id = instance.material;
             self.hierarchy.material_assets.remove(&(eid, material_id));
@@ -3891,12 +4790,15 @@ impl VoodooEditorApp {
                 self.mesh_buckets.remove(&mesh_id);
             }
         }
+        if let Some(slot) = self.scene.transforms.slot_of(eid) {
+            self.fluid_runtime.remove(rhi, &mut self.renderer, slot as u64);
+        }
         self.physics.remove_entity(eid);
         self.hierarchy_hidden_entities.remove(&eid);
         self.entity_physics_desc.remove(&eid);
         self.hierarchy.soft_body_settings.remove(&eid);
-        self.soft_bodies.remove(eid);
         self.entity_primitives.remove(&eid);
+        self.entity_fluid_settings.remove(&eid);
         self.entity_sub_scripts.remove(&eid);
         self.entity_compiled_sub_scripts.remove(&eid);
         self.entity_sub_script_vms.remove(&eid);
@@ -3924,6 +4826,8 @@ impl VoodooEditorApp {
             physics: &mut self.physics,
             renderer: &mut self.renderer,
             rhi,
+            entity_fluid_settings: &mut self.entity_fluid_settings,
+            fluid_runtime: &mut self.fluid_runtime,
             imported_animations: &mut self.imported_animations,
             cinematic_paths: &self.cinematic_paths,
             hierarchy_hidden_entities: &mut self.hierarchy_hidden_entities,
@@ -3986,6 +4890,8 @@ impl VoodooEditorApp {
             physics: &mut self.physics,
             renderer: &mut self.renderer,
             rhi,
+            entity_fluid_settings: &mut self.entity_fluid_settings,
+            fluid_runtime: &mut self.fluid_runtime,
             imported_animations: &mut self.imported_animations,
             cinematic_paths: &self.cinematic_paths,
             hierarchy_hidden_entities: &mut self.hierarchy_hidden_entities,
@@ -4046,19 +4952,26 @@ impl VoodooEditorApp {
         if self.package_build_running {
             return;
         }
-        let project_json = if matches!(target, PackageTarget::Web | PackageTarget::Windows) {
+        let project_json = if matches!(target, PackageTarget::Web | PackageTarget::Windows | PackageTarget::AndroidRuntime) {
             let doc = match self.capture_snapshot() { Ok(doc) => doc, Err(error) => { self.package_status = format!("Could not save project geometry assets: {error}"); return; } };
             match doc.to_json() { Ok(json)=>Some(json), Err(error)=>{self.package_status=format!("Could not serialize the open project for runtime packaging: {error}");return;} }
         } else { None };
         let options = PackageBuildOptions {
             web_project_json: if target == PackageTarget::Web { project_json.clone() } else { None },
-            windows_project_json: if target == PackageTarget::Windows { project_json } else { None },
+            windows_project_json: if target == PackageTarget::Windows { project_json.clone() } else { None },
+            android_runtime_project_json: if target == PackageTarget::AndroidRuntime { project_json } else { None },
+            android_runtime_assets: if target == PackageTarget::AndroidRuntime {
+                self.assets.entries.iter().filter_map(|entry| {
+                    self.assets.read_bytes(&entry.rel_path).map(|bytes| (entry.rel_path.clone(), bytes.to_vec()))
+                }).collect()
+            } else { Vec::new() },
             windows_app_name: if self.package_windows_app_name.trim().is_empty() { "Voodoo Rust Runtime".into() } else { self.package_windows_app_name.trim().to_owned() },
             output_dir: match target {
                 PackageTarget::Windows => self.package_windows_output.clone(),
                 PackageTarget::Linux => self.package_linux_output.clone(),
                 PackageTarget::MacOS => self.package_macos_output.clone(),
                 PackageTarget::Android => self.package_android_output.clone(),
+                PackageTarget::AndroidRuntime => self.package_android_runtime_output.clone(),
                 PackageTarget::AndroidTv => self.package_android_tv_output.clone(),
                 PackageTarget::Web => self.package_web_output.clone(),
                 PackageTarget::WebEditor => self.package_web_editor_output.clone(),
@@ -4070,14 +4983,14 @@ impl VoodooEditorApp {
             android_arm64: self.package_android_arm64,
             android_armv7: self.package_android_armv7,
             android_x86_64: self.package_android_x86_64,
-            android_signing: self.package_android_signing,
+            android_signing: self.package_android_signing && target == PackageTarget::Android,
             android_keystore_password: std::mem::take(&mut self.package_android_password),
         };
         if let Err(e) = package_path_status(&options.output_dir) {
             self.package_status = format!("Output path: {e}");
             return;
         }
-        if matches!(target, PackageTarget::Android | PackageTarget::AndroidTv) {
+        if matches!(target, PackageTarget::Android | PackageTarget::AndroidRuntime | PackageTarget::AndroidTv) {
             if let Err(e) = self.package_config.validate_ndk() {
                 self.package_status = format!("Android NDK: {e}");
                 return;
@@ -4129,6 +5042,76 @@ impl VoodooEditorApp {
             self.package_build_running = false;
             self.package_build_target = None;
             self.package_build_rx = None;
+        }
+    }
+
+    fn start_adb_device_scan(&mut self) {
+        if self.adb_task_running {
+            return;
+        }
+        let config = self.package_config.clone();
+        let (tx, rx) = mpsc::channel();
+        self.adb_task_running = true;
+        self.adb_status = "Checking USB-connected Android devices…".into();
+        self.adb_task_rx = Some(rx);
+        std::thread::spawn(move || {
+            let _ = tx.send(AdbTaskResult::Devices(scan_android_devices(&config)));
+        });
+    }
+
+    fn start_android_apk_deploy(&mut self, target: PackageTarget) {
+        if self.adb_task_running || self.adb_selected_device.is_empty() {
+            return;
+        }
+        let config = self.package_config.clone();
+        let (output_dir, apk_file_name) = if target == PackageTarget::AndroidRuntime {
+            (self.package_android_runtime_output.clone(), "voodoo-runtime-debug.apk")
+        } else {
+            (self.package_android_output.clone(), "voodoo-debug.apk")
+        };
+        let serial = self.adb_selected_device.clone();
+        let (tx, rx) = mpsc::channel();
+        self.adb_task_running = true;
+        self.adb_status = format!("Installing APK on {serial}…");
+        self.adb_task_rx = Some(rx);
+        std::thread::spawn(move || {
+            let result = deploy_android_apk(&config, &output_dir, apk_file_name, &serial);
+            let _ = tx.send(AdbTaskResult::Deploy(result));
+        });
+    }
+
+    fn poll_adb_task(&mut self) {
+        let result = self.adb_task_rx.as_ref().and_then(|rx| rx.try_recv().ok());
+        if let Some(result) = result {
+            self.adb_task_running = false;
+            self.adb_task_rx = None;
+            match result {
+                AdbTaskResult::Devices(Ok(devices)) => {
+                    if !devices.iter().any(|device| device.serial == self.adb_selected_device && device.state == "device") {
+                        self.adb_selected_device.clear();
+                    }
+                    if self.adb_selected_device.is_empty() {
+                        self.adb_selected_device = devices
+                            .iter()
+                            .find(|device| device.state == "device")
+                            .map(|device| device.serial.clone())
+                            .unwrap_or_default();
+                    }
+                    let authorized = devices.iter().filter(|device| device.state == "device").count();
+                    self.adb_status = if devices.is_empty() {
+                        "No devices found. Check USB debugging and the USB cable.".into()
+                    } else {
+                        format!("Found {} device(s), {authorized} authorized and ready.", devices.len())
+                    };
+                    self.adb_devices = devices;
+                }
+                AdbTaskResult::Devices(Err(error)) | AdbTaskResult::Deploy(Err(error)) => {
+                    self.adb_status = error;
+                }
+                AdbTaskResult::Deploy(Ok(message)) => {
+                    self.adb_status = message;
+                }
+            }
         }
     }
 
@@ -4336,24 +5319,41 @@ impl VoodooEditorApp {
 
     fn attach_soft_body_to_entity(&mut self, entity: EntityId, settings: SoftBodySettings) {
         self.scene.transforms.propagate();
-        let Some(mesh) = self.scene.instances.iter()
+        let Some(current_mesh) = self.scene.instances.iter()
             .find(|instance| instance.entity == entity)
             .map(|instance| instance.mesh)
         else {
             self.project.status_message = "XPBD requires a mesh entity.".into();
             return;
         };
-        let Some(geometry) = self.mesh_buckets.get(&mesh) else {
+        let mesh = self.soft_bodies.source_mesh(entity).unwrap_or(current_mesh);
+        let Some(geometry) = self.mesh_buckets.get(&mesh).cloned() else {
             self.project.status_message = "The selected mesh has no editable geometry data.".into();
             return;
         };
         let world = self.scene.transforms.world(entity).unwrap_or(Mat4::IDENTITY);
-        match self.soft_bodies.attach(entity, mesh, geometry, world, settings.clone()) {
-            Ok(()) => {
+        match self.soft_bodies.attach(
+            &mut self.scene,
+            &mut self.renderer,
+            entity,
+            mesh,
+            &geometry,
+            world,
+            settings.clone(),
+        ) {
+            Ok(dynamic_mesh) => {
+                // Keep editor-side geometry metadata aligned with the private GPU mesh.
+                self.mesh_buckets.insert(dynamic_mesh, geometry.clone());
+                if let Some(points) = self.mesh_hull_points.get(&mesh).cloned() {
+                    self.mesh_hull_points.insert(dynamic_mesh, points);
+                }
+                if let Some(reference) = self.mesh_asset_refs.get(&mesh).cloned() {
+                    self.mesh_asset_refs.insert(dynamic_mesh, reference);
+                }
                 self.hierarchy.soft_body_settings.insert(entity, settings);
                 self.project.dirty = true;
                 self.has_uncommitted_edit = true;
-                self.project.status_message = "XPBD component attached. Press Play to simulate.".into();
+                self.project.status_message = "XPBD component attached with an isolated mesh. Press Play to simulate.".into();
             }
             Err(error) => {
                 self.project.status_message = format!("Could not attach XPBD component: {error}");
@@ -4395,6 +5395,14 @@ impl VoodooEditorApp {
             scene: Scene::new(),
             physics: PhysicsWorld::new(Vec3::new(0.0, -9.81, 0.0)),
             renderer: VoodooRenderer::new(rhi),
+            #[cfg(target_os = "windows")]
+            video_playback: None,
+            #[cfg(target_os = "windows")]
+            active_video_asset: None,
+            #[cfg(target_os = "windows")]
+            video_first_frame_uploaded: false,
+            #[cfg(target_os = "windows")]
+            active_video_materials: Vec::new(),
             egui_ctx,
             egui_renderer: EguiRhiRenderer::new(rhi),
             script_vm: ScriptVm::new(),
@@ -4412,6 +5420,8 @@ impl VoodooEditorApp {
             entity_primitives: HashMap::new(),
             entity_physics_desc: HashMap::new(),
             soft_bodies: SoftBodyRuntimeSystem::default(),
+            entity_fluid_settings: HashMap::new(),
+            fluid_runtime: voodoo_runtime::FluidRuntimeSystem::default(),
             net: NetworkSession::new(),
             imported_animations: Vec::new(),
             cinematic_paths: Vec::new(),
@@ -4429,7 +5439,7 @@ impl VoodooEditorApp {
             show_panels: true,
             show_hierarchy: true,
             show_render_panel: true,
-            show_node_canvas: true,
+            show_node_canvas: false,
             node_canvas_fullscreen: false,
             node_canvas_panel_height: 285.0,
             show_assets_panel: true,
@@ -4457,7 +5467,8 @@ impl VoodooEditorApp {
             package_windows_app_name: "Voodoo Rust Runtime".into(),
             package_linux_output: "packages/linux".into(),
             package_macos_output: "packages/macos".into(),
-            package_android_output: "packages/android".into(),
+            package_android_output: "packages/android-build".into(),
+            package_android_runtime_output: "packages/android-runtime-build".into(),
             package_web_output: "packages/web".into(),
             package_web_editor_output: "packages/web-editor".into(),
             package_steamdeck_output: "packages/steamdeck".into(),
@@ -4480,6 +5491,11 @@ impl VoodooEditorApp {
             package_build_target: None,
             package_build_rx: None,
             pending_package_build: None,
+            adb_devices: Vec::new(),
+            adb_selected_device: String::new(),
+            adb_status: "Connect an Android device with USB debugging enabled, then check devices.".into(),
+            adb_task_running: false,
+            adb_task_rx: None,
             entity_clipboard: None,
             entity_clipboard_paste_count: 0,
             undo_stack: Vec::new(),
@@ -4517,6 +5533,7 @@ impl VoodooEditorApp {
             imported_asset_cache: HashMap::new(),
             tick_hook: None,
             gpu_tick_hook: None,
+            gpu_compute_hook: None,
             hud_hook: None,
         };
         apply_editor_appearance(
@@ -4797,8 +5814,11 @@ impl VoodooEditorApp {
                 _ => {}
             }
         }
+        #[cfg(target_os = "windows")]
+        self.poll_video_frame(rhi);
         self.scene.time_sec += dt.max(0.0);
         self.poll_platform_package_build();
+        self.poll_adb_task();
         self.poll_dedicated_server();
         if let Some(mut hook) = self.tick_hook.take() {
             hook(self, dt);
@@ -4861,6 +5881,8 @@ impl VoodooEditorApp {
                 physics: &mut self.physics,
                 renderer: &mut self.renderer,
                 rhi,
+                entity_fluid_settings: &mut self.entity_fluid_settings,
+                fluid_runtime: &mut self.fluid_runtime,
                 imported_animations: &mut self.imported_animations,
                 cinematic_paths: &self.cinematic_paths,
                 hierarchy_hidden_entities: &mut self.hierarchy_hidden_entities,
@@ -5181,11 +6203,17 @@ impl VoodooEditorApp {
             }
 
             if self.output_panel_open && !self.node_canvas_fullscreen {
+                let output_max_height = (ctx.screen_rect().height() * 0.42).max(150.0);
                 egui::TopBottomPanel::bottom("output_panel")
                     .resizable(true)
+                    .height_range(90.0..=output_max_height)
                     .default_height(190.0)
-                    .min_height(90.0)
                     .show(ctx, |ui| {
+                        // Output owns only the bottom dock viewport. Clip all descendants
+                        // to this region so long log messages or scroll content cannot
+                        // paint over the Hierarchy / Inspector docks.
+                        let output_clip = ui.max_rect().intersect(ui.clip_rect());
+                        ui.set_clip_rect(output_clip);
                         ui.horizontal(|ui| {
                             ui.strong("Output");
                             ui.label(format!("{} captured", voodoo_core::logging::snapshot().len()));
@@ -5225,9 +6253,14 @@ impl VoodooEditorApp {
                         ui.separator();
                         let entries = voodoo_core::logging::snapshot();
                         egui::ScrollArea::vertical()
+                            .id_salt("output_log_viewport")
+                            .max_height(ui.available_height().max(1.0))
                             .stick_to_bottom(true)
                             .auto_shrink([false, false])
                             .show(ui, |ui| {
+                                let log_width = ui.available_width().max(1.0);
+                                ui.set_min_width(log_width);
+                                ui.set_max_width(log_width);
                                 for entry in &entries {
                                     if entry.level.to_level_filter() > self.output_level {
                                         continue;
@@ -5252,14 +6285,16 @@ impl VoodooEditorApp {
                     });
             }
 
-            egui::TopBottomPanel::top("top_bar").show(ctx, |ui| {
+            egui::TopBottomPanel::top("top_bar")
+            .min_height(40.0)
+            .show(ctx, |ui| {
                 if self.package_build_running
                     && self.package_build_target == Some(PackageTarget::WebEditor)
                 {
                     ui.disable();
                 }
                 ui.horizontal_wrapped(|ui| {
-                    ui.strong("VOODOO RUST");
+                    ui.strong("VOODOO");
                     ui.separator();
 
                     ui.menu_button("File", |ui| {
@@ -5340,10 +6375,20 @@ impl VoodooEditorApp {
                                 ui.close_menu();
                             }
                         });
-                        ui.menu_button("Materials", |ui| {
+                        if ui.button("Fluid simulation").on_hover_text(
+                            "Create a GPU SPH simulation component. Particle buffers are runtime-only; settings are saved with the entity."
+                        ).clicked() {
+                            self.hierarchy.pending_spawn_object = Some(PendingSpawnKind::FluidSimulation);
+                            ui.close_menu();
+                        }
+                        ui.menu_button("Material", |ui| {
                             if ui.button("PBR Material Asset").clicked() {
                                 match self.assets.create_pbr_material("NewPBR") {
                                     Ok(path) => {
+                                        self.assets.rescan();
+                                        self.assets_panel.invalidate_cache();
+                                        self.assets_panel.selected_rel_path = Some(path.clone());
+                                        self.show_assets_panel = true;
                                         self.project.dirty = true;
                                         self.project.status_message = format!("Created material asset: {path}");
                                     }
@@ -5351,7 +6396,32 @@ impl VoodooEditorApp {
                                 }
                                 ui.close_menu();
                             }
+                            if ui.button("Video material").on_hover_text(
+                                "Create a reusable video material for a video file, webcam, or scene camera target"
+                            ).clicked() {
+                                match self.assets.create_video_material("NewVideo") {
+                                    Ok(path) => {
+                                        self.assets.rescan();
+                                        self.assets_panel.invalidate_cache();
+                                        self.assets_panel.selected_rel_path = Some(path.clone());
+                                        self.show_assets_panel = true;
+                                        self.project.dirty = true;
+                                        self.project.status_message = format!("Created video material: {path}");
+                                    }
+                                    Err(error) => {
+                                        self.project.status_message = format!("Could not create video material: {error}");
+                                        log::warn!("Could not create video material: {error}");
+                                    }
+                                }
+                                ui.close_menu();
+                            }
                         });
+                        if ui.button("Camera target").on_hover_text(
+                            "Create a scene camera that renders into a reusable texture target"
+                        ).clicked() {
+                            self.hierarchy.pending_spawn_object = Some(PendingSpawnKind::CameraTarget);
+                            ui.close_menu();
+                        }
                         ui.menu_button("Geometry", |ui| {
                             for name in ["halfPipe","quad","cube","sphere","pyramid","star","circle","circle2",
                                 "diamond","meteor","rock","thunder","shard","circlePlane","ring","icosahedron",
@@ -5694,13 +6764,46 @@ impl VoodooEditorApp {
                     });
 
                     ui.menu_button("Packages", |ui| {
-                        if ui.button("Clear cache").clicked() {
-                            self.package_status = match clear_target_cache() {
-                                Ok(message) => message,
-                                Err(error) => error,
-                            };
-                            ui.close_menu();
-                        }
+                        ui.menu_button("Clear build output", |ui| {
+                            for (folder, label) in [
+                                ("web", "HTML5 build output"),
+                                ("web-editor", "WebEditor build output"),
+                                ("windows", "Windows build output"),
+                                ("linux", "Linux build output"),
+                                ("macos", "macOS build output"),
+                                ("android-build", "Android Editor APK build output"),
+                                ("android-runtime-build", "Android Runtime APK build output"),
+                                ("android-tv", "Android TV build output"),
+                                ("steamdeck", "Steam Deck build output"),
+                                ("raspberry-pi", "Raspberry Pi build output"),
+                            ] {
+                                if ui.button(format!("Clear {label}")).clicked() {
+                                    self.package_status = clear_package_output(folder, label)
+                                        .unwrap_or_else(|error| error);
+                                    ui.close_menu();
+                                }
+                            }
+                        });
+                        ui.menu_button("Clear target cache", |ui| {
+                            for (folder, label) in [
+                                ("web-runtime", "HTML5 runtime target"),
+                                ("web-editor", "WebEditor target"),
+                                ("windows-package", "Windows package target"),
+                                ("android-runtime", "Android Runtime package target"),
+                            ] {
+                                if ui.button(format!("Clear {label}")).clicked() {
+                                    self.package_status = clear_target_subcache(folder, label)
+                                        .unwrap_or_else(|error| error);
+                                    ui.close_menu();
+                                }
+                            }
+                            ui.separator();
+                            if ui.button("Clear all target cache…").clicked() {
+                                self.package_status = clear_target_cache()
+                                    .unwrap_or_else(|error| error);
+                                ui.close_menu();
+                            }
+                        });
                         if ui.button("Config…").clicked() {
                             self.show_package_config_popup = true;
                             ui.close_menu();
@@ -5765,8 +6868,17 @@ impl VoodooEditorApp {
                             if let Some(icon) = android_icon {
                                 ui.add(egui::Image::new((icon, egui::vec2(22.0, 22.0))));
                             }
-                            if ui.button("Build Android…").clicked() {
+                            if ui.button("Build Android Editor… (EXPERIMENTAL)").clicked() {
                                 self.package_target_popup = Some(PackageTarget::Android);
+                                ui.close_menu();
+                            }
+                        });
+                        ui.horizontal(|ui| {
+                            if let Some(icon) = android_icon {
+                                ui.add(egui::Image::new((icon, egui::vec2(22.0, 22.0))));
+                            }
+                            if ui.button("Build Android Runtime APK…").clicked() {
+                                self.package_target_popup = Some(PackageTarget::AndroidRuntime);
                                 ui.close_menu();
                             }
                         });
@@ -5792,7 +6904,7 @@ impl VoodooEditorApp {
                                 self.package_target_popup = Some(PackageTarget::Web);
                                 ui.close_menu();
                             }
-                            if ui.button("Build WebEditor…").clicked() {
+                            if ui.button("Build WebEditor… (EXPERIMENTAL)").clicked() {
                                 self.package_target_popup = Some(PackageTarget::WebEditor);
                                 ui.close_menu();
                             }
@@ -6188,6 +7300,7 @@ impl VoodooEditorApp {
                                         &self.entity_sub_scripts,
                                         &self.hierarchy_hidden_entities,
                                         &self.imported_animations,
+                                        &mut self.entity_fluid_settings,
                                     );
                                     for entity in std::mem::take(&mut self.hierarchy.pending_soft_body_updates) {
                                         if let Some(settings) = self.hierarchy.soft_body_settings.get(&entity).cloned() {
@@ -6196,7 +7309,35 @@ impl VoodooEditorApp {
                                     }
                                     if let Some(entity) = self.hierarchy.pending_remove_soft_body.take() {
                                         self.hierarchy.soft_body_settings.remove(&entity);
-                                        self.soft_bodies.remove(entity);
+                                        self.soft_bodies.remove(entity, &mut self.scene);
+                                    }
+
+                                    for entity in std::mem::take(&mut self.hierarchy.pending_fluid_updates) {
+                                        if self.node_canvas.script_running {
+                                            if let (Some(settings), Some(slot)) = (
+                                                self.entity_fluid_settings.get(&entity).cloned(),
+                                                self.scene.transforms.slot_of(entity),
+                                            ) {
+                                                if let Err(error) = self.fluid_runtime.attach(
+                                                    rhi,
+                                                    &mut self.renderer,
+                                                    slot as u64,
+                                                    &settings,
+                                                ) {
+                                                    self.project.status_message = format!("Fluid Simulation update failed: {error:?}");
+                                                    log::warn!("[Fluid] Could not rebuild solver for {:?}: {error:?}", entity);
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if let Some(entity) = self.hierarchy.pending_remove_fluid.take() {
+                                        if let Some(slot) = self.scene.transforms.slot_of(entity) {
+                                            self.fluid_runtime.remove(rhi, &mut self.renderer, slot as u64);
+                                        }
+                                        self.entity_fluid_settings.remove(&entity);
+                                        self.entity_primitives.insert(entity, SavedPrimitiveKind::SceneEntity);
+                                        self.project.dirty = true;
+                                        self.has_uncommitted_edit = true;
                                     }
 
                                     if let Some(asset_path) = self.hierarchy.pending_open_material_graph.take() {
@@ -6291,6 +7432,15 @@ impl VoodooEditorApp {
                                                 }
                                             }
                                         };
+                                        #[cfg(target_os = "windows")]
+                                        if let Ok(Some(document)) = self.assets.load_material_document(&asset_path) {
+                                            self.activate_video_material(
+                                                rhi,
+                                                material_id,
+                                                &asset_path,
+                                                document.video.as_ref(),
+                                            );
+                                        }
                                         let mut assigned = false;
                                         for instance in self.scene.instances.iter_mut()
                                             .filter(|instance| instance.entity == entity && instance.material == previous_id)
@@ -6388,12 +7538,15 @@ impl VoodooEditorApp {
                 }
 
                 if self.show_render_panel || self.show_assets_panel {
-                    let remaining_width = ctx.available_rect().width().max(1.0);
-                    let right_min_width = (remaining_width * 0.18).min(220.0);
-                    let right_max_width =
-                        (remaining_width * 0.38).min(420.0).max(right_min_width);
+                    // Match the working Hierarchy dock: one resizable SidePanel with
+                    // one full-height scroll viewport. The old nested Render scroll area
+                    // gave only that subsection a width-responsive viewport; Assets and
+                    // its inner scroll area were laid out independently.
+                    let viewport_width = ctx.screen_rect().width().max(1.0);
+                    let right_min_width = (viewport_width * 0.22).min(300.0);
+                    let right_max_width = (viewport_width * 0.38).min(520.0).max(right_min_width);
                     let right_default_width =
-                        (remaining_width * 0.28).clamp(right_min_width, right_max_width);
+                        (viewport_width * 0.27).clamp(right_min_width, right_max_width);
                     egui::SidePanel::right("right_inspector_panel")
                         .default_width(right_default_width)
                         .width_range(right_min_width..=right_max_width)
@@ -6401,19 +7554,23 @@ impl VoodooEditorApp {
                         .show(ctx, |ui| {
                             let panel_clip = ui.max_rect().intersect(ui.clip_rect());
                             ui.set_clip_rect(panel_clip);
-                            let panel_height = ui.available_height().max(1.0);
+                            // SidePanel is laid out after the bottom Output dock.
+                            // Use the remaining available height, not the full screen
+                            // height, so Inspector content can never occupy Output space.
+                            let panel_height = ui.available_height().min(panel_clip.height()).max(1.0);
+                            egui::ScrollArea::vertical()
+                                .id_salt("right_dock_outer_scroll")
+                                .max_height(panel_height)
+                                .auto_shrink([false, false])
+                                .show(ui, |ui| {
+                                    let content_width = ui.available_width().max(1.0);
+                                    // Constrain the content UI to the actual dock viewport.
+                                    // A min-width alone lets long controls expand the scroll
+                                    // content beyond the resized panel and paint outside it.
+                                    ui.set_min_width(content_width);
+                                    ui.set_max_width(content_width);
 
-                            // Render controls and Assets are separate dock regions.
-                            // Each owns its own bounded vertical scroll viewport so
-                            // the wheel never has to scroll one combined inspector.
-                            if self.show_render_panel && self.show_assets_panel {
-                                let render_height = (panel_height * 0.36)
-                                    .clamp(140.0, (panel_height - 120.0).max(140.0));
-                                egui::ScrollArea::vertical()
-                                    .id_salt("right_render_panel_scroll")
-                                    .max_height(render_height)
-                                    .auto_shrink([false, false])
-                                    .show(ui, |ui| {
+                                    if self.show_render_panel {
                                         let before_render = (
                                             self.renderer.settings.enable_hiz_occlusion,
                                             self.renderer.settings.enable_ssr,
@@ -6447,68 +7604,54 @@ impl VoodooEditorApp {
                                             self.project.dirty = true;
                                             self.has_uncommitted_edit = true;
                                         }
-                                    });
-                                ui.separator();
-                                let act = self.assets_panel.draw(
-                                    ui,
-                                    &mut self.assets,
-                                    &self.cinematic_paths,
-                                    self.active_cinematic_path_id,
-                                );
-                                if !matches!(act, AssetsPanelAction::None) {
-                                    self.pending_asset_action = act;
-                                }
-                            } else if self.show_render_panel {
-                                egui::ScrollArea::vertical()
-                                    .id_salt("right_render_panel_scroll")
-                                    .max_height(panel_height)
-                                    .auto_shrink([false, false])
-                                    .show(ui, |ui| {
-                                        let before_render = (
-                                            self.renderer.settings.enable_hiz_occlusion,
-                                            self.renderer.settings.enable_ssr,
-                                            self.renderer.settings.enable_contact_shadows,
-                                            self.renderer.settings.enable_postfx,
-                                            self.renderer.settings.enable_bloom,
-                                            self.renderer.settings.enable_fxaa,
-                                            self.renderer.settings.enable_motion_blur,
-                                            self.renderer.settings.pcss_softness.to_bits(),
-                                            self.renderer.settings.bloom_strength.to_bits(),
-                                            self.renderer.settings.motion_blur_strength.to_bits(),
-                                            self.renderer.settings.exposure.to_bits(),
-                                            self.renderer.settings.cull_mode,
+                                    }
+
+                                    if self.show_render_panel && self.show_assets_panel {
+                                        ui.separator();
+                                    }
+                                    if self.show_assets_panel {
+                                        self.assets_panel.camera_targets = self.scene.scene_cameras.iter()
+                                            .filter(|(_, camera)| camera.enabled)
+                                            .map(|(_, camera)| camera.target.clone())
+                                            .filter(|target| !target.trim().is_empty())
+                                            .collect();
+                                        self.assets_panel.camera_targets.sort();
+                                        self.assets_panel.camera_targets.dedup();
+                                        let act = self.assets_panel.draw(
+                                            ui,
+                                            &mut self.assets,
+                                            &self.cinematic_paths,
+                                            self.active_cinematic_path_id,
                                         );
-                                        draw_render_controls(ui, &mut self.renderer.settings);
-                                        let after_render = (
-                                            self.renderer.settings.enable_hiz_occlusion,
-                                            self.renderer.settings.enable_ssr,
-                                            self.renderer.settings.enable_contact_shadows,
-                                            self.renderer.settings.enable_postfx,
-                                            self.renderer.settings.enable_bloom,
-                                            self.renderer.settings.enable_fxaa,
-                                            self.renderer.settings.enable_motion_blur,
-                                            self.renderer.settings.pcss_softness.to_bits(),
-                                            self.renderer.settings.bloom_strength.to_bits(),
-                                            self.renderer.settings.motion_blur_strength.to_bits(),
-                                            self.renderer.settings.exposure.to_bits(),
-                                            self.renderer.settings.cull_mode,
-                                        );
-                                        if before_render != after_render {
-                                            self.project.dirty = true;
-                                            self.has_uncommitted_edit = true;
+                                        #[cfg(target_os = "windows")]
+                                        {
+                                            let changed_video_assets = std::mem::take(
+                                                &mut self.assets_panel.pending_video_material_updates
+                                            );
+                                            for asset_path in changed_video_assets {
+                                                if let Ok(Some(document)) = self.assets.load_material_document(&asset_path) {
+                                                    let mut material_ids: Vec<MaterialId> = self.hierarchy.material_assets
+                                                        .iter()
+                                                        .filter_map(|((_, id), path)| (path == &asset_path).then_some(*id))
+                                                        .collect();
+                                                    material_ids.sort_unstable_by_key(|id| id.0);
+                                                    material_ids.dedup();
+                                                    for material_id in material_ids {
+                                                        self.activate_video_material(
+                                                            rhi,
+                                                            material_id,
+                                                            &asset_path,
+                                                            document.video.as_ref(),
+                                                        );
+                                                    }
+                                                }
+                                            }
                                         }
-                                    });
-                            } else if self.show_assets_panel {
-                                let act = self.assets_panel.draw(
-                                    ui,
-                                    &mut self.assets,
-                                    &self.cinematic_paths,
-                                    self.active_cinematic_path_id,
-                                );
-                                if !matches!(act, AssetsPanelAction::None) {
-                                    self.pending_asset_action = act;
-                                }
-                            }
+                                        if !matches!(act, AssetsPanelAction::None) {
+                                            self.pending_asset_action = act;
+                                        }
+                                    }
+                                });
                         });
                 }
 
@@ -6673,12 +7816,12 @@ impl VoodooEditorApp {
                                 Err(e) => { ui.colored_label(egui::Color32::YELLOW, e); }
                             }
                             ui.separator();
-                            ui.label("Android Gradle project (optional; needed for signed AAB)");
+                            ui.label("Android Gradle project (auto-detected packages/android)");
                             ui.add(egui::TextEdit::singleline(&mut self.package_config.android_gradle_project)
                                 .desired_width(f32::INFINITY));
                             let gradle_path = Path::new(self.package_config.android_gradle_project.trim());
                             if self.package_config.android_gradle_project.trim().is_empty() {
-                                ui.colored_label(egui::Color32::GRAY, "Not configured — Android native .so builds remain available");
+                                ui.colored_label(egui::Color32::GRAY, "Not configured — default is packages/android");
                             } else if gradle_path.is_absolute() && gradle_path.join("app").is_dir() {
                                 ui.colored_label(egui::Color32::LIGHT_GREEN, "Android Gradle app folder found");
                             } else {
@@ -6839,10 +7982,11 @@ impl VoodooEditorApp {
                     PackageTarget::Windows => "Build Windows Package",
                     PackageTarget::Linux => "Build Linux Package",
                     PackageTarget::MacOS => "Build macOS Package",
-                    PackageTarget::Android => "Build Android Package",
+                    PackageTarget::Android => "Build Android Editor Package (EXPERIMENTAL)",
+                    PackageTarget::AndroidRuntime => "Build Android Runtime APK",
                     PackageTarget::AndroidTv => "Build Android TV Package",
                     PackageTarget::Web => "Build Web Package",
-                    PackageTarget::WebEditor => "Build WebEditor Package",
+                    PackageTarget::WebEditor => "Build WebEditor Package (EXPERIMENTAL)",
                     PackageTarget::SteamDeck => "Build Steam Deck Package",
                     PackageTarget::RaspberryPi => "Build Raspberry Pi Package",
                 };
@@ -6872,7 +8016,12 @@ impl VoodooEditorApp {
                             PackageTarget::Android => (
                                 "android",
                                 include_bytes!("../../../assets/icons/android.png"),
-                                "Android",
+                                "Android Editor",
+                            ),
+                            PackageTarget::AndroidRuntime => (
+                                "android",
+                                include_bytes!("../../../assets/icons/android.png"),
+                                "Android Game Runtime",
                             ),
                             PackageTarget::AndroidTv => (
                                 "android",
@@ -6913,13 +8062,14 @@ impl VoodooEditorApp {
                             PackageTarget::Linux => &mut self.package_linux_output,
                             PackageTarget::MacOS => &mut self.package_macos_output,
                             PackageTarget::Android => &mut self.package_android_output,
+                            PackageTarget::AndroidRuntime => &mut self.package_android_runtime_output,
                             PackageTarget::AndroidTv => &mut self.package_android_tv_output,
                             PackageTarget::Web => &mut self.package_web_output,
                             PackageTarget::WebEditor => &mut self.package_web_editor_output,
                             PackageTarget::SteamDeck => &mut self.package_steamdeck_output,
                             PackageTarget::RaspberryPi => &mut self.package_raspberry_pi_output,
                         };
-                        ui.label("Output folder");
+                        ui.label(if matches!(target, PackageTarget::Android | PackageTarget::AndroidRuntime) { "APK output folder (separate from Gradle project)" } else { "Output folder" });
                         ui.add(egui::TextEdit::singleline(output).desired_width(f32::INFINITY));
                         ui.small("Relative paths are resolved from the Voodoo Rust workspace root.");
                         if let Err(e) = package_path_status(output) {
@@ -6981,28 +8131,56 @@ impl VoodooEditorApp {
                                 }
                                 ui.small("Creates VoodooRust.app with Info.plist and bundled assets/.");
                             }
-                            PackageTarget::Android | PackageTarget::AndroidTv => {
-                                ui.label(if target == PackageTarget::AndroidTv {
-                                    "Android TV native libraries · cargo-ndk"
-                                } else {
-                                    "Android native libraries · cargo-ndk"
+                            PackageTarget::Android | PackageTarget::AndroidRuntime | PackageTarget::AndroidTv => {
+                                ui.label(match target {
+                                    PackageTarget::AndroidTv => "Android TV native libraries · cargo-ndk",
+                                    PackageTarget::AndroidRuntime => "Standalone game APK · Runtime cdylib + Gradle",
+                                    _ => "Android Editor APK · cargo-ndk + Gradle",
                                 });
                                 match self.package_config.validate_ndk() {
                                     Ok(_) => { ui.colored_label(egui::Color32::LIGHT_GREEN, "Android NDK ready"); }
                                     Err(e) => { ui.colored_label(egui::Color32::YELLOW, e); }
                                 }
-                                ui.horizontal(|ui| {
-                                    ui.checkbox(&mut self.package_android_arm64, "arm64-v8a");
-                                    if target == PackageTarget::AndroidTv {
-                                        ui.checkbox(&mut self.package_android_x86_64, "x86_64");
-                                    } else {
-                                        ui.checkbox(&mut self.package_android_armv7, "armeabi-v7a");
-                                    }
-                                });
+                                if target == PackageTarget::AndroidRuntime {
+                                    ui.label("ABI: arm64-v8a (required for the standalone Runtime APK)");
+                                } else {
+                                    ui.horizontal(|ui| {
+                                        ui.checkbox(&mut self.package_android_arm64, "arm64-v8a");
+                                        if target == PackageTarget::AndroidTv {
+                                            ui.checkbox(&mut self.package_android_x86_64, "x86_64");
+                                        } else {
+                                            ui.checkbox(&mut self.package_android_armv7, "armeabi-v7a");
+                                        }
+                                    });
+                                }
                                 ui.checkbox(&mut self.package_use_jolt, "Compile with Jolt Physics (jolt-cpp)");
+                                if self.package_use_jolt {
+                                    match self.package_config.validate_jolt() {
+                                        Ok(_) => {
+                                            ui.colored_label(egui::Color32::LIGHT_GREEN, "Jolt source path valid");
+                                            if target == PackageTarget::AndroidRuntime {
+                                                ui.small("Builds Jolt for arm64-v8a and links it into the standalone Runtime.");
+                                            }
+                                        }
+                                        Err(error) => {
+                                            ui.colored_label(egui::Color32::YELLOW, error);
+                                        }
+                                    }
+                                }
+                                if target == PackageTarget::AndroidRuntime {
+                                    ui.colored_label(egui::Color32::LIGHT_GREEN, "Uses the standalone voodoo-runtime launcher — no Editor UI.");
+                                    ui.small("Currently packages ARM64 (arm64-v8a) only. The open project and its registered assets are staged into the APK.");
+                                }
                                 ui.separator();
-                                ui.checkbox(&mut self.package_android_signing, "Create and sign Google Play AAB");
-                                if self.package_android_signing {
+                                if target == PackageTarget::Android {
+                                    ui.checkbox(&mut self.package_android_signing, "Create and sign Google Play AAB");
+                                } else if target == PackageTarget::AndroidTv {
+                                    ui.add_enabled(false, egui::Checkbox::new(
+                                        &mut self.package_android_signing,
+                                        "Google Play AAB (Android TV launcher not configured)",
+                                    ));
+                                }
+                                if target == PackageTarget::Android && self.package_android_signing {
                                     ui.label(format!("Gradle project: {}", self.package_config.android_gradle_project));
                                     ui.label(format!("Keystore: {}", self.package_config.android_keystore_path));
                                     ui.label(format!("Alias: {}", self.package_config.android_key_alias));
@@ -7013,8 +8191,12 @@ impl VoodooEditorApp {
                                             .desired_width(190.0));
                                     });
                                     ui.small("Builds app:bundleRelease and signs the resulting .aab for Google Play.");
+                                } else if target == PackageTarget::AndroidTv {
+                                    ui.small("Builds Android TV native libraries only; the TV launcher package is a separate step.");
+                                } else if target == PackageTarget::AndroidRuntime {
+                                    ui.small("Builds a separate debug game APK from the currently open project. No Editor package or Editor UI is included.");
                                 } else {
-                                    ui.small("Builds Android .so libraries. Configure a Gradle project and enable signing for a Play Store .aab.");
+                                    ui.small("Builds a debug APK by default. Enable signing to create a Google Play AAB.");
                                 }
                             }
                             PackageTarget::Web | PackageTarget::WebEditor => {
@@ -7087,6 +8269,82 @@ impl VoodooEditorApp {
                                         .selectable(true),
                                     );
                                 });
+                        }
+                        let (android_apk_output, android_apk_name) = if target == PackageTarget::AndroidRuntime {
+                            (&self.package_android_runtime_output, "voodoo-runtime-debug.apk")
+                        } else {
+                            (&self.package_android_output, "voodoo-debug.apk")
+                        };
+                        let android_apk_path = {
+                            let output_dir = PathBuf::from(android_apk_output.trim());
+                            let output_dir = if output_dir.is_absolute() {
+                                output_dir
+                            } else {
+                                package_workspace_root().join(output_dir)
+                            };
+                            output_dir.join(android_apk_name)
+                        };
+                        if matches!(target, PackageTarget::Android | PackageTarget::AndroidRuntime) {
+                            ui.separator();
+                            ui.heading("USB Device Deployment");
+                            ui.horizontal(|ui| {
+                                if ui.add_enabled(!self.adb_task_running, egui::Button::new("Check devices")).clicked() {
+                                    self.start_adb_device_scan();
+                                }
+                                if self.adb_task_running {
+                                    ui.spinner();
+                                }
+                            });
+                            let authorized_devices: Vec<String> = self.adb_devices
+                                .iter()
+                                .filter(|device| device.state == "device")
+                                .map(|device| {
+                                    match &device.model {
+                                        Some(model) => format!("{} · {}", device.serial, model),
+                                        None => device.serial.clone(),
+                                    }
+                                })
+                                .collect();
+                            egui::ComboBox::from_id_salt("android_adb_device")
+                                .selected_text(if self.adb_selected_device.is_empty() {
+                                    "Select connected device".to_owned()
+                                } else {
+                                    self.adb_devices.iter()
+                                        .find(|device| device.serial == self.adb_selected_device)
+                                        .map(|device| match &device.model {
+                                            Some(model) => format!("{} · {}", device.serial, model),
+                                            None => device.serial.clone(),
+                                        })
+                                        .unwrap_or_else(|| self.adb_selected_device.clone())
+                                })
+                                .show_ui(ui, |ui| {
+                                    for device in self.adb_devices.iter().filter(|device| device.state == "device") {
+                                        let label = match &device.model {
+                                            Some(model) => format!("{} · {}", device.serial, model),
+                                            None => device.serial.clone(),
+                                        };
+                                        ui.selectable_value(&mut self.adb_selected_device, device.serial.clone(), label);
+                                    }
+                                    for device in self.adb_devices.iter().filter(|device| device.state != "device") {
+                                        ui.add_enabled(false, egui::Label::new(format!("{} · {}", device.serial, device.state)));
+                                    }
+                                });
+                            ui.add_enabled_ui(
+                                android_apk_path.is_file() && !self.adb_task_running && !self.adb_selected_device.is_empty(),
+                                |ui| {
+                                    if ui.button("Install & Launch on Device").clicked() {
+                                        self.start_android_apk_deploy(target);
+                                    }
+                                },
+                            );
+                            if !android_apk_path.is_file() {
+                                ui.small("Build the APK first to enable device installation.");
+                            }
+                            ui.label(egui::RichText::new(&self.adb_status).small());
+                            ui.small("Requires Android USB debugging. Accept the RSA authorization prompt on the device.");
+                            if !authorized_devices.is_empty() {
+                                ui.small(format!("Authorized: {}", authorized_devices.join(", ")));
+                            }
                         }
                         ui.separator();
                         let target_supported = match target {
@@ -7386,8 +8644,18 @@ impl VoodooEditorApp {
             );
             self.node_canvas.script_running = true;
             self.node_canvas.script_status = "VM running".into();
+            let fluid_entities: Vec<(u64, voodoo_runtime::fluid::FluidSettings)> =
+                self.entity_fluid_settings.iter().filter_map(|(entity, settings)| {
+                    self.scene.transforms.slot_of(*entity).map(|slot| (slot as u64, settings.clone()))
+                }).collect();
+            for (key, settings) in fluid_entities {
+                if let Err(error) = self.fluid_runtime.attach(rhi, &mut self.renderer, key, &settings) {
+                    log::warn!("[Fluid] Could not start simulation entity {key}: {error:?}");
+                }
+            }
         }
         if self.node_canvas.stop_requested {
+            self.fluid_runtime.clear(rhi, &mut self.renderer);
             self.node_canvas.stop_requested = false;
             self.node_canvas.script_running = false;
             self.script_vm = ScriptVm::new();
@@ -7402,7 +8670,7 @@ impl VoodooEditorApp {
                     .filter(|entity| !baseline.contains(entity))
                     .collect();
                 for entity in spawned {
-                    self.despawn_entity_full(entity);
+                    self.despawn_entity_full(rhi, entity);
                 }
                 self.imported_animations.retain(|(_, entities, _, _, _, _, _)| {
                     entities.iter().any(|entity| self.scene.entities.contains_key(*entity))
@@ -7710,7 +8978,7 @@ impl VoodooEditorApp {
         }
 
         if let Some(eid) = self.hierarchy.pending_delete_entity.take() {
-            self.despawn_entity_full(eid);
+            self.despawn_entity_full(rhi, eid);
             self.hierarchy.selected_entity = self.scene.entities.keys().next();
             self.project.dirty = true;
             self.has_uncommitted_edit = true;
@@ -7733,6 +9001,16 @@ impl VoodooEditorApp {
                         let name = format!("{root_name}_ChildEntity_{child_count}");
                         let eid = self.scene.spawn_entity(&name, tr, Some(root_eid));
                         self.entity_primitives.insert(eid, SavedPrimitiveKind::SceneEntity);
+                        self.subscript_window.selected_child = Some(eid);
+                    }
+                    PendingSpawnKind::CameraTarget => {
+                        let name = format!("{root_name}_ChildCamera_{child_count}");
+                        let eid = self.scene.spawn_entity(&name, tr, Some(root_eid));
+                        self.entity_primitives.insert(eid, SavedPrimitiveKind::SceneEntity);
+                        self.scene.attach_scene_camera(eid, SceneCameraData {
+                            target: format!("{}_camera_{child_count}", root_name.to_ascii_lowercase().replace(' ', "_")),
+                            ..Default::default()
+                        });
                         self.subscript_window.selected_child = Some(eid);
                     }
                     PendingSpawnKind::Cube => {
@@ -7802,6 +9080,16 @@ impl VoodooEditorApp {
                         self.entity_physics_desc.insert(eid, desc);
                         self.subscript_window.selected_child = Some(eid);
                     }
+                    PendingSpawnKind::FluidSimulation => {
+                        let name = format!("{root_name}_ChildFluid_{child_count}");
+                        let eid = self.scene.spawn_entity(&name, tr, Some(root_eid));
+                        self.entity_primitives.insert(eid, SavedPrimitiveKind::FluidSimulation);
+                        let mut settings = voodoo_runtime::fluid::FluidSettings::default();
+                        settings.particle_count = 512;
+                        settings.max_particles = 2048;
+                        self.entity_fluid_settings.insert(eid, settings.clone());
+                        self.subscript_window.selected_child = Some(eid);
+                    }
                     PendingSpawnKind::PlanarWater => {
                         let name = format!("{root_name}_ChildWater_{child_count}");
                         let eid = self.scene.spawn_entity(&name, tr, Some(root_eid));
@@ -7852,7 +9140,7 @@ impl VoodooEditorApp {
         }
 
         if let Some(child_eid) = self.subscript_window.pending_delete_child.take() {
-            self.despawn_entity_full(child_eid);
+            self.despawn_entity_full(rhi, child_eid);
             self.subscript_window.selected_child = self.subscript_window.active_root_entity;
             self.project.dirty = true;
             self.has_uncommitted_edit = true;
@@ -8038,6 +9326,11 @@ impl VoodooEditorApp {
             return egui::PlatformOutput::default();
         };
         let mut encoder = rhi.create_command_encoder("VoodooFrame");
+        if let Some(mut hook) = self.gpu_compute_hook.take() {
+            hook(self, rhi, encoder.as_mut(), dt);
+            self.gpu_compute_hook = Some(hook);
+        }
+        self.fluid_runtime.record_frame(rhi, &mut self.renderer, encoder.as_mut(), dt, self.node_canvas.script_running);
         self.renderer
             .render_frame(rhi, &self.scene, surface_view, encoder.as_mut());
 
@@ -8084,6 +9377,38 @@ impl VoodooEditorApp {
                 let entity = self.scene.spawn_entity(format!("SceneEntity_{index}"), transform, None);
                 self.entity_primitives.insert(entity, SavedPrimitiveKind::SceneEntity);
                 self.hierarchy.selected_entity = Some(entity);
+            }
+            PendingSpawnKind::CameraTarget => {
+                let index = self.scene.entities.len();
+                let name = format!("CameraTarget_{index}");
+                let target = format!("camera_target_{index}");
+                let transform = Transform::from_position(Vec3::ZERO);
+                let entity = self.scene.spawn_entity(&name, transform, None);
+                self.entity_primitives.insert(entity, SavedPrimitiveKind::SceneEntity);
+                self.scene.attach_scene_camera(entity, SceneCameraData {
+                    target,
+                    ..Default::default()
+                });
+                self.hierarchy.selected_entity = Some(entity);
+                self.project.status_message = format!("Created scene camera target '{name}'. Configure its transform and camera settings in the scene.");
+            }
+            PendingSpawnKind::FluidSimulation => {
+                let index = self.scene.entities.len();
+                let name = format!("FluidSimulation_{index}");
+                let entity = self.scene.spawn_entity(
+                    &name,
+                    Transform::from_position(Vec3::ZERO),
+                    None,
+                );
+                self.entity_primitives.insert(entity, SavedPrimitiveKind::FluidSimulation);
+                let mut settings = voodoo_runtime::fluid::FluidSettings::default();
+                settings.particle_count = 512;
+                settings.max_particles = 2048;
+                self.entity_fluid_settings.insert(entity, settings.clone());
+                self.hierarchy.selected_entity = Some(entity);
+                self.project.status_message = format!(
+                    "Created Fluid Simulation '{name}'. Press Play to initialize its GPU solver; particle state is transient."
+                );
             }
             PendingSpawnKind::PlanarWater => {
                 let eid = self.scene.spawn_water_plane(WaterPlaneData::default());
@@ -8162,11 +9487,13 @@ impl VoodooEditorApp {
     }
 
     fn reset_to_new_project(&mut self, rhi: &mut dyn RhiDevice) {
+        self.fluid_runtime.clear(rhi, &mut self.renderer);
         self.scene = Scene::new();
         self.physics.clear();
         self.imported_animations.clear();
         self.hierarchy_hidden_entities.clear();
         self.entity_primitives.clear();
+        self.entity_fluid_settings.clear();
         self.entity_physics_desc.clear();
         self.hierarchy.soft_body_settings.clear();
         self.soft_bodies = SoftBodyRuntimeSystem::default();
@@ -8548,6 +9875,7 @@ impl VoodooEditorApp {
                     let material = self.renderer.material_snapshot(instance.material)
                         .map(|(base_color, metallic, roughness, emissive)| SavedMaterial {
                             textures: self.hierarchy.material_textures.get(&instance.material).cloned().unwrap_or_default(),
+                            video: None,
                             base_color,
                             metallic,
                             roughness,
@@ -8576,6 +9904,7 @@ impl VoodooEditorApp {
                     let material = self.renderer.material_snapshot(instance.material)
                         .map(|(base_color, metallic, roughness, emissive)| SavedMaterial {
                             textures: self.hierarchy.material_textures.get(&instance.material).cloned().unwrap_or_default(),
+                            video: None,
                             base_color,
                             metallic,
                             roughness,
@@ -8648,7 +9977,9 @@ impl VoodooEditorApp {
                 mesh_slots,
                 physics,
                 soft_body: self.hierarchy.soft_body_settings.get(&eid).cloned(),
+                fluid: self.entity_fluid_settings.get(&eid).cloned(),
                 network,
+                scene_camera: self.scene.scene_camera(eid).cloned(),
                 vertex_anim: inst_opt.map(|i| i.vertex_anim),
                 sprite: inst_opt.map(|i| i.sprite),
                 parent_name,
@@ -8755,6 +10086,176 @@ impl VoodooEditorApp {
         }
     }
 
+    #[cfg(target_os = "windows")]
+    fn activate_video_material(
+        &mut self,
+        rhi: &mut dyn RhiDevice,
+        material_id: MaterialId,
+        asset_path: &str,
+        video: Option<&voodoo_gltf::VideoMaterialAsset>,
+    ) {
+        use voodoo_gltf::VideoMaterialSource;
+
+        let Some(video) = video else {
+            self.renderer.set_material_video_enabled(rhi, material_id, false);
+            self.renderer.set_material_camera_target(rhi, material_id, None);
+            self.active_video_materials.retain(|id| *id != material_id);
+            if self.active_video_materials.is_empty() {
+                self.video_playback.take();
+                self.active_video_asset = None;
+            }
+            return;
+        };
+
+        let stop_unused_source = |app: &mut Self, rhi: &mut dyn RhiDevice| {
+            app.active_video_materials.retain(|id| *id != material_id);
+            if app.active_video_materials.is_empty() {
+                app.video_playback.take();
+                app.active_video_asset = None;
+            }
+            app.renderer.set_material_video_enabled(rhi, material_id, false);
+        };
+
+        match video.source.as_ref() {
+            Some(VideoMaterialSource::File { asset }) => {
+                self.renderer.set_material_camera_target(rhi, material_id, None);
+                if !video.autoplay || asset.trim().is_empty() {
+                    stop_unused_source(self, rhi);
+                    return;
+                }
+                let Some(root) = self.assets.root_dir.as_ref() else {
+                    log::warn!("[EditorVideo] Cannot resolve '{asset}' because the project Assets directory is not open.");
+                    stop_unused_source(self, rhi);
+                    return;
+                };
+                let source_path = root.join(asset.replace('/', std::path::MAIN_SEPARATOR_STR));
+                if !source_path.is_file() {
+                    log::warn!("[EditorVideo] Video asset does not exist: {}", source_path.display());
+                    stop_unused_source(self, rhi);
+                    return;
+                }
+                // Include playback settings in source identity. Changing file OR loop mode
+                // must create a fresh provider instead of leaving the previous stream alive.
+                let source_key = format!("file:{}|loop={}", source_path.to_string_lossy(), video.looping);
+                if self.active_video_asset.as_deref() != Some(source_key.as_str()) {
+                    self.video_playback.take();
+                    for previous in self.active_video_materials.drain(..) {
+                        self.renderer.set_material_video_enabled(rhi, previous, false);
+                    }
+                    match crate::video_playback::VideoPlayback::start(source_path.clone(), video.looping) {
+                        Ok(playback) => {
+                            self.video_playback = Some(playback);
+                            self.active_video_asset = Some(source_key);
+                            self.video_first_frame_uploaded = false;
+                            log::info!("[EditorVideo] Started native MP4 playback: {}", source_path.display());
+                        }
+                        Err(error) => {
+                            self.active_video_asset = None;
+                            log::error!("[EditorVideo] Could not start '{}': {error}", source_path.display());
+                            self.renderer.set_material_video_enabled(rhi, material_id, false);
+                            return;
+                        }
+                    }
+                }
+                self.renderer.set_material_video_enabled(rhi, material_id, true);
+                if !self.active_video_materials.contains(&material_id) {
+                    self.active_video_materials.push(material_id);
+                }
+                log::debug!("[EditorVideo] Material {material_id:?} uses video asset '{asset_path}'.");
+            }
+            Some(VideoMaterialSource::Webcam { device_id }) => {
+                self.renderer.set_material_camera_target(rhi, material_id, None);
+                if !video.autoplay {
+                    stop_unused_source(self, rhi);
+                    return;
+                }
+                let normalized_device = device_id.as_deref().map(str::trim).filter(|id| !id.is_empty());
+                let source_key = format!("webcam:{}", normalized_device.unwrap_or("<default>"));
+                if self.active_video_asset.as_deref() != Some(source_key.as_str()) {
+                    self.video_playback.take();
+                    for previous in self.active_video_materials.drain(..) {
+                        self.renderer.set_material_video_enabled(rhi, previous, false);
+                    }
+                    match crate::video_playback::VideoPlayback::start_webcam(
+                        normalized_device.map(str::to_owned),
+                    ) {
+                        Ok(playback) => {
+                            self.video_playback = Some(playback);
+                            self.active_video_asset = Some(source_key);
+                            self.video_first_frame_uploaded = false;
+                            log::info!("[EditorVideo] Started native webcam capture.");
+                        }
+                        Err(error) => {
+                            self.active_video_asset = None;
+                            log::error!("[EditorVideo] Could not start webcam: {error}");
+                            self.renderer.set_material_video_enabled(rhi, material_id, false);
+                            return;
+                        }
+                    }
+                }
+                self.renderer.set_material_video_enabled(rhi, material_id, true);
+                if !self.active_video_materials.contains(&material_id) {
+                    self.active_video_materials.push(material_id);
+                }
+            }
+            Some(VideoMaterialSource::CameraRenderTarget { target }) => {
+                stop_unused_source(self, rhi);
+                self.renderer.set_material_camera_target(
+                    rhi,
+                    material_id,
+                    Some(target.trim().to_owned()),
+                );
+                if target.trim().is_empty() {
+                    log::warn!("[EditorVideo] Camera render target is empty for material {material_id:?}.");
+                } else {
+                    log::debug!("[EditorVideo] Material {material_id:?} samples scene camera target '{}'.", target.trim());
+                }
+            }
+            None => {
+                stop_unused_source(self, rhi);
+                self.renderer.set_material_camera_target(rhi, material_id, None);
+            }
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    fn poll_video_frame(&mut self, rhi: &mut dyn RhiDevice) {
+        let Some(playback) = self.video_playback.as_mut() else { return; };
+        match playback.try_latest_frame() {
+            Ok(Some(frame)) => {
+                let uploaded = self.renderer.upload_video_frame(
+                    rhi,
+                    frame.width,
+                    frame.height,
+                    frame.sequence,
+                    &frame.rgba8,
+                );
+                if uploaded {
+                    if !self.video_first_frame_uploaded {
+                        log::info!(
+                            "[EditorVideo] First source frame uploaded to GPU ({}x{}).",
+                            frame.width, frame.height
+                        );
+                        self.video_first_frame_uploaded = true;
+                    }
+                    log::trace!(
+                        "[EditorVideo] Uploaded source frame {} ({}x{}).",
+                        frame.sequence, frame.width, frame.height
+                    );
+                }
+            }
+            Ok(None) => {}
+            Err(error) => {
+                log::error!("[EditorVideo] Source stopped: {error}");
+                self.video_playback.take();
+                self.active_video_asset = None;
+                for material in self.active_video_materials.drain(..) {
+                    self.renderer.set_material_video_enabled(rhi, material, false);
+                }
+            }
+        }
+    }
+
     fn restore_mesh_material(
         &mut self,
         rhi: &mut dyn RhiDevice,
@@ -8769,6 +10270,7 @@ impl VoodooEditorApp {
         });
         let fallback = SavedMaterial {
             textures: Default::default(),
+            video: None,
             base_color: [0.8, 0.84, 0.9, 1.0],
             metallic: 0.3,
             roughness: 0.35,
@@ -8811,6 +10313,10 @@ impl VoodooEditorApp {
                 },
             )
         };
+        #[cfg(target_os = "windows")]
+        if let Some((asset_path, document)) = asset_material.as_ref() {
+            self.activate_video_material(rhi, material_id, asset_path, document.video.as_ref());
+        }
         self.hierarchy.material_textures.entry(material_id).or_insert(textures);
         if let Some((asset_path, _)) = asset_material {
             self.hierarchy.material_assets.insert((entity, material_id), asset_path);
@@ -8824,6 +10330,14 @@ impl VoodooEditorApp {
         doc: &SavedProjectFile,
         preserve_project_meta: bool,
     ) {
+        #[cfg(target_os = "windows")]
+        {
+            self.video_playback.take();
+            for material in self.active_video_materials.drain(..) {
+                self.renderer.set_material_video_enabled(rhi, material, false);
+            }
+            self.active_video_asset = None;
+        }
         // Network tracks are keyed by transform-pool slot. Clear the previous
         // project's tracks before rebuilding the scene so reused slots cannot inherit flags.
         for (slot, _) in self.net.tracked_slots() {
@@ -8925,10 +10439,16 @@ impl VoodooEditorApp {
             if let Some(meta) = self.scene.entities.get_mut(eid) {
                 meta.active = se.active;
             }
+            if let Some(camera) = se.scene_camera.clone() {
+                self.scene.attach_scene_camera(eid, camera);
+            }
             if first_entity.is_none() {
                 first_entity = Some(eid);
             }
             self.entity_primitives.insert(eid, se.primitive);
+            if let Some(fluid) = se.fluid.clone() {
+                self.entity_fluid_settings.insert(eid, fluid);
+            }
             name_to_eid.insert(se.name.clone(), eid);
             restored_entity_ids.push(eid);
             if let Some(ss) = &se.sub_script {
@@ -9036,7 +10556,8 @@ impl VoodooEditorApp {
                     SavedPrimitiveKind::Empty
                     | SavedPrimitiveKind::SceneEntity
                     | SavedPrimitiveKind::PlanarWater
-                    | SavedPrimitiveKind::Light => None,
+                    | SavedPrimitiveKind::Light
+                    | SavedPrimitiveKind::FluidSimulation => None,
                 };
                 if let Some(bucket) = geom {
                     let mesh = self.renderer.geometry.push_geometry(&bucket);
@@ -9149,10 +10670,27 @@ impl VoodooEditorApp {
                     .find(|instance| instance.entity == entity)
                     .map(|instance| instance.mesh);
                 if let Some(mesh) = mesh {
-                    if let Some(geometry) = self.mesh_buckets.get(&mesh) {
+                    if let Some(geometry) = self.mesh_buckets.get(&mesh).cloned() {
                         let world = self.scene.transforms.world(entity).unwrap_or(Mat4::IDENTITY);
-                        match self.soft_bodies.attach(entity, mesh, geometry, world, settings.clone()) {
-                            Ok(()) => { self.hierarchy.soft_body_settings.insert(entity, settings); }
+                        match self.soft_bodies.attach(
+                            &mut self.scene,
+                            &mut self.renderer,
+                            entity,
+                            mesh,
+                            &geometry,
+                            world,
+                            settings.clone(),
+                        ) {
+                            Ok(dynamic_mesh) => {
+                                self.mesh_buckets.insert(dynamic_mesh, geometry.clone());
+                                if let Some(points) = self.mesh_hull_points.get(&mesh).cloned() {
+                                    self.mesh_hull_points.insert(dynamic_mesh, points);
+                                }
+                                if let Some(reference) = self.mesh_asset_refs.get(&mesh).cloned() {
+                                    self.mesh_asset_refs.insert(dynamic_mesh, reference);
+                                }
+                                self.hierarchy.soft_body_settings.insert(entity, settings);
+                            }
                             Err(error) => log::warn!("[SoftBody] Could not restore '{}': {error}", saved_entity.name),
                         }
                     }

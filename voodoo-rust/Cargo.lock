@@ -2846,6 +2846,7 @@ dependencies = [
  "voodoo-rhi-wgpu",
  "voodoo-runtime",
  "voodoo-ui",
+ "windows",
  "winit",
 ]
 
@@ -2853,7 +2854,10 @@ dependencies = [
 name = "voodoo-fluid"
 version = "0.4.0"
 dependencies = [
+ "bytemuck",
+ "naga",
  "serde",
+ "voodoo-rhi",
 ]
 
 [[package]]

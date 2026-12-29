@@ -295,6 +295,12 @@ pub enum ScriptNodeKind {
     SwitchToStatic,
     MoveKinematicPhysics,
     GetPhysicsMotion,
+    FluidGetFloat,
+    FluidSetFloat,
+    FluidGetVec3,
+    FluidSetVec3,
+    FluidSetEnabled,
+    FluidReset,
 
     // Core Non-Physics Custom AABB Collision (KinematicCustomSystem)
     AddKinematicBox,
@@ -474,6 +480,12 @@ pub fn script_node_category(kind: ScriptNodeKind) -> ScriptNodeCategory {
         | ScriptNodeKind::SwitchToStatic
         | ScriptNodeKind::MoveKinematicPhysics
         | ScriptNodeKind::GetPhysicsMotion
+        | ScriptNodeKind::FluidGetFloat
+        | ScriptNodeKind::FluidSetFloat
+        | ScriptNodeKind::FluidGetVec3
+        | ScriptNodeKind::FluidSetVec3
+        | ScriptNodeKind::FluidSetEnabled
+        | ScriptNodeKind::FluidReset
         | ScriptNodeKind::AddKinematicBox
         | ScriptNodeKind::KinematicMoveAndSlide
         | ScriptNodeKind::KinematicRaycast
@@ -648,6 +660,12 @@ pub fn script_node_catalog() -> &'static [ScriptNodeKind] {
         ScriptNodeKind::SwitchToStatic,
         ScriptNodeKind::MoveKinematicPhysics,
         ScriptNodeKind::GetPhysicsMotion,
+        ScriptNodeKind::FluidGetFloat,
+        ScriptNodeKind::FluidSetFloat,
+        ScriptNodeKind::FluidGetVec3,
+        ScriptNodeKind::FluidSetVec3,
+        ScriptNodeKind::FluidSetEnabled,
+        ScriptNodeKind::FluidReset,
         ScriptNodeKind::AddKinematicBox,
         ScriptNodeKind::KinematicMoveAndSlide,
         ScriptNodeKind::KinematicRaycast,
@@ -1514,6 +1532,59 @@ pub fn script_node_spec(kind: ScriptNodeKind) -> (&'static str, Vec<PinDef>, Vec
                 PinDef::output("is_kinematic", PinType::Bool),
                 PinDef::output("is_rigidbody", PinType::Bool),
             ],
+        ),
+        ScriptNodeKind::FluidGetFloat => (
+            "Fluid: Get Float Property",
+            vec![
+                PinDef::input("slot", PinType::Float, PinDefault::Float(0.0)),
+                PinDef::input("property", PinType::String, PinDefault::String("viscosity".into())),
+            ],
+            vec![PinDef::output("value", PinType::Float)],
+        ),
+        ScriptNodeKind::FluidSetFloat => (
+            "Fluid: Set Float Property",
+            vec![
+                PinDef::input_exec("exec"),
+                PinDef::input("slot", PinType::Float, PinDefault::Float(0.0)),
+                PinDef::input("property", PinType::String, PinDefault::String("viscosity".into())),
+                PinDef::input("value", PinType::Float, PinDefault::Float(0.08)),
+            ],
+            vec![PinDef::output("exec", PinType::Exec)],
+        ),
+        ScriptNodeKind::FluidGetVec3 => (
+            "Fluid: Get Vector Property",
+            vec![
+                PinDef::input("slot", PinType::Float, PinDefault::Float(0.0)),
+                PinDef::input("property", PinType::String, PinDefault::String("gravity".into())),
+            ],
+            vec![PinDef::output("value", PinType::Vec3)],
+        ),
+        ScriptNodeKind::FluidSetVec3 => (
+            "Fluid: Set Vector Property",
+            vec![
+                PinDef::input_exec("exec"),
+                PinDef::input("slot", PinType::Float, PinDefault::Float(0.0)),
+                PinDef::input("property", PinType::String, PinDefault::String("gravity".into())),
+                PinDef::input("value", PinType::Vec3, PinDefault::Vec3([0.0, -9.81, 0.0])),
+            ],
+            vec![PinDef::output("exec", PinType::Exec)],
+        ),
+        ScriptNodeKind::FluidSetEnabled => (
+            "Fluid: Set Enabled",
+            vec![
+                PinDef::input_exec("exec"),
+                PinDef::input("slot", PinType::Float, PinDefault::Float(0.0)),
+                PinDef::input("enabled", PinType::Bool, PinDefault::Bool(true)),
+            ],
+            vec![PinDef::output("exec", PinType::Exec)],
+        ),
+        ScriptNodeKind::FluidReset => (
+            "Fluid: Reset Simulation",
+            vec![
+                PinDef::input_exec("exec"),
+                PinDef::input("slot", PinType::Float, PinDefault::Float(0.0)),
+            ],
+            vec![PinDef::output("exec", PinType::Exec)],
         ),
         ScriptNodeKind::AddKinematicBox => (
             "Add Kinematic AABB (Non-Physics)",
@@ -2453,6 +2524,20 @@ pub fn compile_visual_script_with_variables(
                 reg_map.insert((*id, 1), dst_is_kinematic);
                 reg_map.insert((*id, 2), dst_is_rigidbody);
             }
+            ScriptNodeKind::FluidGetFloat => {
+                let slot_reg = resolve(0, &reg_map, &mut next_reg, &mut data_ops);
+                let property_reg = resolve(1, &reg_map, &mut next_reg, &mut data_ops);
+                let dst = alloc_reg(&mut next_reg);
+                data_ops.push(OpCode::FluidGetFloat { dst, slot_reg, property_reg });
+                reg_map.insert((*id, 0), dst);
+            }
+            ScriptNodeKind::FluidGetVec3 => {
+                let slot_reg = resolve(0, &reg_map, &mut next_reg, &mut data_ops);
+                let property_reg = resolve(1, &reg_map, &mut next_reg, &mut data_ops);
+                let dst = alloc_reg(&mut next_reg);
+                data_ops.push(OpCode::FluidGetVec3 { dst, slot_reg, property_reg });
+                reg_map.insert((*id, 0), dst);
+            }
             ScriptNodeKind::KinematicRaycast => {
                 let origin_reg = resolve(0, &reg_map, &mut next_reg, &mut data_ops);
                 let dir_reg = resolve(1, &reg_map, &mut next_reg, &mut data_ops);
@@ -3275,6 +3360,27 @@ fn emit_exec_node(
                 pos_reg,
                 euler_deg_reg,
             });
+        }
+        ScriptNodeKind::FluidSetFloat => {
+            let slot_reg = resolve_in(node_id, 1);
+            let property_reg = resolve_in(node_id, 2);
+            let value_reg = resolve_in(node_id, 3);
+            ops.push(OpCode::FluidSetFloat { slot_reg, property_reg, value_reg });
+        }
+        ScriptNodeKind::FluidSetVec3 => {
+            let slot_reg = resolve_in(node_id, 1);
+            let property_reg = resolve_in(node_id, 2);
+            let value_reg = resolve_in(node_id, 3);
+            ops.push(OpCode::FluidSetVec3 { slot_reg, property_reg, value_reg });
+        }
+        ScriptNodeKind::FluidSetEnabled => {
+            let slot_reg = resolve_in(node_id, 1);
+            let enabled_reg = resolve_in(node_id, 2);
+            ops.push(OpCode::FluidSetEnabled { slot_reg, enabled_reg });
+        }
+        ScriptNodeKind::FluidReset => {
+            let slot_reg = resolve_in(node_id, 1);
+            ops.push(OpCode::FluidReset { slot_reg });
         }
         ScriptNodeKind::AddKinematicBox => {
             let slot_reg = resolve_in(node_id, 1);

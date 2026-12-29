@@ -86,7 +86,7 @@ impl AiNodeWindowState {
             .frame(
                 egui::Frame::window(&ctx.style())
                     .fill(Color32::from_rgb(13, 17, 25))
-                    .stroke(Stroke::new(1.5, Color32::from_rgb(62, 86, 120)))
+                    .stroke(Stroke::new(1.5_f32, Color32::from_rgb(62, 86, 120)))
                     .inner_margin(10.0),
             )
             .show(ctx, |ui| {
