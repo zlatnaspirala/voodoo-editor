@@ -22,6 +22,8 @@ adb logcat -b all -v threadtime > voodoo-android-crash.txt
 adb shell am start -n com.voodoo.rust.editor/.MainActivity
 adb logcat -d -v time | findstr /i "FATAL EXCEPTION AndroidRuntime AppCompat MainActivity"
 
+adb shell am start -n com.voodoo.rust.editor/.MainActivity
+adb logcat --pid=$(adb shell pidof -s com.voodoo.rust.editor)
 
 adb logcat -c
 adb shell am force-stop com.voodoo.rust.editor
