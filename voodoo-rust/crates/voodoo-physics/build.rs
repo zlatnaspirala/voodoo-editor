@@ -120,6 +120,12 @@ fn main() {
     }
 
     let mut build = cc::Build::new();
+
+    let profile = std::env::var("PROFILE").unwrap_or_default();
+    if profile == "release" {
+        build.define("NDEBUG", None);
+    }
+
     build
         .cpp(true)
         .std("c++17")

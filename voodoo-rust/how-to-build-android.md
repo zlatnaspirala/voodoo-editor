@@ -17,4 +17,15 @@ cmake --build Build/Voodoo/Android/arm64-v8a --config Release --target Jolt
 To log crash on device : 
 ```bash
 adb logcat -b all -v threadtime > voodoo-android-crash.txt
+
+
+adb shell am start -n com.voodoo.rust.editor/.MainActivity
+adb logcat -d -v time | findstr /i "FATAL EXCEPTION AndroidRuntime AppCompat MainActivity"
+
+
+adb logcat -c
+adb shell am force-stop com.voodoo.rust.editor
+adb shell monkey -p com.voodoo.rust.editor 1
+adb logcat -d -v threadtime > android-crash.txt
+
 ```

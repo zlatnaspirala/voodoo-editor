@@ -899,6 +899,23 @@ fn resolve_android_cmake_ninja(sdk_root: Option<&Path>) -> Result<(PathBuf, Path
     )
 }
 
+fn apply_android_build_env(
+    command: &mut Command,
+    ndk_root: &Path,
+    sdk_root: Option<&Path>,
+) {
+    command
+        .env("ANDROID_NDK_HOME", ndk_root)
+        .env("ANDROID_NDK_ROOT", ndk_root)
+        .env("NDK_HOME", ndk_root);
+
+    if let Some(sdk) = sdk_root {
+        command
+            .env("ANDROID_HOME", sdk)
+            .env("ANDROID_SDK_ROOT", sdk);
+    }
+}
+
 fn build_android_jolt(
     jolt_root: &Path,
     ndk_root: &Path,
@@ -919,6 +936,7 @@ fn build_android_jolt(
     }
 
     let mut configure = Command::new(&cmake);
+    apply_android_build_env(&mut configure, ndk_root, sdk_root);
     configure
         .current_dir(jolt_root)
         .arg("-S")
@@ -931,6 +949,7 @@ fn build_android_jolt(
         configure.arg(format!("-DCMAKE_MAKE_PROGRAM={}", ninja.display()));
     }
     configure
+        .arg("-DCROSS_PLATFORM_DETERMINISTIC=ON")
         .arg(format!("-DCMAKE_TOOLCHAIN_FILE={}", toolchain.display()))
         .arg("-DANDROID_PLATFORM=android-26")
         .arg(format!("-DANDROID_ABI={abi}"))
@@ -946,6 +965,7 @@ fn build_android_jolt(
     }
 
     let mut build = Command::new(&cmake);
+    apply_android_build_env(&mut build, ndk_root, sdk_root);
     build
         .current_dir(jolt_root)
         .arg("--build")
