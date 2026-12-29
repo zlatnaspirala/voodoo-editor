@@ -1,6 +1,6 @@
 //! Standalone native game runtime; independent from voodoo-editor and egui.
 #![cfg_attr(target_os="windows",windows_subsystem="windows")]
-use std::{collections::{BTreeSet,HashMap,HashSet},io::Write,sync::{Arc,Mutex},time::{Instant,SystemTime,UNIX_EPOCH}};
+use std::{collections::{BTreeSet,HashMap,HashSet},io::Write,sync::{Arc,Mutex,OnceLock},time::{Instant,SystemTime,UNIX_EPOCH}};
 use glam::{EulerRot,Mat4,Quat,Vec3};
 use voodoo_core::{EntityId,ProjectionMode,Scene,Transform};
 use voodoo_runtime::physics::{BodyDesc,BodyShape,CollisionEvent,MotionType,PhysicsWorld};
@@ -19,7 +19,8 @@ use voodoo_runtime::softbody::SoftBodyRuntimeSystem;
 use voodoo_runtime::FluidRuntimeSystem;
 use voodoo_runtime::project::{SavedCinematicPath,SavedGeometryRef,SavedMaterial,SavedMeshGeometry,SavedPrimitiveKind,SavedProjectFile};
 use winit::{application::ApplicationHandler,dpi::{LogicalSize,PhysicalPosition},event::{ElementState,MouseButton,MouseScrollDelta,WindowEvent},event_loop::{ActiveEventLoop,ControlFlow,EventLoop},keyboard::{KeyCode,PhysicalKey},window::{Fullscreen,Window,WindowId}};
-    fn runtime_root()->std::path::PathBuf{std::env::current_exe().ok().and_then(|p|p.parent().map(std::path::Path::to_path_buf)).unwrap_or_else(||std::env::current_dir().unwrap_or_default())}
+    static RUNTIME_ROOT: OnceLock<std::path::PathBuf> = OnceLock::new();
+    fn runtime_root()->std::path::PathBuf{RUNTIME_ROOT.get().cloned().unwrap_or_else(||std::env::current_exe().ok().and_then(|p|p.parent().map(std::path::Path::to_path_buf)).unwrap_or_else(||std::env::current_dir().unwrap_or_default()))}
 
     struct RuntimeFileLogger {
         file: Mutex<Option<std::fs::File>>,
@@ -1458,4 +1459,28 @@ impl ApplicationHandler for RuntimeApp{
  WindowEvent::RedrawRequested=>if let Some(s)=self.state.as_mut(){let n=Instant::now();let dt=n.duration_since(self.last).as_secs_f32().clamp(0.001,0.1);self.last=n;frame(s,dt)},_=>{}}}
  fn about_to_wait(&mut self,_:&ActiveEventLoop){if let Some(w)=self.window.as_ref(){w.request_redraw()}}
 }
+#[cfg(not(target_os = "android"))]
 fn main(){init_runtime_logging();let e=EventLoop::new().expect("create event loop");e.set_control_flow(ControlFlow::Poll);e.run_app(&mut RuntimeApp::default()).expect("run runtime")}
+
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub fn android_main(app: android_activity::AndroidApp) {
+    use winit::platform::android::EventLoopBuilderExtAndroid;
+
+    android_logger::init_once(
+        android_logger::Config::default().with_max_level(log::LevelFilter::Info),
+    );
+    let data_root = app
+        .internal_data_path()
+        .expect("Android app internal data directory is unavailable")
+        .join("voodoo-runtime");
+    let _ = RUNTIME_ROOT.set(data_root);
+    log::info!("[Runtime] Starting standalone Android Runtime");
+    let event_loop = EventLoop::builder()
+        .with_android_app(app)
+        .build()
+        .expect("build Android Runtime event loop");
+    event_loop
+        .run_app(&mut RuntimeApp::default())
+        .expect("run Android Runtime");
+}
