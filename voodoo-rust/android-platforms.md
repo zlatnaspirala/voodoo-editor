@@ -12,7 +12,7 @@ The current Android application is the experimental **Voodoo Editor** build. Kee
 - Some runtime behavior is still missing or needs investigation.
 - This is an experimental milestone, not a production-ready Android Editor release.
 
-The Editor Android launcher currently loads the `voodoo_editor` native library. Preserve that identity and build path while the separate Runtime target is developed.
+The Editor Android launcher loads the `voodoo_editor` native library. Preserve that identity and build path while the separate Runtime target is developed.
 
 ## Android Runtime — separate application
 
@@ -29,12 +29,13 @@ Keep the runtime engine crates shared. Platform launchers and packaging are targ
 
 ### Android Runtime implementation status — 2026-12-29
 
-The first separate Runtime launcher slice is now committed on `dev`.
+The first separate Runtime launcher slice is committed on `dev`. The native Runtime library build passed locally, but the Editor Android build exposed an entry-point collision; the launcher is now feature-gated to keep the two apps independent.
 
 ### Implemented
 
 - `voodoo-runtime` can be built as an Android shared library (`cdylib`) as well as an ordinary Rust library.
-- The Runtime library exports its own `android_main` and creates a winit Android GameActivity event loop.
+- The standalone Runtime exports `android_main` only when the opt-in `android-standalone` feature is enabled.
+- The Editor links `voodoo-runtime` without that feature and retains its own `android_main` entry point.
 - Android Runtime uses `android-activity` / `android_logger`; the desktop `main` remains the entry point for Windows/Linux/macOS.
 - The native Runtime resolves its Android data root from Android app-private storage rather than relying on the desktop executable directory.
 - A separate Gradle application exists under `packages/android-runtime/`, with application ID `com.voodoo.rust.runtime` and native library name `voodoo_runtime`.
@@ -43,11 +44,13 @@ The first separate Runtime launcher slice is now committed on `dev`.
 
 ### Build and package
 
-From the `voodoo-rust` workspace root, build the native Android library:
+From the `voodoo-rust` workspace root, build the standalone Android Runtime native library with its launcher feature enabled:
 
 ```powershell
-cargo ndk -t arm64-v8a -o ./packages/android-runtime/jniLibs build -p voodoo-runtime --lib --release
+cargo ndk -t arm64-v8a -o ./packages/android-runtime/jniLibs build -p voodoo-runtime --lib --release --features android-standalone
 ```
+
+Do not enable `android-standalone` when building the Editor. The Editor build must continue to link its own Android launcher without a second exported `android_main` symbol.
 
 Place the exported Runtime content under:
 
@@ -67,9 +70,9 @@ See `packages/android-runtime/README.md` for the complete packaging notes.
 
 ### Not yet verified / remaining work
 
-- The native Android Runtime library and APK have **not yet been built or run on a device** from this change.
-- The checked-in asset folder contains only a staging README; an exported project and every referenced asset must be copied into it before the game scene can load.
-- Verify the exact Android Rust toolchain build, Gradle packaging, install/launch, project loading, rendering, and logs on a physical device.
+- The standalone native Android Runtime library build has passed; Gradle packaging and device launch have not yet been verified.
+- The checked-in asset folder contains only a staging README; an exported project and every referenced asset must be copied here before the game scene can load.
+- Verify Gradle packaging, install/launch, project loading, rendering, and logs on a physical device.
 - Validate touch/gameplay input. The native Runtime currently handles desktop keyboard/mouse events; Android touch controls need an explicit pass.
 - Validate physics backend behavior on Android. This initial path does not enable the optional C++ Jolt backend.
 - Identify the actual graphics backend (Vulkan vs GLES) on device before performance work.
