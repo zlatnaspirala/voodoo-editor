@@ -1136,15 +1136,21 @@ fn build_android_runtime_apk(
     }
 
     let wrapper = if cfg!(windows) { "gradlew.bat" } else { "gradlew" };
-    let wrapper_path = gradle_root.join(wrapper);
+    // Reuse the Editor Android project's checked-in Gradle wrapper when the
+    // standalone Runtime project does not carry its own wrapper distribution.
+    let wrapper_path = if gradle_root.join(wrapper).is_file() {
+        gradle_root.join(wrapper)
+    } else {
+        workspace.join("packages").join("android").join(wrapper)
+    };
     let mut gradle = if wrapper_path.is_file() {
         if cfg!(windows) {
             let mut command = Command::new("cmd");
-            command.args(["/C", wrapper, ":app:assembleDebug"]);
+            command.arg("/C").arg(&wrapper_path).arg("-p").arg(&gradle_root).arg(":app:assembleDebug");
             command
         } else {
-            let mut command = Command::new("./gradlew");
-            command.arg(":app:assembleDebug");
+            let mut command = Command::new(&wrapper_path);
+            command.arg("-p").arg(&gradle_root).arg(":app:assembleDebug");
             command
         }
     } else if cfg!(windows) {
