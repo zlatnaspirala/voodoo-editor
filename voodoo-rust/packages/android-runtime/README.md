@@ -50,7 +50,7 @@ APK output:
 voodoo-rust/packages/android-runtime/app/build/outputs/apk/debug/app-debug.apk
 ```
 
-The Runtime application ID is `com.voodoo.rust.runtime`; the Editor remains `com.voodoo.rust.editor`. Both can be installed side by side.
+The Runtime application ID is `com.voodoo.rust.runtime`.
 
 ## Current scope
 
