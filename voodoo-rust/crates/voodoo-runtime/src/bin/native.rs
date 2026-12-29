@@ -21,6 +21,12 @@ use voodoo_runtime::project::{SavedCinematicPath,SavedGeometryRef,SavedMaterial,
 use winit::{application::ApplicationHandler,dpi::{LogicalSize,PhysicalPosition},event::{ElementState,MouseButton,MouseScrollDelta,WindowEvent},event_loop::{ActiveEventLoop,EventLoop},keyboard::{KeyCode,PhysicalKey},window::{Fullscreen,Window,WindowId}};
     static RUNTIME_ROOT: OnceLock<std::path::PathBuf> = OnceLock::new();
     fn runtime_root()->std::path::PathBuf{RUNTIME_ROOT.get().cloned().unwrap_or_else(||std::env::current_exe().ok().and_then(|p|p.parent().map(std::path::Path::to_path_buf)).unwrap_or_else(||std::env::current_dir().unwrap_or_default()))}
+    fn runtime_project_fingerprint(bytes: &[u8]) -> String {
+        let hash = bytes.iter().fold(0xcbf29ce484222325u64, |hash, byte| {
+            (hash ^ u64::from(*byte)).wrapping_mul(0x100000001b3)
+        });
+        format!("{hash:016x}")
+    }
 
     struct RuntimeFileLogger {
         file: Mutex<Option<std::fs::File>>,
@@ -336,9 +342,18 @@ use winit::{application::ApplicationHandler,dpi::{LogicalSize,PhysicalPosition},
         rhi: &mut dyn RhiDevice,
         renderer: &mut VoodooRenderer,
     ) -> Result<(Scene, u8, CompiledProgram, HashMap<EntityId, CompiledProgram>, PhysicsWorld, SoftBodyRuntimeSystem, OrbitCameraController, Vec<RuntimeAnimation>, Vec<SavedCinematicPath>, Vec<(u32, u32, f32)>, FluidRuntimeSystem), String> {
-        let json = std::fs::read_to_string(runtime_root().join("projects").join("voodoo-runtime-project.json"))
-            .map_err(|error| format!("Could not read packaged project projects/voodoo-runtime-project.json: {error}"))?;
+        let project_path = runtime_root().join("projects").join("voodoo-runtime-project.json");
+        let json = std::fs::read_to_string(&project_path)
+            .map_err(|error| format!("Could not read packaged project {}: {error}", project_path.display()))?;
         let doc = SavedProjectFile::from_json(&json)?;
+        log::info!(
+            "[RuntimeProject] source={} project='{}' entities={} bytes={} fnv1a64={}",
+            project_path.display(),
+            doc.project_name,
+            doc.entities.len(),
+            json.len(),
+            runtime_project_fingerprint(json.as_bytes())
+        );
         let cinematic_paths = doc.cinematic_paths.clone();
         let script = compile_visual_script_with_variables(&doc.script_graph, &doc.script_variables)
             .map_err(|error| format!("Could not compile project visual script: {error}"))?;
@@ -1474,8 +1489,8 @@ pub fn android_main(app: android_activity::AndroidApp) {
         .internal_data_path()
         .expect("Android app internal data directory is unavailable")
         .join("voodoo-runtime");
-    let _ = RUNTIME_ROOT.set(data_root);
-    log::info!("[Runtime] Starting standalone Android Runtime");
+    let _ = RUNTIME_ROOT.set(data_root.clone());
+    log::info!("[Runtime] Starting standalone Android Runtime; content_root={}", data_root.display());
     let event_loop = EventLoop::builder()
         .with_android_app(app)
         .build()
