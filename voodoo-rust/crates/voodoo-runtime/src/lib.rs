@@ -16,6 +16,7 @@ pub mod orbit_camera;
 pub mod project;
 pub mod scripts;
 pub mod softbody;
+pub mod touch_input;
 pub mod video;
 #[cfg(feature = "fluid-simulation")]
 pub mod fluid_runtime;

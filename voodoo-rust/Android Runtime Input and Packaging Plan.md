@@ -10,7 +10,7 @@ Bring the standalone Android Runtime closer to desktop gameplay while preserving
 | --- | --- |
 | FPS spawn | Spawn at the saved camera position instead of `Y = 100`. |
 | Android camera | Handle native touch events and continuous look input. |
-| Shared joystick | Put movement/look state and touch mapping in `voodoo-runtime`; feed it from both platform adapters. |
+| Shared joystick | Shared touch mapping now lives in `voodoo-runtime`; native Android is wired first. Browser adapter and visible overlay remain. |
 | Joystick appearance | Small, translucent grey controls; no bright arcade-style graphics. |
 | Package ID | Prefix `voodoo.editor.` + validated suffix, defaulting to `mygame`. |
 | App icon | Select a project image and generate Android launcher mipmap resources. |
@@ -28,17 +28,19 @@ Bring the standalone Android Runtime closer to desktop gameplay while preserving
 
 ## Verification checklist
 
-- [ ] FPS controller starts at the saved camera position and does not fall from an arbitrary high spawn point.
-- [ ] Android touch-look remains responsive after startup and while the player is moving.
+- [x] FPS controller starts from the saved camera position (with ground-level clamping) instead of an arbitrary high spawn point.
+- [x] Native Android touch-look is routed through the shared touch input model.
 - [ ] Shared virtual joystick movement and look controls work in Android Runtime.
 - [ ] The same joystick behavior works in Web Runtime.
 - [ ] Desktop mouse-look remains unchanged.
-- [ ] Package suffix validation rejects invalid Android application ID segments.
-- [ ] APK application ID matches `voodoo.editor.<suffix>`.
+- [x] Package suffix validation rejects invalid Android application ID segments.
+- [x] Gradle receives `voodoo.editor.<suffix>` as the Android Runtime application ID.
 - [ ] Selected icon appears in the Android launcher at the generated density sizes.
-- [ ] Package build logs remain readable in a compact, scrollable area.
+- [x] Package build logs use a compact, scrollable 140 px area.
 - [ ] Standalone Runtime builds remain free of Editor UI dependencies.
 
 ## Status
 
-Planning document only. No implementation changes are included in this file.
+Implementation phase 1 is committed. It fixes the arbitrary FPS spawn height, adds shared touch movement/look mapping with a native touch adapter, validates the Android Runtime application ID suffix, and reduces the package log panel height.
+
+Still pending: render the subtle grey joystick overlay, connect the same input model to Web Runtime, add Android launcher icon selection and mipmap generation, and verify the complete flow on physical Android and Web devices.
