@@ -1322,7 +1322,21 @@ use winit::{application::ApplicationHandler,dpi::{LogicalSize,PhysicalPosition},
 
 
 struct RuntimeState{rhi:WgpuRhiDevice,renderer:VoodooRenderer,scene:Scene,fluid_runtime:FluidRuntimeSystem,net:NetworkSession,net_entities_scratch:Vec<EntityId>,remote_motion_types:HashMap<EntityId,MotionType>,soft_bodies:SoftBodyRuntimeSystem,animations:Vec<RuntimeAnimation>,cinematic_paths:Vec<SavedCinematicPath>,cinematic_playback:RuntimeCinematicPlayback,orbit:OrbitCameraController,physics:PhysicsWorld,physics_collisions:Vec<CollisionEvent>,script:CompiledProgram,vm:ScriptVm,started:bool,vm_running:bool,entity_sub_scripts:HashMap<EntityId,CompiledProgram>,entity_sub_script_vms:HashMap<EntityId,ScriptVm>,sub_scripts_dispatched_loaded:HashSet<EntityId>,active_sub_script_ids:Vec<EntityId>,collision_entities_scratch:Vec<EntityId>,width:u32,height:u32,yaw:f32,pitch:f32,cursor:Option<PhysicalPosition<f64>>,drag:bool,keys:[bool;8],mode:u8,character_controller:bool,feet:Vec3,velocity:Vec3,grounded:bool,bob:f32,touch_controls:voodoo_runtime::touch_input::RuntimeTouchControls}
-fn key_i(k:KeyCode)->Option<usize>{match k{KeyCode::KeyW|KeyCode::ArrowUp=>Some(0),KeyCode::KeyS|KeyCode::ArrowDown=>Some(1),KeyCode::KeyA|KeyCode::ArrowLeft=>Some(2),KeyCode::KeyD|KeyCode::ArrowRight=>Some(3),KeyCode::KeyQ=>Some(4),KeyCode::KeyE=>Some(5),KeyCode::ShiftLeft|KeyCode::ShiftRight=>Some(6),KeyCode::Space=>Some(7),_=>None}}
+// Android TV remotes deliver their D-pad as ordinary arrow key events.
+ // Keep those keys on the same movement path as WASD so gameplay has one input
+ // abstraction across desktop keyboards, TV remotes and supported controllers.
+ // D-pad center / Enter is the primary action (jump in the current FPS controller).
+fn key_i(k:KeyCode)->Option<usize>{match k{
+ KeyCode::KeyW|KeyCode::ArrowUp=>Some(0),
+ KeyCode::KeyS|KeyCode::ArrowDown=>Some(1),
+ KeyCode::KeyA|KeyCode::ArrowLeft=>Some(2),
+ KeyCode::KeyD|KeyCode::ArrowRight=>Some(3),
+ KeyCode::KeyQ=>Some(4),
+ KeyCode::KeyE=>Some(5),
+ KeyCode::ShiftLeft|KeyCode::ShiftRight=>Some(6),
+ KeyCode::Space|KeyCode::Enter|KeyCode::NumpadEnter=>Some(7),
+ _=>None
+}}
 fn look(s:&mut RuntimeState,x:f32,y:f32){if s.mode==0{if s.drag{s.orbit.rotate(x,y);s.scene.camera.position=s.orbit.position();s.scene.camera.forward=s.orbit.forward()}return}if s.mode!=1&&!s.drag{return}s.yaw-=x*0.005;s.pitch=(s.pitch-y*0.005).clamp(-1.52,1.52);s.scene.camera.forward=Vec3::new(s.pitch.cos()*s.yaw.sin(),s.pitch.sin(),s.pitch.cos()*s.yaw.cos()).normalize_or_zero()}
 fn frame(s:&mut RuntimeState,dt:f32){
  let(w,h)=s.rhi.surface_size();if w==0||h==0{return}if w!=s.width||h!=s.height{s.width=w;s.height=h;s.renderer.resize(&mut s.rhi,w,h)}
@@ -1470,7 +1484,15 @@ let feet=if mode==1{let mut p=scene.camera.position-Vec3::Y*1.72;p.y=p.y.max(0.0
  WindowEvent::CloseRequested=>el.exit(),
  WindowEvent::Resized(z)=>if let Some(s)=self.state.as_mut(){if z.width>0&&z.height>0{s.rhi.resize_surface(z.width,z.height);s.renderer.resize(&mut s.rhi,z.width,z.height);s.width=z.width;s.height=z.height}},
  WindowEvent::Focused(false)=>if let Some(s)=self.state.as_mut(){s.keys=[false;8];s.drag=false;s.cursor=None;s.touch_controls.reset()},
- WindowEvent::KeyboardInput{event,..}=>if let PhysicalKey::Code(k)=event.physical_key{if let(Some(s),Some(i))=(self.state.as_mut(),key_i(k)){s.keys[i]=event.state==ElementState::Pressed}},
+ WindowEvent::KeyboardInput{event,..}=>if let PhysicalKey::Code(k)=event.physical_key{
+  // Android's Back key remains a system navigation action; do not reinterpret it
+  // as movement or a gameplay button. Log TV navigation keys to aid device testing.
+  #[cfg(target_os="android")]
+  if matches!(k,KeyCode::Escape|KeyCode::Backspace|KeyCode::ArrowUp|KeyCode::ArrowDown|KeyCode::ArrowLeft|KeyCode::ArrowRight|KeyCode::Enter|KeyCode::NumpadEnter) {
+   log::info!("[RuntimeInput] Android key={k:?} state={:?}",event.state);
+  }
+  if let(Some(s),Some(i))=(self.state.as_mut(),key_i(k)){s.keys[i]=event.state==ElementState::Pressed}
+ },
  WindowEvent::CursorMoved{position,..}=>if let Some(s)=self.state.as_mut(){if let Some(p)=s.cursor{look(s,(position.x-p.x)as f32,(position.y-p.y)as f32)}s.cursor=Some(position)},
  WindowEvent::Touch(touch)=>if let Some(s)=self.state.as_mut(){let position=[touch.location.x as f32,touch.location.y as f32];match touch.phase{TouchPhase::Started=>s.touch_controls.begin(touch.id,position,s.width as f32),TouchPhase::Moved=>{let delta=s.touch_controls.moved(touch.id,position);if delta!=[0.0,0.0]{look(s,delta[0],delta[1]);}},TouchPhase::Ended|TouchPhase::Cancelled=>s.touch_controls.end(touch.id)}},
  WindowEvent::MouseInput{state,button,..}=>if let Some(s)=self.state.as_mut(){if matches!(button,MouseButton::Left|MouseButton::Right){s.drag=state==ElementState::Pressed}},
