@@ -1511,7 +1511,7 @@ fn run_platform_package_build(
                 Ok(path) => path,
                 Err(e) => return format!("Android NDK validation failed: {e}"),
             };
-            if !options.android_arm64 && !options.android_armv7 && !options.android_x86_64 {
+            if !options.android_arm64 && !options.android_armv7 {
                 return "Select at least one Android ABI".into();
             }
             let sdk = if !config.android_sdk_path.trim().is_empty() {
@@ -1533,9 +1533,6 @@ fn run_platform_package_build(
                 }
                 if options.android_armv7 {
                     required_abis.push("armeabi-v7a");
-                }
-                if target == PackageTarget::AndroidTv && options.android_x86_64 {
-                    required_abis.push("x86_64");
                 }
                 for abi in required_abis {
                     match build_android_jolt(&jolt_root, &ndk, sdk.as_deref(), abi) {
@@ -1574,9 +1571,6 @@ fn run_platform_package_build(
             if options.android_armv7 {
                 args.extend(["-t".into(), "armeabi-v7a".into()]);
             }
-            if target == PackageTarget::AndroidTv && options.android_x86_64 {
-                args.extend(["-t".into(), "x86_64".into()]);
-            }
             args.extend([
                 "-o".into(),
                 output_dir.join("jniLibs").to_string_lossy().into_owned(),
@@ -1592,15 +1586,6 @@ fn run_platform_package_build(
             ndk_command.args(args);
             if let Err(e) = run_package_command(&mut ndk_command, "Android native library build (cargo-ndk)") {
                 return e;
-            }
-
-            // Android TV still exposes the native-library stage while its
-            // Leanback-specific launcher is developed separately.
-            if target == PackageTarget::AndroidTv && !options.android_signing {
-                return format!(
-                    "Android TV native libraries built in {}.",
-                    output_dir.join("jniLibs").display()
-                );
             }
 
             let gradle_root = PathBuf::from(config.android_gradle_project.trim());
