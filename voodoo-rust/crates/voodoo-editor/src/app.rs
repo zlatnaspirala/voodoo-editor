@@ -1146,17 +1146,25 @@ fn runtime_project_fingerprint(bytes: &[u8]) -> String {
 }
 
 fn build_android_runtime_apk(
+    target: PackageTarget,
     workspace: &Path,
     output_dir: &Path,
     options: &PackageBuildOptions,
     config: &PackageConfig,
 ) -> String {
+    let is_android_tv = target == PackageTarget::AndroidTv;
+    let platform_label = if is_android_tv { "Android TV Runtime" } else { "Android Runtime" };
     let Some(project_json) = options.android_runtime_project_json.as_deref() else {
-        return "Android Runtime packaging requires an open project snapshot.".into();
+        return format!("{platform_label} packaging requires an open project snapshot.");
     };
-    let application_id = match config.validate_android_runtime_application_id() {
-        Ok(value) => value,
-        Err(error) => return format!("Android application ID validation failed: {error}"),
+    let application_id = if is_android_tv {
+        // TV has a stable, independent app identity; it must never overwrite the mobile Runtime.
+        "com.voodoo.rust.androidtv".to_owned()
+    } else {
+        match config.validate_android_runtime_application_id() {
+            Ok(value) => value,
+            Err(error) => return format!("Android application ID validation failed: {error}"),
+        }
     };
     let ndk = match config.validate_ndk() {
         Ok(path) => path,
@@ -1166,14 +1174,22 @@ fn build_android_runtime_apk(
         Ok(path) => path,
         Err(error) => return format!("Android SDK validation failed: {error}"),
     };
-    let gradle_root = workspace.join("packages").join("android-runtime");
+    let gradle_root = workspace.join("packages").join(if is_android_tv {
+        "android-tv-runtime"
+    } else {
+        "android-runtime"
+    });
     if !gradle_root.join("settings.gradle.kts").is_file()
         || !gradle_root.join("app").join("build.gradle.kts").is_file()
     {
-        return format!("Standalone Android Runtime Gradle project is incomplete: {}", gradle_root.display());
+        return format!("{platform_label} Gradle project is incomplete: {}", gradle_root.display());
     }
-    if let Err(error) = ensure_android_runtime_appcompat_theme(&gradle_root) {
-        return format!("Could not configure Android Runtime AppCompat theme: {error}");
+    // The TV project owns its theme and manifest. Keep the mobile recovery helper
+    // scoped to the existing Android Runtime project so its working package is untouched.
+    if !is_android_tv {
+        if let Err(error) = ensure_android_runtime_appcompat_theme(&gradle_root) {
+            return format!("Could not configure Android Runtime AppCompat theme: {error}");
+        }
     }
 
     let staged_root = gradle_root.join("app/src/main/assets/voodoo-runtime");
@@ -1259,7 +1275,11 @@ fn build_android_runtime_apk(
         None
     };
 
-    let target_dir = workspace.join("target").join("android-runtime");
+    let target_dir = workspace.join("target").join(if is_android_tv {
+        "android-tv-runtime"
+    } else {
+        "android-runtime"
+    });
     let mut cargo_ndk = Command::new("cargo");
     cargo_ndk.current_dir(workspace)
         .env("CARGO_TARGET_DIR", &target_dir)
@@ -1327,11 +1347,16 @@ fn build_android_runtime_apk(
     if !apk.is_file() {
         return format!("Gradle completed, but Android Runtime APK was not found: {}", apk.display());
     }
-    let destination = output_dir.join("voodoo-runtime-debug.apk");
+    let apk_name = if is_android_tv {
+        "voodoo-android-tv-debug.apk"
+    } else {
+        "voodoo-runtime-debug.apk"
+    };
+    let destination = output_dir.join(apk_name);
     if let Err(error) = std::fs::copy(&apk, &destination) {
-        return format!("Could not copy Android Runtime APK to {}: {error}", destination.display());
+        return format!("Could not copy {platform_label} APK to {}: {error}", destination.display());
     }
-    format!("Android Runtime APK ready: {}\nProject '{}' ({} entities, FNV-1a {}) and {} assets packaged. Package id: {application_id}.", destination.display(), project_name, entity_count, project_hash, options.android_runtime_assets.len())
+    format!("{platform_label} APK ready: {}\nProject '{}' ({} entities, FNV-1a {}) and {} assets packaged. Package id: {application_id}.", destination.display(), project_name, entity_count, project_hash, options.android_runtime_assets.len())
 }
 
 fn run_platform_package_build(
@@ -1350,8 +1375,8 @@ fn run_platform_package_build(
     if let Err(e) = std::fs::create_dir_all(&output_dir) {
         return format!("Could not create output folder: {e}");
     }
-    if target == PackageTarget::AndroidRuntime {
-        return build_android_runtime_apk(&workspace, &output_dir, &options, &config);
+    if matches!(target, PackageTarget::AndroidRuntime | PackageTarget::AndroidTv) {
+        return build_android_runtime_apk(target, &workspace, &output_dir, &options, &config);
     }
     if matches!(
         target,
@@ -1480,8 +1505,8 @@ fn run_platform_package_build(
             }
             format!("Windows build completed: {}", destination.display())
         }
-        PackageTarget::AndroidRuntime => unreachable!("Android Runtime packaging is handled before the shared package builder"),
-        PackageTarget::Android | PackageTarget::AndroidTv => {
+        PackageTarget::AndroidRuntime | PackageTarget::AndroidTv => unreachable!("Standalone Android Runtime packaging is handled before the shared package builder"),
+        PackageTarget::Android => {
             let ndk = match config.validate_ndk() {
                 Ok(path) => path,
                 Err(e) => return format!("Android NDK validation failed: {e}"),
@@ -5001,15 +5026,15 @@ impl VoodooEditorApp {
         if self.package_build_running {
             return;
         }
-        let project_json = if matches!(target, PackageTarget::Web | PackageTarget::Windows | PackageTarget::AndroidRuntime) {
+        let project_json = if matches!(target, PackageTarget::Web | PackageTarget::Windows | PackageTarget::AndroidRuntime | PackageTarget::AndroidTv) {
             let doc = match self.capture_snapshot() { Ok(doc) => doc, Err(error) => { self.package_status = format!("Could not save project geometry assets: {error}"); return; } };
             match doc.to_json() { Ok(json)=>Some(json), Err(error)=>{self.package_status=format!("Could not serialize the open project for runtime packaging: {error}");return;} }
         } else { None };
         let options = PackageBuildOptions {
             web_project_json: if target == PackageTarget::Web { project_json.clone() } else { None },
             windows_project_json: if target == PackageTarget::Windows { project_json.clone() } else { None },
-            android_runtime_project_json: if target == PackageTarget::AndroidRuntime { project_json } else { None },
-            android_runtime_assets: if target == PackageTarget::AndroidRuntime {
+            android_runtime_project_json: if matches!(target, PackageTarget::AndroidRuntime | PackageTarget::AndroidTv) { project_json } else { None },
+            android_runtime_assets: if matches!(target, PackageTarget::AndroidRuntime | PackageTarget::AndroidTv) {
                 self.assets.entries.iter().filter_map(|entry| {
                     self.assets.read_bytes(&entry.rel_path).map(|bytes| (entry.rel_path.clone(), bytes.to_vec()))
                 }).collect()
@@ -5113,10 +5138,10 @@ impl VoodooEditorApp {
             return;
         }
         let config = self.package_config.clone();
-        let (output_dir, apk_file_name) = if target == PackageTarget::AndroidRuntime {
-            (self.package_android_runtime_output.clone(), "voodoo-runtime-debug.apk")
-        } else {
-            (self.package_android_output.clone(), "voodoo-debug.apk")
+        let (output_dir, apk_file_name) = match target {
+            PackageTarget::AndroidRuntime => (self.package_android_runtime_output.clone(), "voodoo-runtime-debug.apk"),
+            PackageTarget::AndroidTv => (self.package_android_tv_output.clone(), "voodoo-android-tv-debug.apk"),
+            _ => (self.package_android_output.clone(), "voodoo-debug.apk"),
         };
         let serial = self.adb_selected_device.clone();
         let (tx, rx) = mpsc::channel();
@@ -8033,7 +8058,7 @@ impl VoodooEditorApp {
                     PackageTarget::MacOS => "Build macOS Package",
                     PackageTarget::Android => "Build Android Editor Package (EXPERIMENTAL)",
                     PackageTarget::AndroidRuntime => "Build Android Runtime APK",
-                    PackageTarget::AndroidTv => "Build Android TV Package",
+                    PackageTarget::AndroidTv => "Build Android TV Runtime APK",
                     PackageTarget::Web => "Build Web Package",
                     PackageTarget::WebEditor => "Build WebEditor Package (EXPERIMENTAL)",
                     PackageTarget::SteamDeck => "Build Steam Deck Package",
@@ -8182,7 +8207,7 @@ impl VoodooEditorApp {
                             }
                             PackageTarget::Android | PackageTarget::AndroidRuntime | PackageTarget::AndroidTv => {
                                 ui.label(match target {
-                                    PackageTarget::AndroidTv => "Android TV native libraries · cargo-ndk",
+                                    PackageTarget::AndroidTv => "Standalone Android TV Runtime APK · Leanback + cargo-ndk + Gradle",
                                     PackageTarget::AndroidRuntime => "Standalone game APK · Runtime cdylib + Gradle",
                                     _ => "Android Editor APK · cargo-ndk + Gradle",
                                 });
@@ -8201,14 +8226,13 @@ impl VoodooEditorApp {
                                         Ok(application_id) => ui.colored_label(egui::Color32::LIGHT_GREEN, format!("Application ID: {application_id}")),
                                         Err(error) => ui.colored_label(egui::Color32::YELLOW, error),
                                     };
+                                } else if target == PackageTarget::AndroidTv {
+                                    ui.label("ABI: arm64-v8a (initial TV target)");
+                                    ui.small("The TV wrapper uses the standalone Runtime library, not the Editor library.");
                                 } else {
                                     ui.horizontal(|ui| {
                                         ui.checkbox(&mut self.package_android_arm64, "arm64-v8a");
-                                        if target == PackageTarget::AndroidTv {
-                                            ui.checkbox(&mut self.package_android_x86_64, "x86_64");
-                                        } else {
-                                            ui.checkbox(&mut self.package_android_armv7, "armeabi-v7a");
-                                        }
+                                        ui.checkbox(&mut self.package_android_armv7, "armeabi-v7a");
                                     });
                                 }
                                 ui.checkbox(&mut self.package_use_jolt, "Compile with Jolt Physics (jolt-cpp)");
@@ -8250,7 +8274,8 @@ impl VoodooEditorApp {
                                     });
                                     ui.small("Builds app:bundleRelease and signs the resulting .aab for Google Play.");
                                 } else if target == PackageTarget::AndroidTv {
-                                    ui.small("Builds Android TV native libraries only; the TV launcher package is a separate step.");
+                                    ui.colored_label(egui::Color32::LIGHT_GREEN, "Uses the standalone Runtime with a dedicated Leanback launcher.");
+                                    ui.small("Builds an independent Android TV APK from the open project. No Editor UI is included.");
                                 } else if target == PackageTarget::AndroidRuntime {
                                     ui.small("Builds a separate debug game APK from the currently open project. No Editor package or Editor UI is included.");
                                 } else {
@@ -8328,10 +8353,10 @@ impl VoodooEditorApp {
                                     );
                                 });
                         }
-                        let (android_apk_output, android_apk_name) = if target == PackageTarget::AndroidRuntime {
-                            (&self.package_android_runtime_output, "voodoo-runtime-debug.apk")
-                        } else {
-                            (&self.package_android_output, "voodoo-debug.apk")
+                        let (android_apk_output, android_apk_name) = match target {
+                            PackageTarget::AndroidRuntime => (&self.package_android_runtime_output, "voodoo-runtime-debug.apk"),
+                            PackageTarget::AndroidTv => (&self.package_android_tv_output, "voodoo-android-tv-debug.apk"),
+                            _ => (&self.package_android_output, "voodoo-debug.apk"),
                         };
                         let android_apk_path = {
                             let output_dir = PathBuf::from(android_apk_output.trim());
@@ -8342,7 +8367,7 @@ impl VoodooEditorApp {
                             };
                             output_dir.join(android_apk_name)
                         };
-                        if matches!(target, PackageTarget::Android | PackageTarget::AndroidRuntime) {
+                        if matches!(target, PackageTarget::Android | PackageTarget::AndroidRuntime | PackageTarget::AndroidTv) {
                             ui.separator();
                             ui.heading("USB Device Deployment");
                             ui.horizontal(|ui| {
