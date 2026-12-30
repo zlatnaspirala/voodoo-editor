@@ -94,6 +94,14 @@ See [`voodoo-rust/examples/README.md`](voodoo-rust/examples/README.md) for descr
 
 ## Building on Desktop (Linux, macOS, Windows)
 
+Because users/developers usually have some of needed software ti's good to use
+nice custom install deps:
+
+For windows host:
+```powershell
+scripts\\install_all.bat --all
+```
+
 General/Run voodoo editor:
 >
 >  cargo run -p voodoo-editor --release --features voodoo-physics/jolt-cpp

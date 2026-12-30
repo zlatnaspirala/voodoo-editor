@@ -38,7 +38,7 @@ gltf = { version = "1.4", features = ["utils", "names", "KHR_lights_punctual", "
 
 [profile.release]
 opt-level = 3
-lto = "thin"
+lto = false
 codegen-units = 1
 panic = "abort"
 
