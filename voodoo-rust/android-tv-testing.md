@@ -48,6 +48,50 @@ successful APK build or device test has been completed.
 - JDK 17+ and the Gradle wrapper distributed with `packages/android`.
 - Physical Android TV device or Android TV emulator for validation.
 
+## Android TV input architecture
+
+The first TV input pass deliberately reuses the standalone Runtime's existing
+keyboard/gameplay input state rather than introducing a second gameplay system.
+
+### Implemented remote mapping
+
+| Android TV remote input | Runtime action |
+| --- | --- |
+| D-pad Up | Forward (same as W) |
+| D-pad Down | Backward (same as S) |
+| D-pad Left | Strafe left (same as A) |
+| D-pad Right | Strafe right (same as D) |
+| D-pad Center / Select | Primary action (currently jump in FPS controller) |
+| Enter / Numpad Enter | Primary action |
+| Back | Left to Android system/activity navigation; not mapped to movement |
+
+The TV Java Activity traces common D-pad, Select, Back, A/B and media-play key
+events and forwards them unchanged to GameActivity. The Rust runtime logs received
+TV navigation keys. These traces are diagnostic only and do not consume input.
+
+This first pass is intentionally modest: D-pad gameplay and primary action are
+mapped, but there is not yet a dedicated focus-navigation layer for menus, a
+configurable remote profile, or analog gamepad-axis support. Controller events
+must be verified on hardware before claiming full gamepad support.
+
+### Physical TV input test
+
+- [ ] D-pad events appear in `adb logcat` under `VoodooAndroidTV`.
+- [ ] Rust runtime receives arrow key events under `RuntimeInput`.
+- [ ] D-pad movement works in an FPS project with the VM running.
+- [ ] D-pad Center / Select triggers the primary action.
+- [ ] Enter triggers the primary action when emitted by the remote.
+- [ ] Back follows expected Android system navigation and does not leave a stuck key.
+- [ ] Holding a D-pad direction produces stable movement and key release.
+- [ ] A/B and media keys are observed; behavior is documented per device.
+- [ ] USB/Bluetooth controller buttons and analog axes are tested separately.
+
+Useful filtered log command:
+
+```sh
+adb logcat -s VoodooAndroidTV:I RuntimeInput:I
+```
+
 ## Device test checklist
 
 ### Launcher and display
