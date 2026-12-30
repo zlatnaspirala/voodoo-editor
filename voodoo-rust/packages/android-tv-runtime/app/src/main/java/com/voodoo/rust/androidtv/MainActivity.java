@@ -2,6 +2,7 @@ package com.voodoo.rust.androidtv;
 
 import android.os.Bundle;
 import android.util.Log;
+import android.view.KeyEvent;
 
 import com.google.androidgamesdk.GameActivity;
 
@@ -23,6 +24,32 @@ public final class MainActivity extends GameActivity {
 
     static {
         System.loadLibrary("voodoo_runtime");
+    }
+
+    /**
+     * Keep TV remote events flowing to GameActivity's native input pipeline.
+     * This lightweight trace makes it possible to confirm which key codes a
+     * physical remote emits without consuming or remapping events in Java.
+     */
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        int keyCode = event.getKeyCode();
+        if (keyCode == KeyEvent.KEYCODE_DPAD_UP
+                || keyCode == KeyEvent.KEYCODE_DPAD_DOWN
+                || keyCode == KeyEvent.KEYCODE_DPAD_LEFT
+                || keyCode == KeyEvent.KEYCODE_DPAD_RIGHT
+                || keyCode == KeyEvent.KEYCODE_DPAD_CENTER
+                || keyCode == KeyEvent.KEYCODE_ENTER
+                || keyCode == KeyEvent.KEYCODE_BACK
+                || keyCode == KeyEvent.KEYCODE_BUTTON_A
+                || keyCode == KeyEvent.KEYCODE_BUTTON_B
+                || keyCode == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) {
+            Log.i(TAG, "TV input keyCode=" + keyCode
+                    + " action=" + event.getAction()
+                    + " source=" + event.getSource());
+        }
+        // GameActivity owns native input dispatch. Never consume these events here.
+        return super.dispatchKeyEvent(event);
     }
 
     @Override
