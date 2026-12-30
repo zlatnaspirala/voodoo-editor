@@ -1088,7 +1088,7 @@ impl VoodooRenderer {
                 continue;
             }
 
-            let world = scene.transforms.world(*entity).unwrap_or(Mat4::IDENTITY);
+            let world = scene.transforms.world(entity).unwrap_or(Mat4::IDENTITY);
             let camera: CameraState = camera_data.camera_state(world, width, height);
             let Some(target) = self.render_targets.snapshot(target_id) else { continue; };
             let Some(depth_view) = target.depth_view else { continue; };
