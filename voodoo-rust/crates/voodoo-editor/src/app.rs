@@ -8259,7 +8259,7 @@ impl VoodooEditorApp {
                                 } else if target == PackageTarget::AndroidTv {
                                     ui.add_enabled(false, egui::Checkbox::new(
                                         &mut self.package_android_signing,
-                                        "Google Play AAB (Android TV launcher not configured)",
+                                        "Google Play AAB (TV release signing not configured)",
                                     ));
                                 }
                                 if target == PackageTarget::Android && self.package_android_signing {
