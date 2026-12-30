@@ -1016,24 +1016,21 @@ impl VoodooRenderer {
         scene: &Scene,
         encoder: &mut dyn RhiCommandEncoder,
     ) {
-        let cameras: Vec<_> = scene.scene_cameras.iter()
-            .map(|(entity, camera)| (entity, camera.clone()))
-            .collect();
-        let live_targets: std::collections::HashSet<String> = cameras
-            .iter()
-            .map(|(_, camera)| camera.target.clone())
-            .filter(|target| !target.trim().is_empty())
-            .collect();
-        let stale_targets: Vec<String> = self.camera_targets_by_name.keys()
-            .filter(|target| !live_targets.contains(*target))
-            .cloned()
-            .collect();
+        // Camera targets are usually stable for the lifetime of a scene. Scan the
+        // small camera set directly instead of cloning every camera/target name and
+        // rebuilding temporary Vec/HashSet collections on every rendered frame.
         let mut materials_changed = false;
-        for target in stale_targets {
+        while let Some(target) = self.camera_targets_by_name.keys()
+            .find(|target| !scene.scene_cameras.values().any(|camera| camera.target == ***target))
+            .cloned()
+        {
             if let Some(id) = self.camera_targets_by_name.remove(&target) {
                 self.render_targets.remove(rhi, id);
             }
             self.camera_last_update.remove(&target);
+
+            // This path only runs when a camera target is actually removed, so the
+            // temporary material list is event-driven rather than a per-frame cost.
             let stale_materials: Vec<_> = self.camera_material_targets.iter()
                 .filter_map(|(material_id, assigned)| (assigned == &target).then_some(*material_id))
                 .collect();
@@ -1053,7 +1050,9 @@ impl VoodooRenderer {
 
         let color_format = rhi.caps().surface_format;
 
-        for (entity, camera_data) in cameras {
+        // Borrow scene cameras directly; cloning each camera also cloned its target
+        // String even though the renderer only needs to read the camera data.
+        for (entity, camera_data) in &scene.scene_cameras {
             if !camera_data.enabled
                 || !scene.entities.get(entity).is_some_and(|meta| meta.active)
                 || camera_data.target.trim().is_empty()
@@ -1089,7 +1088,7 @@ impl VoodooRenderer {
                 continue;
             }
 
-            let world = scene.transforms.world(entity).unwrap_or(Mat4::IDENTITY);
+            let world = scene.transforms.world(*entity).unwrap_or(Mat4::IDENTITY);
             let camera: CameraState = camera_data.camera_state(world, width, height);
             let Some(target) = self.render_targets.snapshot(target_id) else { continue; };
             let Some(depth_view) = target.depth_view else { continue; };
@@ -1112,7 +1111,7 @@ impl VoodooRenderer {
                 depth_view,
                 self.settings.exposure,
             );
-            self.camera_last_update.insert(camera_data.target, scene.time_sec);
+            self.camera_last_update.insert(camera_data.target.clone(), scene.time_sec);
         }
     }
 

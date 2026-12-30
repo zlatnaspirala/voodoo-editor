@@ -295,9 +295,11 @@ impl WgpuCommandEncoder {
 struct WgpuRenderPass<'a> {
     pass: wgpu::RenderPass<'a>,
     resources: SharedResources,
-    held_bind_groups: Vec<Arc<wgpu::BindGroup>>,
-    held_buffers: Vec<Arc<wgpu::Buffer>>,
-    held_pipelines: Vec<Arc<wgpu::RenderPipeline>>,
+    // Most render passes retain only a handful of resources. Inline storage avoids
+    // allocating three heap Vec buffers for every pass while preserving overflow support.
+    held_bind_groups: SmallVec<[Arc<wgpu::BindGroup>; 4]>,
+    held_buffers: SmallVec<[Arc<wgpu::Buffer>; 8]>,
+    held_pipelines: SmallVec<[Arc<wgpu::RenderPipeline>; 2]>,
 }
 
 impl<'a> RhiRenderPass for WgpuRenderPass<'a> {
@@ -407,8 +409,8 @@ impl<'a> RhiRenderPass for WgpuRenderPass<'a> {
 struct WgpuComputePass<'a> {
     pass: wgpu::ComputePass<'a>,
     resources: SharedResources,
-    held_bind_groups: Vec<Arc<wgpu::BindGroup>>,
-    held_pipelines: Vec<Arc<wgpu::ComputePipeline>>,
+    held_bind_groups: SmallVec<[Arc<wgpu::BindGroup>; 4]>,
+    held_pipelines: SmallVec<[Arc<wgpu::ComputePipeline>; 2]>,
 }
 
 impl<'a> RhiComputePass for WgpuComputePass<'a> {
@@ -445,7 +447,9 @@ impl RhiCommandEncoder for WgpuCommandEncoder {
         desc: &RenderPassDescriptor<'a>,
     ) -> Box<dyn RhiRenderPass + 'a> {
         let res = self.resources.read().unwrap();
-        let color_attachments: Vec<Option<wgpu::RenderPassColorAttachment<'a>>> = desc
+        // Render passes normally have only one or two color attachments. Keep this
+        // descriptor list inline to avoid a fresh heap allocation for every pass.
+        let color_attachments: SmallVec<[Option<wgpu::RenderPassColorAttachment<'a>>; 4]> = desc
             .color_attachments
             .iter()
             .map(|att| {
@@ -512,9 +516,9 @@ impl RhiCommandEncoder for WgpuCommandEncoder {
         Box::new(WgpuRenderPass {
             pass,
             resources: Arc::clone(&self.resources),
-            held_bind_groups: Vec::new(),
-            held_buffers: Vec::new(),
-            held_pipelines: Vec::new(),
+            held_bind_groups: SmallVec::new(),
+            held_buffers: SmallVec::new(),
+            held_pipelines: SmallVec::new(),
         })
     }
 
@@ -527,8 +531,8 @@ impl RhiCommandEncoder for WgpuCommandEncoder {
         Box::new(WgpuComputePass {
             pass,
             resources: Arc::clone(&self.resources),
-            held_bind_groups: Vec::new(),
-            held_pipelines: Vec::new(),
+            held_bind_groups: SmallVec::new(),
+            held_pipelines: SmallVec::new(),
         })
     }
 
