@@ -369,10 +369,10 @@ fn deploy_android_apk(
         &apk,
     )
     .unwrap_or_else(|| {
-        if apk_file_name == "voodoo-runtime-debug.apk" {
-            "com.voodoo.rust.runtime".to_owned()
-        } else {
-            "com.voodoo.rust.editor".to_owned()
+        match apk_file_name {
+            "voodoo-runtime-debug.apk" => "com.voodoo.rust.runtime".to_owned(),
+            "voodoo-android-tv-debug.apk" => "com.voodoo.rust.androidtv".to_owned(),
+            _ => "com.voodoo.rust.editor".to_owned(),
         }
     });
     let launch = Command::new(&adb)
@@ -8143,7 +8143,7 @@ impl VoodooEditorApp {
                             PackageTarget::SteamDeck => &mut self.package_steamdeck_output,
                             PackageTarget::RaspberryPi => &mut self.package_raspberry_pi_output,
                         };
-                        ui.label(if matches!(target, PackageTarget::Android | PackageTarget::AndroidRuntime) { "APK output folder (separate from Gradle project)" } else { "Output folder" });
+                        ui.label(if matches!(target, PackageTarget::Android | PackageTarget::AndroidRuntime | PackageTarget::AndroidTv) { "APK output folder (separate from Gradle project)" } else { "Output folder" });
                         ui.add(egui::TextEdit::singleline(output).desired_width(f32::INFINITY));
                         ui.small("Relative paths are resolved from the Voodoo Rust workspace root.");
                         if let Err(e) = package_path_status(output) {
