@@ -43,10 +43,13 @@ public:
         );
     }
 
+#if defined(JPH_EXTERNAL_PROFILE) || defined(JPH_PROFILE_ENABLED)
+    // Jolt exposes this optional debugging callback only when profiling is enabled.
     const char *GetBroadPhaseLayerName(JPH::BroadPhaseLayer inLayer) const override {
         (void)inLayer;
         return "BroadPhase";
     }
+#endif
 };
 
 class ObjVsBPLayerFilterImpl final : public JPH::ObjectVsBroadPhaseLayerFilter {
