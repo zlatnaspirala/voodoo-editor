@@ -105,8 +105,14 @@ impl WgpuRhiDevice {
             power_preference: wgpu::PowerPreference::HighPerformance,
             compatible_surface: Some(&surface),
             force_fallback_adapter,
-        }))
-        .ok_or(RhiError::NoAdapter)?;
+        }));
+        let Some(adapter) = adapter else {
+            #[cfg(target_os = "android")]
+            log::error!(
+                "[AndroidGraphics] No compatible GPU adapter found. Tried Vulkan and OpenGL ES 3.x (wgpu GL backend); OpenGL ES 2.0 is not supported."
+            );
+            return Err(RhiError::NoAdapter);
+        };
 
         Ok((surface, adapter))
     }
@@ -206,6 +212,46 @@ impl WgpuRhiDevice {
             has_vs_storage
         );
 
+        #[cfg(target_os = "android")]
+        {
+            let api_description = match info.backend {
+                wgpu::Backend::Vulkan => "Vulkan selected; OpenGL ES fallback was not needed",
+                wgpu::Backend::Gl => "OpenGL ES 3.x selected; Vulkan was unavailable or not selected. GLES 2.0 is not supported by this wgpu backend",
+                _ => "Unexpected non-Android graphics backend",
+            };
+            log::info!(
+                "[AndroidGraphics] {}",
+                api_description
+            );
+            log::info!(
+                "[AndroidGraphics] Adapter: name='{}' vendor=0x{:04x} device=0x{:04x} type={:?} driver='{}' driver_info='{}'",
+                info.name,
+                info.vendor,
+                info.device,
+                info.device_type,
+                info.driver,
+                info.driver_info
+            );
+            log::info!(
+                "[AndroidGraphics] Capabilities: compute={} indirect={} vertex_storage={} subgroups={} multi_draw_indirect={} float32_filterable={} timestamp_query={} max_texture_2d={} max_storage_buffers_per_stage={}",
+                has_compute,
+                has_indirect,
+                has_vs_storage,
+                has_subgroups,
+                has_mdi,
+                has_f32_filter,
+                has_timestamps,
+                limits.max_texture_dimension_2d,
+                limits.max_storage_buffers_per_shader_stage
+            );
+            log::info!(
+                "[AndroidGraphics] Surface: format={:?} present_modes={:?} alpha_modes={:?}",
+                format,
+                surface_caps.present_modes,
+                surface_caps.alpha_modes
+            );
+        }
+
         let caps = DeviceCaps {
             subgroups: has_subgroups,
             subgroup_min_size: limits.min_subgroup_size,
@@ -249,9 +295,11 @@ impl WgpuCommandEncoder {
 struct WgpuRenderPass<'a> {
     pass: wgpu::RenderPass<'a>,
     resources: SharedResources,
-    held_bind_groups: Vec<Arc<wgpu::BindGroup>>,
-    held_buffers: Vec<Arc<wgpu::Buffer>>,
-    held_pipelines: Vec<Arc<wgpu::RenderPipeline>>,
+    // Most render passes retain only a handful of resources. Inline storage avoids
+    // allocating three heap Vec buffers for every pass while preserving overflow support.
+    held_bind_groups: SmallVec<[Arc<wgpu::BindGroup>; 4]>,
+    held_buffers: SmallVec<[Arc<wgpu::Buffer>; 8]>,
+    held_pipelines: SmallVec<[Arc<wgpu::RenderPipeline>; 2]>,
 }
 
 impl<'a> RhiRenderPass for WgpuRenderPass<'a> {
@@ -361,8 +409,8 @@ impl<'a> RhiRenderPass for WgpuRenderPass<'a> {
 struct WgpuComputePass<'a> {
     pass: wgpu::ComputePass<'a>,
     resources: SharedResources,
-    held_bind_groups: Vec<Arc<wgpu::BindGroup>>,
-    held_pipelines: Vec<Arc<wgpu::ComputePipeline>>,
+    held_bind_groups: SmallVec<[Arc<wgpu::BindGroup>; 4]>,
+    held_pipelines: SmallVec<[Arc<wgpu::ComputePipeline>; 2]>,
 }
 
 impl<'a> RhiComputePass for WgpuComputePass<'a> {
@@ -399,7 +447,9 @@ impl RhiCommandEncoder for WgpuCommandEncoder {
         desc: &RenderPassDescriptor<'a>,
     ) -> Box<dyn RhiRenderPass + 'a> {
         let res = self.resources.read().unwrap();
-        let color_attachments: Vec<Option<wgpu::RenderPassColorAttachment<'a>>> = desc
+        // Render passes normally have only one or two color attachments. Keep this
+        // descriptor list inline to avoid a fresh heap allocation for every pass.
+        let color_attachments: SmallVec<[Option<wgpu::RenderPassColorAttachment<'a>>; 4]> = desc
             .color_attachments
             .iter()
             .map(|att| {
@@ -466,9 +516,9 @@ impl RhiCommandEncoder for WgpuCommandEncoder {
         Box::new(WgpuRenderPass {
             pass,
             resources: Arc::clone(&self.resources),
-            held_bind_groups: Vec::new(),
-            held_buffers: Vec::new(),
-            held_pipelines: Vec::new(),
+            held_bind_groups: SmallVec::new(),
+            held_buffers: SmallVec::new(),
+            held_pipelines: SmallVec::new(),
         })
     }
 
@@ -481,8 +531,8 @@ impl RhiCommandEncoder for WgpuCommandEncoder {
         Box::new(WgpuComputePass {
             pass,
             resources: Arc::clone(&self.resources),
-            held_bind_groups: Vec::new(),
-            held_pipelines: Vec::new(),
+            held_bind_groups: SmallVec::new(),
+            held_pipelines: SmallVec::new(),
         })
     }
 

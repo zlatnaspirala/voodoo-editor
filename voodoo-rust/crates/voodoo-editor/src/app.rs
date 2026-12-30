@@ -55,6 +55,8 @@ use std::sync::{Arc, Mutex};
 struct PackageConfig {
     android_ndk_path: String,
     android_sdk_path: String,
+    /// User-controlled final segment; the stable publisher prefix stays in Gradle.
+    android_runtime_package_suffix: String,
     jolt_physics_path: String,
     emsdk_path: String,
     desktop_icon_path: String,
@@ -73,6 +75,7 @@ impl Default for PackageConfig {
             android_sdk_path: std::env::var("ANDROID_HOME")
                 .or_else(|_| std::env::var("ANDROID_SDK_ROOT"))
                 .unwrap_or_default(),
+            android_runtime_package_suffix: "mygame".into(),
             jolt_physics_path: std::env::var("JOLT_PHYSICS_DIR").unwrap_or_default(),
             emsdk_path: std::env::var("EMSDK").unwrap_or_default(),
             desktop_icon_path: String::new(),
@@ -138,6 +141,20 @@ impl PackageConfig {
             return Err("Not a valid Android SDK root (platform-tools, platforms and build-tools are required)".into());
         }
         Ok(path)
+    }
+
+    fn validate_android_runtime_application_id(&self) -> Result<String, String> {
+        let suffix = self.android_runtime_package_suffix.trim();
+        // The publisher prefix is fixed by Voodoo; accept exactly one safe package segment.
+        let mut chars = suffix.chars();
+        let valid_first = chars.next().is_some_and(|c| c.is_ascii_lowercase());
+        if !valid_first || !chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_') {
+            return Err("Package suffix must start with a lowercase letter and contain only lowercase letters, digits or underscores (example: mygame).".into());
+        }
+        if suffix.len() > 40 {
+            return Err("Package suffix must be 40 characters or fewer.".into());
+        }
+        Ok(format!("voodoo.editor.{suffix}"))
     }
 
     fn validate_desktop_icon(&self) -> Result<Option<PathBuf>, String> {
@@ -740,10 +757,10 @@ fn ensure_android_gradle_project(gradle_root: &Path) -> Result<(), String> {
             .map_err(|error| format!("Could not restore Android project file {}: {error}", destination.display()))?;
     }
 
-    let wrapper = gradle_root.join("gradlew");
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
+        let wrapper = gradle_root.join("gradlew");
         if wrapper.is_file() {
             let mut permissions = std::fs::metadata(&wrapper)
                 .map_err(|error| format!("Could not inspect {}: {error}", wrapper.display()))?
@@ -1120,6 +1137,14 @@ fn find_newest_package_artifact(root: &Path, file_name: &str) -> Option<PathBuf>
     newest.map(|(_, path)| path)
 }
 
+fn runtime_project_fingerprint(bytes: &[u8]) -> String {
+    // Stable across Editor and Android Runtime processes; used only to verify package identity.
+    let hash = bytes.iter().fold(0xcbf29ce484222325u64, |hash, byte| {
+        (hash ^ u64::from(*byte)).wrapping_mul(0x100000001b3)
+    });
+    format!("{hash:016x}")
+}
+
 fn build_android_runtime_apk(
     workspace: &Path,
     output_dir: &Path,
@@ -1128,6 +1153,10 @@ fn build_android_runtime_apk(
 ) -> String {
     let Some(project_json) = options.android_runtime_project_json.as_deref() else {
         return "Android Runtime packaging requires an open project snapshot.".into();
+    };
+    let application_id = match config.validate_android_runtime_application_id() {
+        Ok(value) => value,
+        Err(error) => return format!("Android application ID validation failed: {error}"),
     };
     let ndk = match config.validate_ndk() {
         Ok(path) => path,
@@ -1157,9 +1186,28 @@ fn build_android_runtime_apk(
     if let Err(error) = std::fs::create_dir_all(&projects_dir) {
         return format!("Could not create Android Runtime project staging directory: {error}");
     }
-    if let Err(error) = std::fs::write(projects_dir.join("voodoo-runtime-project.json"), project_json) {
+    let project_path = projects_dir.join("voodoo-runtime-project.json");
+    if let Err(error) = std::fs::write(&project_path, project_json) {
         return format!("Could not stage the open project for Android Runtime: {error}");
     }
+    let project_bytes = match std::fs::read(&project_path) {
+        Ok(bytes) => bytes,
+        Err(error) => return format!("Could not verify staged Android Runtime project: {error}"),
+    };
+    if project_bytes != project_json.as_bytes() {
+        return "Android Runtime project staging verification failed: staged JSON differs from the open Editor snapshot.".into();
+    }
+    let project_value: serde_json::Value = match serde_json::from_slice(&project_bytes) {
+        Ok(value) => value,
+        Err(error) => return format!("Could not inspect staged Android Runtime project identity: {error}"),
+    };
+    let project_name = project_value.get("project_name").and_then(serde_json::Value::as_str).unwrap_or("<unnamed>");
+    let entity_count = project_value.get("entities").and_then(serde_json::Value::as_array).map_or(0, Vec::len);
+    let project_hash = runtime_project_fingerprint(&project_bytes);
+    eprintln!(
+        "[AndroidRuntimeBuild] source=open-editor-snapshot project='{}' entities={} bytes={} fnv1a64={} staged={}",
+        project_name, entity_count, project_bytes.len(), project_hash, project_path.display()
+    );
     let assets_root = staged_root.join("assets");
     if let Err(error) = std::fs::create_dir_all(&assets_root) {
         return format!("Could not create Android Runtime assets directory: {error}");
@@ -1266,6 +1314,7 @@ fn build_android_runtime_apk(
         command.arg(":app:assembleDebug");
         command
     };
+    gradle.arg(format!("-PVOODOO_APPLICATION_ID={application_id}"));
     gradle.current_dir(&gradle_root)
         .env("ANDROID_HOME", &sdk)
         .env("ANDROID_SDK_ROOT", &sdk)
@@ -1282,7 +1331,7 @@ fn build_android_runtime_apk(
     if let Err(error) = std::fs::copy(&apk, &destination) {
         return format!("Could not copy Android Runtime APK to {}: {error}", destination.display());
     }
-    format!("Android Runtime APK ready: {}\nProject and {} assets packaged. Package id: com.voodoo.rust.runtime.", destination.display(), options.android_runtime_assets.len())
+    format!("Android Runtime APK ready: {}\nProject '{}' ({} entities, FNV-1a {}) and {} assets packaged. Package id: {application_id}.", destination.display(), project_name, entity_count, project_hash, options.android_runtime_assets.len())
 }
 
 fn run_platform_package_build(
@@ -8143,6 +8192,15 @@ impl VoodooEditorApp {
                                 }
                                 if target == PackageTarget::AndroidRuntime {
                                     ui.label("ABI: arm64-v8a (required for the standalone Runtime APK)");
+                                    ui.label("Application ID suffix");
+                                    ui.add(egui::TextEdit::singleline(&mut self.package_config.android_runtime_package_suffix)
+                                        .desired_width(f32::INFINITY)
+                                        .hint_text("mygame"));
+                                    // Keep the label response out of the surrounding UI block's return value.
+                                    match self.package_config.validate_android_runtime_application_id() {
+                                        Ok(application_id) => ui.colored_label(egui::Color32::LIGHT_GREEN, format!("Application ID: {application_id}")),
+                                        Err(error) => ui.colored_label(egui::Color32::YELLOW, error),
+                                    };
                                 } else {
                                     ui.horizontal(|ui| {
                                         ui.checkbox(&mut self.package_android_arm64, "arm64-v8a");
@@ -8259,7 +8317,7 @@ impl VoodooEditorApp {
                                 }
                             });
                             egui::ScrollArea::vertical()
-                                .max_height(280.0)
+                                .max_height(140.0)
                                 .auto_shrink([false, false])
                                 .show(ui, |ui| {
                                     ui.add(

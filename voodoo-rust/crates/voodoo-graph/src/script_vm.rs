@@ -1,4 +1,4 @@
-use crate::script_bytecode::{CompiledProgram, EventKind, OpCode, Value};
+use crate::script_bytecode::{CompiledProgram, EventKind, OpCode, RuntimePlatform, Value};
 use std::collections::HashMap;
 use glam::{Vec2, Vec3, Vec4};
 use voodoo_core::EntityId;
@@ -36,6 +36,11 @@ fn normalize_variable_value(raw: Value, default: &Value, validate_json: bool) ->
 pub trait EngineScriptHost {
     fn time_sec(&self) -> f32;
     fn delta_time(&self) -> f32;
+
+    /// Current build/runtime platform used by execution-flow platform nodes.
+    fn runtime_platform(&self) -> RuntimePlatform {
+        RuntimePlatform::current()
+    }
 
     /// Identifies the entity whose attached sub-script is currently executing.
     /// Main scripts run with no entity context.
@@ -644,6 +649,12 @@ impl ScriptVm {
                 }
                 OpCode::JumpIfFalse { cond, target_ip } => {
                     if !self.registers[*cond as usize].as_bool() {
+                        ip = *target_ip;
+                        continue;
+                    }
+                }
+                OpCode::JumpIfPlatform { platform, target_ip } => {
+                    if host.runtime_platform() == *platform {
                         ip = *target_ip;
                         continue;
                     }

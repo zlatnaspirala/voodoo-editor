@@ -70,7 +70,6 @@ It then builds the APK through the separate Runtime Gradle project. See `package
 
 - The standalone native Android Runtime library build has passed; Gradle packaging and device launch have not yet been verified.
 - The checked-in asset folder contains only a staging README; an exported project and every referenced asset must be copied here before the game scene can load.
-- Verify Gradle packaging, install/launch, project loading, rendering, and logs on a physical device.
 - Validate touch/gameplay input. The native Runtime currently handles desktop keyboard/mouse events; Android touch controls need an explicit pass.
 - Validate physics backend behavior on Android. This initial path does not enable the optional C++ Jolt backend.
 - Identify the actual graphics backend (Vulkan vs GLES) on device before performance work.

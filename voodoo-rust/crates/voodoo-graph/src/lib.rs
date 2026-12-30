@@ -28,7 +28,7 @@ pub use ai_catalog::{
 pub use node::{
     GraphEdge, GraphError, GraphNode, NodeGraph, NodeId, PinDef, PinDefault, PinDir, PinType,
 };
-pub use script_bytecode::{CompiledProgram, EventKind, OpCode, Value};
+pub use script_bytecode::{CompiledProgram, EventKind, OpCode, RuntimePlatform, Value};
 pub use script_compiler::{
     ScriptNodeCategory, ScriptNodeKind, ScriptValue, ScriptVariable, ScriptVariableType,
     add_script_node, add_script_variable_nodes, compile_visual_script, compile_visual_script_with_variables,
