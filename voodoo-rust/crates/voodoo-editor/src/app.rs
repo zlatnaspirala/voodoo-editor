@@ -757,10 +757,10 @@ fn ensure_android_gradle_project(gradle_root: &Path) -> Result<(), String> {
             .map_err(|error| format!("Could not restore Android project file {}: {error}", destination.display()))?;
     }
 
-    let wrapper = gradle_root.join("gradlew");
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
+        let wrapper = gradle_root.join("gradlew");
         if wrapper.is_file() {
             let mut permissions = std::fs::metadata(&wrapper)
                 .map_err(|error| format!("Could not inspect {}: {error}", wrapper.display()))?
@@ -8196,10 +8196,11 @@ impl VoodooEditorApp {
                                     ui.add(egui::TextEdit::singleline(&mut self.package_config.android_runtime_package_suffix)
                                         .desired_width(f32::INFINITY)
                                         .hint_text("mygame"));
+                                    // Keep the label response out of the surrounding UI block's return value.
                                     match self.package_config.validate_android_runtime_application_id() {
                                         Ok(application_id) => ui.colored_label(egui::Color32::LIGHT_GREEN, format!("Application ID: {application_id}")),
                                         Err(error) => ui.colored_label(egui::Color32::YELLOW, error),
-                                    }
+                                    };
                                 } else {
                                     ui.horizontal(|ui| {
                                         ui.checkbox(&mut self.package_android_arm64, "arm64-v8a");
