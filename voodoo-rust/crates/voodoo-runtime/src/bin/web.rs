@@ -25,6 +25,7 @@ mod web {
     use voodoo_runtime::cinematic::RuntimeCinematicPlayback;
     use voodoo_runtime::orbit_camera::OrbitCameraController;
     use voodoo_runtime::softbody::SoftBodyRuntimeSystem;
+    use voodoo_runtime::projectiles::ProjectileRuntime;
     use voodoo_runtime::FluidRuntimeSystem;
     use voodoo_net::{NetEmitMask, NetTransport, NetworkEvent, NetworkSession, ReplicationPacket};
     use voodoo_runtime::project::{SavedCinematicPath, SavedGeometryRef, SavedMaterial, SavedMeshGeometry, SavedPrimitiveKind, SavedProjectFile};
@@ -461,7 +462,7 @@ mod web {
     fn load_project(
         rhi: &mut dyn RhiDevice,
         renderer: &mut VoodooRenderer,
-    ) -> Result<(Scene, u8, Option<EntityId>, CompiledProgram, HashMap<EntityId, CompiledProgram>, PhysicsWorld, SoftBodyRuntimeSystem, OrbitCameraController, Vec<RuntimeAnimation>, Vec<SavedCinematicPath>, Vec<(u32, u32, f32)>, Vec<(EntityId, String, serde_json::Value)>, Vec<(voodoo_core::MaterialId, voodoo_gltf::VideoMaterialAsset)>, FluidRuntimeSystem), String> {
+    ) -> Result<(Scene, u8, Option<EntityId>, CompiledProgram, HashMap<EntityId, CompiledProgram>, PhysicsWorld, SoftBodyRuntimeSystem, OrbitCameraController, Vec<RuntimeAnimation>, Vec<SavedCinematicPath>, Vec<(u32, u32, f32)>, Vec<(EntityId, String, serde_json::Value)>, Vec<(voodoo_core::MaterialId, voodoo_gltf::VideoMaterialAsset)>, FluidRuntimeSystem, ProjectileRuntime), String> {
         let json = std::fs::read_to_string(PROJECT_PATH)
             .map_err(|error| format!("Could not read packaged project {PROJECT_PATH}: {error}"))?;
         let doc = SavedProjectFile::from_json(&json)?;
@@ -775,7 +776,8 @@ mod web {
             .collect();
         log::info!("[RuntimeNet] Restored {} entity replication configuration(s)", network_settings.len());
         let controller_entity = doc.entities.iter().zip(saved_entity_ids.iter().copied()).find_map(|(saved, entity)| saved.sub_script.as_ref().filter(|sub| sub.is_controller).map(|_| entity));
-        Ok((scene, doc.camera_mode, controller_entity, script, entity_sub_scripts, physics, soft_bodies, orbit, runtime_animations, cinematic_paths, network_settings, worker_bodies, video_materials, fluid_runtime))
+        let projectiles = ProjectileRuntime::from_project(&doc.entities, &saved_entity_ids, doc.projectile_assets.clone());
+        Ok((scene, doc.camera_mode, controller_entity, script, entity_sub_scripts, physics, soft_bodies, orbit, runtime_animations, cinematic_paths, network_settings, worker_bodies, video_materials, fluid_runtime, projectiles))
     }
 
     struct RuntimeScriptHost<'a> {
@@ -784,6 +786,7 @@ mod web {
         renderer: &'a mut VoodooRenderer,
         rhi: &'a mut dyn RhiDevice,
         fluid_runtime: &'a mut FluidRuntimeSystem,
+        projectiles: &'a mut ProjectileRuntime,
         net: &'a mut NetworkSession,
         animations: &'a mut Vec<RuntimeAnimation>,
         cinematic_paths: &'a [SavedCinematicPath],
@@ -1206,6 +1209,12 @@ mod web {
             }
         }
 
+        fn fire_projectile(&mut self, slot: usize) -> bool {
+            let entity = self.active_script_entity.or_else(|| self.slot_entity(slot));
+            let Some(entity) = entity else { return false; };
+            self.projectiles.fire(entity, self.scene, self.physics, self.renderer, self.rhi)
+        }
+
         fn despawn_entity(&mut self, slot: usize) {
             if let Some(entity) = self.slot_entity(slot) {
                 if self.worker_mode {
@@ -1515,6 +1524,10 @@ mod web {
         let state = unsafe { state_from_arg(arg) };
         let event = unsafe { &*event };
         state.look_dragging = (event.buttons & 0b011) != 0;
+        // Only the first-person controller launcher gets implicit click firing.
+        if state.camera_mode == 1 && state.controller_entity.is_some() && (event.buttons & 0b001) != 0 {
+            state.projectiles.fire_controller(state.controller_entity, &mut state.scene, &mut state.physics, &mut state.renderer, &mut state.rhi);
+        }
         state.cursor_x = event.client_x as f32;
         state.cursor_y = event.client_y as f32;
         state.cursor_initialized = true;
@@ -1684,6 +1697,7 @@ mod web {
         renderer: VoodooRenderer,
         scene: Scene,
         fluid_runtime: FluidRuntimeSystem,
+        projectiles: ProjectileRuntime,
         net: NetworkSession,
         net_entities_scratch: Vec<EntityId>,
         remote_motion_types: HashMap<EntityId, MotionType>,
@@ -2091,6 +2105,7 @@ mod web {
                 cinematic_paths: &state.cinematic_paths,
                 cinematic_playback: &mut state.cinematic_playback,
                 fluid_runtime: &mut state.fluid_runtime,
+                projectiles: &mut state.projectiles,
                 active_script_entity: None,
                 worker_mode: state.worker_mode,
                 worker_body_keys: &state.worker_body_keys,
@@ -2149,6 +2164,7 @@ mod web {
                 cinematic_paths: &state.cinematic_paths,
                 cinematic_playback: &mut state.cinematic_playback,
                 fluid_runtime: &mut state.fluid_runtime,
+                projectiles: &mut state.projectiles,
                 active_script_entity: None,
                 worker_mode: state.worker_mode,
                 worker_body_keys: &state.worker_body_keys,
@@ -2166,6 +2182,8 @@ mod web {
         }
 
 
+
+        state.projectiles.update(dt, &state.physics_collisions, &mut state.scene, &mut state.physics);
 
         for (slot_u32, _) in state.net.tracked_slots() {
             if !state.net.owns_entity(slot_u32) { continue; }
@@ -2390,7 +2408,7 @@ mod web {
             EmdawnRhiDevice::new("#canvas", 1280, 720).expect("initialize Voodoo Emscripten RHI");
         let (width, height) = rhi.surface_size();
         let mut renderer = VoodooRenderer::new(&mut rhi);
-        let (mut scene, camera_mode, controller_entity, script, entity_sub_scripts, mut physics, soft_bodies, orbit, animations, cinematic_paths, network_settings, worker_bodies, video_materials, fluid_runtime) = match load_project(&mut rhi, &mut renderer) {
+        let (mut scene, camera_mode, controller_entity, script, entity_sub_scripts, mut physics, soft_bodies, orbit, animations, cinematic_paths, network_settings, worker_bodies, video_materials, fluid_runtime, mut projectiles) = match load_project(&mut rhi, &mut renderer) {
             Ok(project) => project,
             Err(error) => {
                 panic!("Voodoo Runtime project startup failed: {error}");
@@ -2461,6 +2479,7 @@ mod web {
             renderer,
             scene,
             fluid_runtime,
+            projectiles,
             net: {
                 let mut net = NetworkSession::new();
                 for (slot, mask, rate_hz) in network_settings {
