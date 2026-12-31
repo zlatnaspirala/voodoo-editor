@@ -259,6 +259,78 @@ impl SubScriptData {
     }
 }
 
+/// Geometry used by a reusable projectile asset. Mesh geometry is referenced through
+/// the same project asset system as ordinary scene meshes; GPU resources are never serialized.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum ProjectileGeometry {
+    #[default]
+    Sphere,
+    Capsule,
+    Box,
+    Cone,
+    Mesh,
+}
+
+/// A reusable projectile definition. Launchers reference this by stable project-local ID.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SavedProjectileAsset {
+    pub id: u64,
+    pub name: String,
+    pub geometry: ProjectileGeometry,
+    pub mesh_asset: Option<SavedGeometryRef>,
+    pub speed: f32,
+    pub lifetime_sec: f32,
+    pub radius: f32,
+    pub mass: f32,
+    pub restitution: f32,
+    /// Spawn a point light with every projectile instance.
+    pub attach_light: bool,
+    pub light_color: [f32; 3],
+    pub light_intensity: f32,
+    pub light_range: f32,
+}
+
+impl Default for SavedProjectileAsset {
+    fn default() -> Self {
+        Self {
+            id: 1,
+            name: "Projectile".into(),
+            geometry: ProjectileGeometry::Sphere,
+            mesh_asset: None,
+            speed: 28.0,
+            lifetime_sec: 4.0,
+            radius: 0.08,
+            mass: 0.15,
+            restitution: 0.15,
+            attach_light: false,
+            light_color: [1.0, 0.72, 0.32],
+            light_intensity: 3.0,
+            light_range: 4.0,
+        }
+    }
+}
+
+/// Per-entity launcher configuration. Any scene object can own this component;
+/// the referenced projectile definition remains reusable across multiple launchers.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SavedProjectileLauncher {
+    pub projectile_asset_id: u64,
+    pub muzzle_offset: [f32; 3],
+    pub fire_interval_sec: f32,
+}
+
+impl Default for SavedProjectileLauncher {
+    fn default() -> Self {
+        Self {
+            projectile_asset_id: 1,
+            muzzle_offset: [0.0, 0.0, 0.75],
+            fire_interval_sec: 0.25,
+        }
+    }
+}
+
 /// Small per-entity networking configuration. Runtime counters and ownership leases are transient.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[serde(default)]
@@ -297,6 +369,9 @@ pub struct SavedEntity {
     #[serde(default)]
     pub mesh_slots: Vec<SavedMeshSlot>,
     pub physics: Option<SavedPhysics>,
+    /// Optional reusable projectile launcher attached to this scene entity.
+    #[serde(default)]
+    pub projectile_launcher: Option<SavedProjectileLauncher>,
     /// Optional XPBD cloth / volumetric soft-body simulation attached to a mesh slot.
     #[serde(default)]
     pub soft_body: Option<SoftBodySettings>,
@@ -393,6 +468,9 @@ pub struct SavedProjectFile {
     /// Reusable cinematic path assets. VM nodes reference these by stable ID.
     #[serde(default)]
     pub cinematic_paths: Vec<SavedCinematicPath>,
+    /// Reusable projectile definitions referenced by entity launcher components.
+    #[serde(default)]
+    pub projectile_assets: Vec<SavedProjectileAsset>,
     pub camera_yaw: f32,
     pub camera_pitch: f32,
     pub camera_dist: f32,
@@ -452,6 +530,20 @@ impl SavedProjectFile {
 mod tests {
     use super::*;
     use voodoo_gltf::{AnimationChannel, AnimationValues};
+
+    #[test]
+    fn projectile_asset_and_launcher_defaults_round_trip() {
+        let asset = SavedProjectileAsset::default();
+        let launcher = SavedProjectileLauncher::default();
+        let asset_json = serde_json::to_string(&asset).unwrap();
+        let launcher_json = serde_json::to_string(&launcher).unwrap();
+        let decoded_asset: SavedProjectileAsset = serde_json::from_str(&asset_json).unwrap();
+        let decoded_launcher: SavedProjectileLauncher = serde_json::from_str(&launcher_json).unwrap();
+        assert_eq!(decoded_asset.id, asset.id);
+        assert_eq!(decoded_asset.geometry, ProjectileGeometry::Sphere);
+        assert!(!decoded_asset.attach_light);
+        assert_eq!(decoded_launcher.projectile_asset_id, asset.id);
+    }
 
     #[test]
     fn legacy_saved_material_defaults_video_to_none() {
