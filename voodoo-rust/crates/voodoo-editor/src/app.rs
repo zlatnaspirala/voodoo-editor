@@ -6111,6 +6111,12 @@ impl VoodooEditorApp {
         }
         self.scene.update_transforms(dt);
         if self.node_canvas.script_running {
+            self.projectile_runtime.update(
+                dt,
+                &self.collision_events_scratch,
+                &mut self.scene,
+                &mut self.physics,
+            );
             self.soft_bodies.step(dt, &self.scene, &mut self.renderer, rhi);
         }
 
@@ -8838,6 +8844,7 @@ impl VoodooEditorApp {
             }
         }
         if self.node_canvas.stop_requested {
+            self.projectile_runtime.clear(&mut self.scene, &mut self.physics);
             self.fluid_runtime.clear(rhi, &mut self.renderer);
             self.node_canvas.stop_requested = false;
             self.node_canvas.script_running = false;
