@@ -64,6 +64,18 @@ impl ProjectileRuntime {
         renderer: &mut VoodooRenderer,
         rhi: &mut dyn RhiDevice,
     ) -> bool {
+        self.fire_with_direction(launcher_entity, scene, physics, renderer, rhi, None)
+    }
+
+    fn fire_with_direction(
+        &mut self,
+        launcher_entity: EntityId,
+        scene: &mut Scene,
+        physics: &mut PhysicsWorld,
+        renderer: &mut VoodooRenderer,
+        rhi: &mut dyn RhiDevice,
+        direction_override: Option<Vec3>,
+    ) -> bool {
         let Some(launcher) = self.launchers.get(&launcher_entity).cloned() else { return false; };
         let Some(asset) = self.assets.iter().find(|asset| asset.id == launcher.projectile_asset_id).cloned() else {
             log::warn!("[Projectile] Launcher on {:?} references missing projectile asset {}", launcher_entity, launcher.projectile_asset_id);
@@ -76,11 +88,18 @@ impl ProjectileRuntime {
         }
         scene.transforms.propagate();
         let Some(world) = scene.transforms.world(launcher_entity) else { return false; };
-        let (_, rotation, _) = world.to_scale_rotation_translation();
-        let rotation = rotation.normalize();
+        let (_, world_rotation, _) = world.to_scale_rotation_translation();
         let muzzle = world.transform_point3(Vec3::from_array(launcher.muzzle_offset));
-        // Voodoo's first-person controller convention is local +Z forward.
-        let direction = (rotation * Vec3::Z).normalize_or_zero();
+        // Ordinary scene-object launchers follow their animated +Z axis. The FPS
+        // controller is the exception: its camera pitch/yaw defines the shot direction.
+        let direction = direction_override
+            .unwrap_or_else(|| world_rotation * Vec3::Z)
+            .normalize_or_zero();
+        let rotation = if direction_override.is_some() {
+            Quat::from_rotation_arc(Vec3::Z, direction)
+        } else {
+            world_rotation.normalize()
+        };
         if !muzzle.is_finite() || direction.length_squared() < 1.0e-6 { return false; }
 
         let radius = if asset.radius.is_finite() { asset.radius.clamp(0.01, 2.0) } else { 0.08 };
@@ -234,6 +253,7 @@ impl ProjectileRuntime {
         if !self.launchers.get(&entity).is_some_and(|launcher| !launcher.prevent_fire) {
             return false;
         }
-        self.fire(entity, scene, physics, renderer, rhi)
+        let camera_forward = scene.camera.forward;
+        self.fire_with_direction(entity, scene, physics, renderer, rhi, Some(camera_forward))
     }
 }
