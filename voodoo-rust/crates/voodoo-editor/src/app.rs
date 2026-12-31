@@ -1250,12 +1250,16 @@ fn build_android_runtime_apk(
         }
     }
 
+    // Android TV hardware is not guaranteed to be 64-bit. Keep the mobile
+    // Runtime on its established arm64 ABI, but build the TV package for the
+    // 32-bit ARM ABI reported by the target television.
+    let android_abi = if is_android_tv { "armeabi-v7a" } else { "arm64-v8a" };
     let native_output = gradle_root.join("jniLibs");
-    let arm64_dir = native_output.join("arm64-v8a");
-    if let Err(error) = std::fs::create_dir_all(&arm64_dir) {
+    let abi_dir = native_output.join(android_abi);
+    if let Err(error) = std::fs::create_dir_all(&abi_dir) {
         return format!("Could not create Android Runtime native library directory: {error}");
     }
-    let runtime_library = arm64_dir.join("libvoodoo_runtime.so");
+    let runtime_library = abi_dir.join("libvoodoo_runtime.so");
     if runtime_library.exists() {
         if let Err(error) = std::fs::remove_file(&runtime_library) {
             return format!("Could not remove stale Android Runtime library: {error}");
@@ -1266,8 +1270,8 @@ fn build_android_runtime_apk(
             Ok(path) => path,
             Err(error) => return format!("Jolt path validation failed: {error}"),
         };
-        match build_android_jolt(&root, &ndk, Some(&sdk), "arm64-v8a") {
-            Ok(archive) => eprintln!("Android Jolt ready for arm64-v8a: {}", archive.display()),
+        match build_android_jolt(&root, &ndk, Some(&sdk), android_abi) {
+            Ok(archive) => eprintln!("Android Jolt ready for {android_abi}: {}", archive.display()),
             Err(error) => return error,
         }
         Some(root)
@@ -1288,7 +1292,7 @@ fn build_android_runtime_apk(
         .env("NDK_HOME", &ndk)
         .env("ANDROID_HOME", &sdk)
         .env("ANDROID_SDK_ROOT", &sdk)
-        .args(["ndk", "-t", "arm64-v8a", "-o"])
+        .args(["ndk", "-t", android_abi, "-o"])
         .arg(&native_output)
         .args(["build", "-p", "voodoo-runtime", "--lib", "--release"]);
     if let Some(jolt) = jolt_root.as_deref() {
@@ -1356,7 +1360,7 @@ fn build_android_runtime_apk(
     if let Err(error) = std::fs::copy(&apk, &destination) {
         return format!("Could not copy {platform_label} APK to {}: {error}", destination.display());
     }
-    format!("{platform_label} APK ready: {}\nProject '{}' ({} entities, FNV-1a {}) and {} assets packaged. Package id: {application_id}.", destination.display(), project_name, entity_count, project_hash, options.android_runtime_assets.len())
+    format!("{platform_label} APK ready: {}\nNative ABI: {android_abi}. Project '{}' ({} entities, FNV-1a {}) and {} assets packaged. Package id: {application_id}.", destination.display(), project_name, entity_count, project_hash, options.android_runtime_assets.len())
 }
 
 fn run_platform_package_build(
