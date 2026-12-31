@@ -228,6 +228,10 @@ fn node_semantics(
             "Remove an entity from the active scene.",
             &["delete", "remove", "destroy", "despawn", "entity", "object"][..],
         ),
+        ScriptNodeKind::FireProjectile => (
+            "Fire the projectile asset configured on a scene entity's launcher. Use this for turrets, soldiers, vehicles, and other non-controller objects.",
+            &["projectile", "fire", "shoot", "launch", "launcher", "bullet", "missile", "turret"][..],
+        ),
         ScriptNodeKind::SetScale | ScriptNodeKind::ScaleEntity => (
             "Set or modify the scale of an entity.",
             &["scale", "size", "resize", "grow", "shrink", "entity"][..],
