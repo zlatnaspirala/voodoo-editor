@@ -274,6 +274,7 @@ pub enum ScriptNodeKind {
     ScaleEntity,
     AddScale,
     DespawnEntity,
+    FireProjectile,
 
     // Mesh, Assets (.glb / blocking-volumes-v1), Lights & Probes
     AddMesh,
@@ -415,6 +416,7 @@ pub fn script_node_category(kind: ScriptNodeKind) -> ScriptNodeCategory {
         | ScriptNodeKind::AnimationControl
         | ScriptNodeKind::CinematicPathControl
         | ScriptNodeKind::DespawnEntity
+        | ScriptNodeKind::FireProjectile
         | ScriptNodeKind::AddVolumetricLight
         | ScriptNodeKind::AddReflectionProbe => ScriptNodeCategory::SceneAndAssets,
 
@@ -596,6 +598,7 @@ pub fn script_node_catalog() -> &'static [ScriptNodeKind] {
         ScriptNodeKind::AnimationControl,
         ScriptNodeKind::CinematicPathControl,
         ScriptNodeKind::DespawnEntity,
+        ScriptNodeKind::FireProjectile,
         ScriptNodeKind::AddVolumetricLight,
         ScriptNodeKind::AddReflectionProbe,
         // Transform (Pos, Rot, Scale)
@@ -1346,6 +1349,14 @@ pub fn script_node_spec(kind: ScriptNodeKind) -> (&'static str, Vec<PinDef>, Vec
                 PinDef::input("slot", PinType::Float, PinDefault::Float(0.0)),
             ],
             vec![PinDef::output("exec", PinType::Exec)],
+        ),
+        ScriptNodeKind::FireProjectile => (
+            "Fire Projectile",
+            vec![
+                PinDef::input_exec("exec"),
+                PinDef::input("launcher slot", PinType::Float, PinDefault::Float(0.0)),
+            ],
+            vec![PinDef::output("exec", PinType::Exec), PinDef::output("fired", PinType::Bool)],
         ),
         ScriptNodeKind::AddMesh => (
             "Add Mesh / Asset",
@@ -3238,6 +3249,11 @@ fn emit_exec_node(
         ScriptNodeKind::DespawnEntity => {
             let slot_reg = resolve_in(node_id, 1);
             ops.push(OpCode::DespawnEntity { slot_reg });
+        }
+        ScriptNodeKind::FireProjectile => {
+            let slot_reg = resolve_in(node_id, 1);
+            let dst_fired = reg_map.get(&(node_id, 1)).copied().unwrap_or(0);
+            ops.push(OpCode::FireProjectile { slot_reg, dst_fired });
         }
         ScriptNodeKind::AddMesh => {
             let dst_slot = reg_map.get(&(node_id, 1)).copied().unwrap_or(0);
