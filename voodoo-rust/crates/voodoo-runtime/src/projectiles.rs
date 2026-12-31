@@ -41,6 +41,17 @@ impl ProjectileRuntime {
         self.launchers.contains_key(&entity)
     }
 
+    /// Refresh editor-owned launcher settings without resetting active shots or cooldowns.
+    pub fn sync_configuration(
+        &mut self,
+        launchers: &HashMap<EntityId, SavedProjectileLauncher>,
+        assets: &[SavedProjectileAsset],
+    ) {
+        self.launchers.clone_from(launchers);
+        self.assets.clone_from_slice(assets);
+        self.last_fire_sec.retain(|entity, _| self.launchers.contains_key(entity));
+    }
+
     /// Fire from the launcher's animated world transform. Local muzzle offsets
     /// are transformed only after hierarchy propagation, which also handles GLB bones.
     pub fn fire(
