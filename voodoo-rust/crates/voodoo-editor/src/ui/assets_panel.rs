@@ -1,5 +1,5 @@
 use crate::assets::{AssetEntry, AssetKind, AssetRegistry, PbrMaterialDocument};
-use crate::project::{ProjectileGeometry, SavedCinematicPath, SavedProjectileAsset};
+use crate::project::{ProjectileGeometry, ProjectileKind, SavedCinematicPath, SavedProjectileAsset};
 use egui::{Color32, FontId, Pos2, Rect, RichText, Shape, Stroke, Vec2};
 use std::collections::HashMap;
 use std::path::Path;
@@ -757,29 +757,46 @@ impl AssetsPanelState {
                             projectile_changed |= ui.text_edit_singleline(&mut projectile.name).changed();
                         });
                         ui.horizontal(|ui| {
-                            ui.label("Geometry");
-                            egui::ComboBox::from_id_salt(("projectile_geometry", projectile.id))
-                                .selected_text(format!("{:?}", projectile.geometry))
+                            ui.label("Type");
+                            egui::ComboBox::from_id_salt(("projectile_kind", projectile.id))
+                                .selected_text(format!("{:?}", projectile.kind))
                                 .show_ui(ui, |ui| {
-                                    ui.selectable_value(&mut projectile.geometry, ProjectileGeometry::Sphere, "Sphere");
-                                    ui.selectable_value(&mut projectile.geometry, ProjectileGeometry::Capsule, "Capsule");
-                                    ui.selectable_value(&mut projectile.geometry, ProjectileGeometry::Box, "Box");
-                                    ui.selectable_value(&mut projectile.geometry, ProjectileGeometry::Cone, "Cone");
-                                    ui.selectable_value(&mut projectile.geometry, ProjectileGeometry::Mesh, "Mesh asset");
+                                    ui.selectable_value(&mut projectile.kind, ProjectileKind::Physical, "Physical");
+                                    ui.selectable_value(&mut projectile.kind, ProjectileKind::Laser, "Laser beam");
                                 });
                         });
-                        if projectile.geometry == ProjectileGeometry::Mesh {
+                        if projectile.kind == ProjectileKind::Physical {
+                            ui.horizontal(|ui| {
+                                ui.label("Geometry");
+                                egui::ComboBox::from_id_salt(("projectile_geometry", projectile.id))
+                                    .selected_text(format!("{:?}", projectile.geometry))
+                                    .show_ui(ui, |ui| {
+                                        ui.selectable_value(&mut projectile.geometry, ProjectileGeometry::Sphere, "Sphere");
+                                        ui.selectable_value(&mut projectile.geometry, ProjectileGeometry::Capsule, "Capsule");
+                                        ui.selectable_value(&mut projectile.geometry, ProjectileGeometry::Box, "Box");
+                                        ui.selectable_value(&mut projectile.geometry, ProjectileGeometry::Cone, "Cone");
+                                        ui.selectable_value(&mut projectile.geometry, ProjectileGeometry::Mesh, "Mesh asset");
+                                    });
+                            });
+                        }
+                        if projectile.geometry == ProjectileGeometry::Mesh && projectile.kind == ProjectileKind::Physical {
                             ui.label(RichText::new(
                                 projectile.mesh_asset.as_ref()
                                     .map(|mesh| format!("Mesh: {}", mesh.asset))
                                     .unwrap_or_else(|| "Choose a mesh asset in the next asset-picker step.".into())
                             ).weak());
                         }
-                        projectile_changed |= ui.add(egui::Slider::new(&mut projectile.speed, 0.1..=250.0).text("Speed")).changed();
-                        projectile_changed |= ui.add(egui::Slider::new(&mut projectile.lifetime_sec, 0.05..=60.0).text("Lifetime (s)")).changed();
-                        projectile_changed |= ui.add(egui::Slider::new(&mut projectile.radius, 0.01..=2.0).text("Physics radius")).changed();
-                        projectile_changed |= ui.add(egui::Slider::new(&mut projectile.mass, 0.01..=100.0).text("Mass")).changed();
-                        projectile_changed |= ui.add(egui::Slider::new(&mut projectile.restitution, 0.0..=1.0).text("Restitution")).changed();
+                        if projectile.kind == ProjectileKind::Laser {
+                            projectile_changed |= ui.add(egui::Slider::new(&mut projectile.max_range, 1.0..=500.0).text("Beam range")).changed();
+                            projectile_changed |= ui.add(egui::Slider::new(&mut projectile.beam_width, 0.001..=0.25).text("Beam width")).changed();
+                            projectile_changed |= ui.add(egui::Slider::new(&mut projectile.lifetime_sec, 0.03..=2.0).text("Beam duration (s)")).changed();
+                        } else {
+                            projectile_changed |= ui.add(egui::Slider::new(&mut projectile.speed, 0.1..=250.0).text("Speed")).changed();
+                            projectile_changed |= ui.add(egui::Slider::new(&mut projectile.lifetime_sec, 0.05..=60.0).text("Lifetime (s)")).changed();
+                            projectile_changed |= ui.add(egui::Slider::new(&mut projectile.radius, 0.01..=2.0).text("Physics radius")).changed();
+                            projectile_changed |= ui.add(egui::Slider::new(&mut projectile.mass, 0.01..=100.0).text("Mass")).changed();
+                            projectile_changed |= ui.add(egui::Slider::new(&mut projectile.restitution, 0.0..=1.0).text("Restitution")).changed();
+                        }
                         ui.separator();
                         projectile_changed |= ui.checkbox(&mut projectile.attach_light, "Attach light to projectile").changed();
                         if projectile.attach_light {
