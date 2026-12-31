@@ -17,3 +17,4 @@
 
 
 Screen-Space Contact Shadowsa 10% GPU
+HI-Z Stochastic SSR + parallax probes 32% GPU
