@@ -7423,6 +7423,7 @@ impl VoodooEditorApp {
                                         &self.hierarchy_hidden_entities,
                                         &self.imported_animations,
                                         &mut self.entity_fluid_settings,
+                                        &self.projectile_assets,
                                     );
                                     for entity in std::mem::take(&mut self.hierarchy.pending_soft_body_updates) {
                                         if let Some(settings) = self.hierarchy.soft_body_settings.get(&entity).cloned() {
@@ -10137,7 +10138,7 @@ impl VoodooEditorApp {
                 material_slots,
                 mesh_slots,
                 physics,
-                projectile_launcher: None,
+                projectile_launcher: self.hierarchy.projectile_launchers.get(&eid).cloned(),
                 soft_body: self.hierarchy.soft_body_settings.get(&eid).cloned(),
                 fluid: self.entity_fluid_settings.get(&eid).cloned(),
                 network,
@@ -10819,6 +10820,9 @@ impl VoodooEditorApp {
         }
         self.scene.transforms.propagate();
         for (saved_entity, &entity) in doc.entities.iter().zip(restored_entity_ids.iter()) {
+            if let Some(launcher) = saved_entity.projectile_launcher.clone() {
+                self.hierarchy.projectile_launchers.insert(entity, launcher);
+            }
             if saved_entity.network.mask != 0 {
                 if let Some(slot) = self.scene.transforms.slot_of(entity) {
                     self.net.set_entity_sync(
@@ -10893,6 +10897,7 @@ impl VoodooEditorApp {
         };
         self.projectile_assets = doc.projectile_assets.clone();
         self.cinematic_paths = doc.cinematic_paths.clone();
+        self.hierarchy.projectile_launchers.clear();
         if self.cinematic_paths.is_empty() && !doc.cinematic_path.keyframes.is_empty() {
             self.cinematic_paths.push(SavedCinematicPath::new(1, "Cinematic Path", doc.cinematic_path.clone()));
         }
