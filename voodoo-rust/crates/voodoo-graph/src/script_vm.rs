@@ -83,6 +83,9 @@ pub trait EngineScriptHost {
     fn scale_entity(&mut self, _slot: usize, _factor: Vec3) {}
     fn add_scale(&mut self, _slot: usize, _delta: Vec3) {}
     fn despawn_entity(&mut self, _slot: usize) {}
+    /// Fire the reusable projectile configured on the selected scene entity.
+    /// Hosts return false when the slot has no launcher or its cooldown is active.
+    fn fire_projectile(&mut self, _slot: usize) -> bool { false }
 
     // Mesh, Assets Folder (.glb / blocking-volumes-v1), Lights & Probes
     #[allow(clippy::too_many_arguments)]
@@ -734,6 +737,11 @@ impl ScriptVm {
                 OpCode::DespawnEntity { slot_reg } => {
                     let slot = self.registers[*slot_reg as usize].as_usize();
                     host.despawn_entity(slot);
+                }
+                OpCode::FireProjectile { slot_reg, dst_fired } => {
+                    let slot = self.registers[*slot_reg as usize].as_usize();
+                    let fired = host.fire_projectile(slot);
+                    self.registers[*dst_fired as usize] = Value::Bool(fired);
                 }
                 OpCode::AddMesh {
                     dst_slot,
