@@ -6,17 +6,18 @@ use std::collections::HashMap;
 
 use glam::{Quat, Vec3};
 use voodoo_core::{EntityId, LightData, LightKind, Scene, Transform};
-use voodoo_gltf::{PbrMaterialAsset, create_box, create_icosphere, create_named_geometry};
+use voodoo_gltf::{PbrMaterialAsset, create_box, create_capsule, create_cone, create_icosphere};
 use voodoo_physics::{BodyDesc, BodyShape, MotionType, PhysicsWorld};
 use voodoo_render::VoodooRenderer;
 use voodoo_rhi::RhiDevice;
 
-use crate::project::{ProjectileGeometry, SavedEntity, SavedProjectileAsset, SavedProjectileLauncher};
+use crate::project::{ProjectileGeometry, ProjectileKind, SavedEntity, SavedProjectileAsset, SavedProjectileLauncher};
 
 #[derive(Debug, Clone, Copy)]
 struct ProjectileInstance {
     remaining_sec: f32,
     light_entity: Option<EntityId>,
+    has_body: bool,
 }
 
 /// Runtime-only state. None of this transient state is written into project JSON.
@@ -70,40 +71,57 @@ impl ProjectileRuntime {
         if !muzzle.is_finite() || direction.length_squared() < 1.0e-6 { return false; }
 
         let radius = if asset.radius.is_finite() { asset.radius.clamp(0.01, 2.0) } else { 0.08 };
-        let geometry = match asset.geometry {
-            ProjectileGeometry::Sphere | ProjectileGeometry::Capsule | ProjectileGeometry::Mesh => create_icosphere(1.0, 2),
-            ProjectileGeometry::Box => create_box(Vec3::splat(0.5)),
-            ProjectileGeometry::Cone => create_named_geometry("pyramid"),
+        let is_laser = asset.kind == ProjectileKind::Laser;
+        let max_range = if asset.max_range.is_finite() { asset.max_range.clamp(0.1, 1000.0) } else { 60.0 };
+        let beam_width = if asset.beam_width.is_finite() { asset.beam_width.clamp(0.001, 1.0) } else { 0.025 };
+        let geometry = if is_laser {
+            create_box(Vec3::splat(0.5))
+        } else {
+            match asset.geometry {
+                ProjectileGeometry::Sphere => create_icosphere(1.0, 2),
+                ProjectileGeometry::Capsule => create_capsule(0.55, 0.85, 12, 20),
+                ProjectileGeometry::Box => create_box(Vec3::splat(0.5)),
+                ProjectileGeometry::Cone => create_cone(0.85, 2.0, 24),
+                // Custom mesh geometry is resolved in the asset-import stage; retain a safe
+                // visible fallback until that asset has been decoded into the runtime cache.
+                ProjectileGeometry::Mesh => create_icosphere(1.0, 2),
+            }
         };
         let mesh = renderer.geometry.push_geometry(&geometry);
+        let tint = Vec3::from_array(asset.light_color).clamp(Vec3::ZERO, Vec3::ONE);
         let material_asset = PbrMaterialAsset {
             name: format!("{}_projectile_material", asset.name),
-            base_color: [1.0, 0.72, 0.32, 1.0],
+            base_color: if is_laser { [tint.x, tint.y, tint.z, 1.0] } else { [1.0, 0.72, 0.32, 1.0] },
             metallic: 0.15,
             roughness: 0.35,
-            emissive: [0.0; 3],
+            emissive: if is_laser { (tint * asset.light_intensity.max(1.0)).to_array() } else { [0.0; 3] },
             ior: 1.5,
             transmission: 0.0,
         };
         let material = renderer.push_material(rhi, &material_asset);
+        let projectile_position = if is_laser { muzzle + direction * (max_range * 0.5) } else { muzzle };
+        let projectile_scale = if is_laser { Vec3::new(beam_width, beam_width, max_range) } else { Vec3::splat(radius) };
         let projectile = scene.spawn_entity(
             format!("{} Projectile", asset.name),
-            Transform { translation: muzzle, rotation, scale: Vec3::splat(radius) },
+            Transform { translation: projectile_position, rotation, scale: projectile_scale },
             None,
         );
         scene.attach_mesh(projectile, mesh, material, geometry.bounds);
 
+        let has_body = !is_laser;
         let mass = if asset.mass.is_finite() { asset.mass.max(0.001) } else { 0.15 };
         let restitution = if asset.restitution.is_finite() { asset.restitution.clamp(0.0, 1.0) } else { 0.15 };
-        let shape = match asset.geometry {
-            ProjectileGeometry::Box => BodyShape::Box { half_extents: Vec3::splat(radius * 0.5) },
-            _ => BodyShape::Sphere { radius },
-        };
-        physics.add_body(projectile, Transform { translation: muzzle, rotation, scale: Vec3::ONE }, BodyDesc {
-            shape, motion: MotionType::Dynamic, mass, restitution,
-        });
-        let speed = if asset.speed.is_finite() { asset.speed.clamp(0.0, 500.0) } else { 28.0 };
-        physics.apply_impulse(projectile, direction * speed * mass);
+        if has_body {
+            let shape = match asset.geometry {
+                ProjectileGeometry::Box => BodyShape::Box { half_extents: Vec3::splat(radius * 0.5) },
+                _ => BodyShape::Sphere { radius },
+            };
+            physics.add_body(projectile, Transform { translation: muzzle, rotation, scale: Vec3::ONE }, BodyDesc {
+                shape, motion: MotionType::Dynamic, mass, restitution,
+            });
+            let speed = if asset.speed.is_finite() { asset.speed.clamp(0.0, 500.0) } else { 28.0 };
+            physics.apply_impulse(projectile, direction * speed * mass);
+        }
 
         let light_entity = if asset.attach_light {
             let mut light = LightData::default();
@@ -118,8 +136,10 @@ impl ProjectileRuntime {
             Some(light_entity)
         } else { None };
 
-        let lifetime = if asset.lifetime_sec.is_finite() { asset.lifetime_sec.clamp(0.05, 120.0) } else { 4.0 };
-        self.instances.insert(projectile, ProjectileInstance { remaining_sec: lifetime, light_entity });
+        let lifetime = if asset.lifetime_sec.is_finite() {
+            if is_laser { asset.lifetime_sec.clamp(0.03, 2.0) } else { asset.lifetime_sec.clamp(0.05, 120.0) }
+        } else if is_laser { 0.12 } else { 4.0 };
+        self.instances.insert(projectile, ProjectileInstance { remaining_sec: lifetime, light_entity, has_body });
         self.last_fire_sec.insert(launcher_entity, now);
         true
     }
@@ -150,7 +170,7 @@ impl ProjectileRuntime {
         }
         for entity in expired {
             if let Some(instance) = self.instances.remove(&entity) {
-                physics.remove_entity(entity);
+                if instance.has_body { physics.remove_entity(entity); }
                 if let Some(light) = instance.light_entity { scene.despawn_entity(light); }
                 scene.despawn_entity(entity);
             }
