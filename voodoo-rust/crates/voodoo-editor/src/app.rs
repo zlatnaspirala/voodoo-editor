@@ -7743,7 +7743,7 @@ impl VoodooEditorApp {
                                             ui,
                                             &mut self.assets,
                                             &self.cinematic_paths,
-                                            &self.projectile_assets,
+                                            &mut self.projectile_assets,
                                             self.active_cinematic_path_id,
                                         );
                                         #[cfg(target_os = "windows")]
@@ -9332,6 +9332,10 @@ impl VoodooEditorApp {
 
         match std::mem::replace(&mut self.pending_asset_action, AssetsPanelAction::None) {
             AssetsPanelAction::None => {}
+            AssetsPanelAction::ProjectileAssetsChanged => {
+                self.project.dirty = true;
+                self.has_uncommitted_edit = true;
+            }
             AssetsPanelAction::CreateProjectileAsset => {
                 let id = self.projectile_assets.iter()
                     .map(|asset| asset.id)
