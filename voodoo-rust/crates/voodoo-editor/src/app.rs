@@ -1264,6 +1264,18 @@ fn build_android_runtime_apk(
         vec!["arm64-v8a"]
     };
     let native_output = gradle_root.join("jniLibs");
+    // Remove stale libraries for ABIs excluded by the current GUI selection;
+    // otherwise Gradle would silently keep packaging them from an earlier build.
+    for known_abi in ["armeabi-v7a", "arm64-v8a"] {
+        if !android_abis.contains(&known_abi) {
+            let stale_library = native_output.join(known_abi).join("libvoodoo_runtime.so");
+            if stale_library.is_file() {
+                if let Err(error) = std::fs::remove_file(&stale_library) {
+                    return format!("Could not remove unselected Android TV ABI library {}: {error}", stale_library.display());
+                }
+            }
+        }
+    }
     let target_dir = workspace.join("target").join(if is_android_tv { "android-tv-runtime" } else { "android-runtime" });
     let jolt_root = if options.use_jolt {
         Some(match config.validate_jolt() {
