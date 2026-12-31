@@ -1454,6 +1454,10 @@ fn frame(s:&mut RuntimeState,dt:f32){
    });
   }
   let has_net_events=!incoming_net.is_empty();
+  // Sample skeletal animation before VM firing so a launcher attached to a GLB bone
+  // reads the current animated world transform, not the previous frame's pose.
+  for animation in &mut s.animations { animation.update(s.scene.time_sec,&mut s.scene.transforms); }
+  s.scene.transforms.propagate();
   {let mut host=RuntimeScriptHost{scene:&mut s.scene,renderer:&mut s.renderer,rhi:&mut s.rhi,physics:&mut s.physics,net:&mut s.net,animations:&mut s.animations,cinematic_paths:&s.cinematic_paths,cinematic_playback:&mut s.cinematic_playback,fluid_runtime:&mut s.fluid_runtime,projectiles:&mut s.projectiles,active_script_entity:None,dt};execute_main_script_frame(&mut s.vm,&s.script,&mut s.started,has_collisions,has_net_events,&mut host)}
   // Collect after main-script events so entities spawned during OnStart/OnTick are included.
   s.active_sub_script_ids.clear();
