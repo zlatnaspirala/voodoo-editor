@@ -273,12 +273,21 @@ pub enum ProjectileGeometry {
     Mesh,
 }
 
+/// Distinguishes simulated rigid projectiles from instant beam-style shots.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum ProjectileKind {
+    #[default]
+    Physical,
+    Laser,
+}
+
 /// A reusable projectile definition. Launchers reference this by stable project-local ID.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SavedProjectileAsset {
     pub id: u64,
     pub name: String,
+    pub kind: ProjectileKind,
     pub geometry: ProjectileGeometry,
     pub mesh_asset: Option<SavedGeometryRef>,
     pub speed: f32,
@@ -286,6 +295,10 @@ pub struct SavedProjectileAsset {
     pub radius: f32,
     pub mass: f32,
     pub restitution: f32,
+    /// Maximum beam length for laser projectiles.
+    pub max_range: f32,
+    /// Laser beam thickness in world units.
+    pub beam_width: f32,
     /// Spawn a point light with every projectile instance.
     pub attach_light: bool,
     pub light_color: [f32; 3],
@@ -298,6 +311,7 @@ impl Default for SavedProjectileAsset {
         Self {
             id: 1,
             name: "Projectile".into(),
+            kind: ProjectileKind::Physical,
             geometry: ProjectileGeometry::Sphere,
             mesh_asset: None,
             speed: 28.0,
@@ -305,6 +319,8 @@ impl Default for SavedProjectileAsset {
             radius: 0.08,
             mass: 0.15,
             restitution: 0.15,
+            max_range: 60.0,
+            beam_width: 0.025,
             attach_light: false,
             light_color: [1.0, 0.72, 0.32],
             light_intensity: 3.0,
