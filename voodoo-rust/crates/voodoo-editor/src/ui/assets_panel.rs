@@ -1,5 +1,5 @@
 use crate::assets::{AssetEntry, AssetKind, AssetRegistry, PbrMaterialDocument};
-use crate::project::{SavedCinematicPath, SavedProjectileAsset};
+use crate::project::{ProjectileGeometry, SavedCinematicPath, SavedProjectileAsset};
 use egui::{Color32, FontId, Pos2, Rect, RichText, Shape, Stroke, Vec2};
 use std::collections::HashMap;
 use std::path::Path;
@@ -572,7 +572,7 @@ impl AssetsPanelState {
         ui: &mut egui::Ui,
         assets: &mut AssetRegistry,
         cinematic_paths: &[SavedCinematicPath],
-        projectile_assets: &[SavedProjectileAsset],
+        projectile_assets: &mut [SavedProjectileAsset],
         active_cinematic_path_id: u64,
     ) -> AssetsPanelAction {
         self.ensure_icon_textures(ui.ctx());
@@ -745,19 +745,48 @@ impl AssetsPanelState {
         if projectile_assets.is_empty() {
             ui.label(RichText::new("No projectile assets yet. Create one, then attach its launcher to any scene object.").weak());
         } else {
-            ui.horizontal_wrapped(|ui| {
-                for projectile in projectile_assets {
-                    ui.label(format!("◉ {}", projectile.name))
-                        .on_hover_text(format!(
-                            "ID {} • {:?} • {:.1} m/s • {:.1}s lifetime • light {}",
-                            projectile.id,
-                            projectile.geometry,
-                            projectile.speed,
-                            projectile.lifetime_sec,
-                            if projectile.attach_light { "on" } else { "off" },
-                        ));
-                }
-            });
+            for projectile in projectile_assets.iter_mut() {
+                egui::CollapsingHeader::new(format!("◉ {}", projectile.name))
+                    .id_salt(("projectile_asset", projectile.id))
+                    .default_open(false)
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label("Name");
+                            ui.text_edit_singleline(&mut projectile.name);
+                        });
+                        ui.horizontal(|ui| {
+                            ui.label("Geometry");
+                            egui::ComboBox::from_id_salt(("projectile_geometry", projectile.id))
+                                .selected_text(format!("{:?}", projectile.geometry))
+                                .show_ui(ui, |ui| {
+                                    ui.selectable_value(&mut projectile.geometry, ProjectileGeometry::Sphere, "Sphere");
+                                    ui.selectable_value(&mut projectile.geometry, ProjectileGeometry::Capsule, "Capsule");
+                                    ui.selectable_value(&mut projectile.geometry, ProjectileGeometry::Box, "Box");
+                                    ui.selectable_value(&mut projectile.geometry, ProjectileGeometry::Cone, "Cone");
+                                    ui.selectable_value(&mut projectile.geometry, ProjectileGeometry::Mesh, "Mesh asset");
+                                });
+                        });
+                        if projectile.geometry == ProjectileGeometry::Mesh {
+                            ui.label(RichText::new(
+                                projectile.mesh_asset.as_ref()
+                                    .map(|mesh| format!("Mesh: {}", mesh.asset))
+                                    .unwrap_or_else(|| "Choose a mesh asset in the next asset-picker step.".into())
+                            ).weak());
+                        }
+                        ui.add(egui::Slider::new(&mut projectile.speed, 0.1..=250.0).text("Speed"));
+                        ui.add(egui::Slider::new(&mut projectile.lifetime_sec, 0.05..=60.0).text("Lifetime (s)"));
+                        ui.add(egui::Slider::new(&mut projectile.radius, 0.01..=2.0).text("Physics radius"));
+                        ui.add(egui::Slider::new(&mut projectile.mass, 0.01..=100.0).text("Mass"));
+                        ui.add(egui::Slider::new(&mut projectile.restitution, 0.0..=1.0).text("Restitution"));
+                        ui.separator();
+                        ui.checkbox(&mut projectile.attach_light, "Attach light to projectile");
+                        if projectile.attach_light {
+                            ui.color_edit_button_rgb(&mut projectile.light_color);
+                            ui.add(egui::Slider::new(&mut projectile.light_intensity, 0.0..=50.0).text("Light intensity"));
+                            ui.add(egui::Slider::new(&mut projectile.light_range, 0.1..=40.0).text("Light range"));
+                        }
+                    });
+            }
         }
         ui.separator();
 
