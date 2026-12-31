@@ -95,7 +95,12 @@ impl HiZPass {
         let mut w = width.div_ceil(2).max(1);
         let mut h = height.div_ceil(2).max(1);
 
-        let bg0 = rhi.create_bind_group(
+        // Build every mip in one compute pass. The previous implementation opened
+        // a new pass for each mip, adding avoidable command-encoder/pass overhead
+        // on mobile GPUs. Bind groups are prepared before the pass because the
+        // source and destination views differ for every mip.
+        let mut mip_bind_groups = Vec::with_capacity(hiz_mips.len());
+        mip_bind_groups.push(rhi.create_bind_group(
             "HiZMip0BG",
             self.bgl_from_depth,
             &[
@@ -108,14 +113,10 @@ impl HiZPass {
                     resource: BindingResource::TextureView(hiz_mips[0]),
                 },
             ],
-        );
-        {
-            let mut cp = encoder.begin_compute_pass("HiZBuildMip0");
-            cp.set_pipeline(self.pipe_from_depth);
-            cp.set_bind_group(0, bg0);
-            cp.dispatch_workgroups(w.div_ceil(8), h.div_ceil(8), 1);
-        }
-        rhi.destroy_bind_group(bg0);
+        ));
+
+        let mut dispatch_sizes = Vec::with_capacity(hiz_mips.len());
+        dispatch_sizes.push((w.div_ceil(8), h.div_ceil(8)));
 
         for mip in 1..hiz_mips.len() {
             w = (w / 2).max(1);
@@ -134,12 +135,24 @@ impl HiZPass {
                     },
                 ],
             );
-            {
-                let mut cp = encoder.begin_compute_pass("HiZDownsampleMip");
+            mip_bind_groups.push(bg);
+            dispatch_sizes.push((w.div_ceil(8), h.div_ceil(8)));
+        }
+
+        {
+            let mut cp = encoder.begin_compute_pass("HiZBuildPyramid");
+            cp.set_pipeline(self.pipe_from_depth);
+            cp.set_bind_group(0, mip_bind_groups[0]);
+            cp.dispatch_workgroups(dispatch_sizes[0].0, dispatch_sizes[0].1, 1);
+
+            for mip in 1..mip_bind_groups.len() {
                 cp.set_pipeline(self.pipe_downsample);
-                cp.set_bind_group(0, bg);
-                cp.dispatch_workgroups(w.div_ceil(8), h.div_ceil(8), 1);
+                cp.set_bind_group(0, mip_bind_groups[mip]);
+                cp.dispatch_workgroups(dispatch_sizes[mip].0, dispatch_sizes[mip].1, 1);
             }
+        }
+
+        for bg in mip_bind_groups {
             rhi.destroy_bind_group(bg);
         }
     }
