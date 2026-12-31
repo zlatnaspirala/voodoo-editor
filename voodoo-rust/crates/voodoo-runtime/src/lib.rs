@@ -14,6 +14,7 @@ pub mod cinematic;
 pub mod networking;
 pub mod orbit_camera;
 pub mod project;
+pub mod projectiles;
 pub mod scripts;
 pub mod softbody;
 pub mod touch_input;
