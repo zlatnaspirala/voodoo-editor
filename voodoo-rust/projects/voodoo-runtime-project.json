@@ -75,7 +75,7 @@
     }
   ],
   "projectile_assets": [],
-  "camera_yaw": 197.64987,
+  "camera_yaw": 197.77995,
   "camera_pitch": 1.42,
   "camera_dist": 39.599987,
   "camera_target": [
@@ -106,8 +106,8 @@
       "transform": {
         "translation": [
           1.5327312,
-          10.264657,
-          10.827006
+          -1.1175871e-8,
+          -10.870878
         ],
         "rotation": [
           8.63291e-9,
@@ -122,6 +122,7 @@
         ]
       },
       "scene_camera": null,
+      "text_3d": null,
       "primitive": "Sphere",
       "water": null,
       "light": null,
@@ -523,6 +524,7 @@
         ]
       },
       "scene_camera": null,
+      "text_3d": null,
       "primitive": "Box",
       "water": null,
       "light": null,
@@ -762,6 +764,7 @@
         ]
       },
       "scene_camera": null,
+      "text_3d": null,
       "primitive": "Box",
       "water": null,
       "light": null,
@@ -1001,6 +1004,7 @@
         ]
       },
       "scene_camera": null,
+      "text_3d": null,
       "primitive": "Plane",
       "water": null,
       "light": null,
@@ -1240,6 +1244,7 @@
         ]
       },
       "scene_camera": null,
+      "text_3d": null,
       "primitive": "Light",
       "water": null,
       "light": {
@@ -1305,6 +1310,7 @@
         ]
       },
       "scene_camera": null,
+      "text_3d": null,
       "primitive": "Empty",
       "water": null,
       "light": null,
@@ -1544,6 +1550,7 @@
         ]
       },
       "scene_camera": null,
+      "text_3d": null,
       "primitive": "Box",
       "water": null,
       "light": null,
@@ -1783,6 +1790,7 @@
         ]
       },
       "scene_camera": null,
+      "text_3d": null,
       "primitive": "Box",
       "water": null,
       "light": null,
@@ -1992,6 +2000,7 @@
         ]
       },
       "scene_camera": null,
+      "text_3d": null,
       "primitive": "Empty",
       "water": null,
       "light": null,
@@ -2422,7 +2431,7 @@
     ]
   },
   "script_graph": {
-    "next_id": 37,
+    "next_id": 39,
     "nodes": [
       {
         "id": 1,
@@ -2431,8 +2440,8 @@
           "Event": "OnStart"
         },
         "pos": [
-          -636.0,
-          -157.0
+          -958.0,
+          -244.0
         ],
         "inputs": [],
         "outputs": [
@@ -3398,6 +3407,84 @@
             "default_value": "None"
           }
         ]
+      },
+      {
+        "id": 37,
+        "title": "Get Scene Object",
+        "kind": "GetSceneObject",
+        "pos": [
+          252.0,
+          -464.0
+        ],
+        "inputs": [
+          {
+            "name": "name",
+            "dir": "Input",
+            "ty": "String",
+            "default_value": {
+              "String": "HeroSphere"
+            }
+          }
+        ],
+        "outputs": [
+          {
+            "name": "slot",
+            "dir": "Output",
+            "ty": "Float",
+            "default_value": "None"
+          },
+          {
+            "name": "found",
+            "dir": "Output",
+            "ty": "Bool",
+            "default_value": "None"
+          }
+        ]
+      },
+      {
+        "id": 38,
+        "title": "Set Position",
+        "kind": "SetPosition",
+        "pos": [
+          235.0,
+          -353.0
+        ],
+        "inputs": [
+          {
+            "name": "exec",
+            "dir": "Input",
+            "ty": "Exec",
+            "default_value": "None"
+          },
+          {
+            "name": "slot",
+            "dir": "Input",
+            "ty": "Float",
+            "default_value": {
+              "Float": 0.0
+            }
+          },
+          {
+            "name": "pos",
+            "dir": "Input",
+            "ty": "Vec3",
+            "default_value": {
+              "Vec3": [
+                0.0,
+                10.0,
+                0.0
+              ]
+            }
+          }
+        ],
+        "outputs": [
+          {
+            "name": "exec",
+            "dir": "Output",
+            "ty": "Exec",
+            "default_value": "None"
+          }
+        ]
       }
     ],
     "edges": [
@@ -3492,12 +3579,6 @@
         "to_pin": 0
       },
       {
-        "from_node": 19,
-        "from_pin": 0,
-        "to_node": 2,
-        "to_pin": 0
-      },
-      {
         "from_node": 1,
         "from_pin": 0,
         "to_node": 26,
@@ -3526,6 +3607,24 @@
         "from_pin": 0,
         "to_node": 29,
         "to_pin": 1
+      },
+      {
+        "from_node": 19,
+        "from_pin": 0,
+        "to_node": 38,
+        "to_pin": 0
+      },
+      {
+        "from_node": 37,
+        "from_pin": 0,
+        "to_node": 38,
+        "to_pin": 1
+      },
+      {
+        "from_node": 38,
+        "from_pin": 0,
+        "to_node": 2,
+        "to_pin": 0
       }
     ]
   },
