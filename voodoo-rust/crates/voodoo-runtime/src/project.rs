@@ -1,7 +1,7 @@
 //! Versioned, editor-independent project document format shared by tools and game runtimes.
 
 use serde::{Deserialize, Serialize};
-use voodoo_core::{LightData, ReflectionProbeData, SpriteSheetAnim, Transform, VertexAnimParams, WaterPlaneData};
+use voodoo_core::{LightData, ReflectionProbeData, SpriteSheetAnim, Text3DData, Transform, VertexAnimParams, WaterPlaneData};
 use voodoo_graph::{NodeGraph, ScriptNodeKind, ScriptVariable};
 use voodoo_gltf::geometry::compute_bounds;
 use voodoo_gltf::{AnimationClip, GeometryBucket, Meshlet64, PackedVertex};
@@ -65,6 +65,8 @@ pub enum SavedPrimitiveKind {
     Light,
     /// GPU-driven SPH simulation component; particle data remains transient.
     FluidSimulation,
+    /// Generated extruded text geometry with editable source settings.
+    Text3D,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -354,6 +356,9 @@ pub struct SavedEntity {
     /// Optional entity-attached scene camera; its framebuffer remains a runtime GPU resource.
     #[serde(default)]
     pub scene_camera: Option<voodoo_core::SceneCameraData>,
+    /// Optional source text settings; absent in projects saved before Text3D support.
+    #[serde(default)]
+    pub text_3d: Option<Text3DData>,
     pub primitive: SavedPrimitiveKind,
     pub water: Option<WaterPlaneData>,
     #[serde(default)]

@@ -14,7 +14,7 @@ pub use kinematic::{
 };
 pub use scene::{
     AudioSourceData, CameraState, CameraUpdateMode, SceneCameraData, LightData, LightKind, MeshInstanceData, ProjectionMode, ReflectionProbeData,
-    Scene, SpriteSheetAnim, VertexAnimMode, VertexAnimParams, WaterPlaneData,
+    Scene, SpriteSheetAnim, Text3DData, VertexAnimMode, VertexAnimParams, WaterPlaneData,
 };
 pub use splat::{GaussianSplat, SplatInstanceData};
 pub use transform::{Transform, TransformPool};

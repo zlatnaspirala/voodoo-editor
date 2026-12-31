@@ -24,14 +24,14 @@ use voodoo_graph::compile_visual_script;
 use voodoo_core::{
     Aabb, EntityId, KinematicCollider, KinematicRole, LightData, LightId, LightKind, MaterialId,
     MeshId, ProbeId, ProjectionMode, ReflectionProbeData, Scene, SceneCameraData, SplatId, Transform,
-    VertexAnimMode, WaterPlaneData,
+    Text3DData, VertexAnimMode, WaterPlaneData,
 };
 use voodoo_gltf::{
     AnimationClip, BlockingVolumesDocument, GeometryBucket, GltfError, PbrMaterialAsset,
     RgbColorJson, SceneImport, VolumeJson, VolumePhysicsJson, build_blocking_volumes_document,
     build_morph_to_target, create_box, create_capsule, create_cone, create_cylinder,
     create_icosphere, create_named_geometry, create_pbr_sphere, create_plane, create_subdivided_box, create_sprite_quad,
-    create_terrain_grid, create_torus, create_torus_knot, export_blocking_volumes_json,
+    create_terrain_grid, create_torus, create_torus_knot, create_text_3d, export_blocking_volumes_json,
     import_blocking_volumes_json, load_glb_bytes, load_obj_bytes, load_ply_bytes,
     parse_bvh_animation, terrain_entry_to_geometry,
 };
@@ -6490,6 +6490,10 @@ impl VoodooEditorApp {
 
                     ui.menu_button("Add", |ui| {
                         ui.menu_button("Scene Objects", |ui| {
+                            if ui.button("3D Text").on_hover_text("Create editable extruded 3D text geometry").clicked() {
+                                self.hierarchy.pending_spawn_object = Some(PendingSpawnKind::Text3D);
+                                ui.close_menu();
+                            }
                             if ui.button("Empty Entity (Transform Only)").on_hover_text(
                                 "Create a named scene point with position and rotation, but no mesh, material, collider, or physics body"
                             ).clicked() {
@@ -7425,6 +7429,21 @@ impl VoodooEditorApp {
                                         &mut self.entity_fluid_settings,
                                         &self.projectile_assets,
                                     );
+                                    for entity in std::mem::take(&mut self.hierarchy.pending_text_3d_updates) {
+                                        if let Some(data) = self.scene.text_3d(entity).cloned() {
+                                            let bucket = create_text_3d(&data.text, data.cell_size, data.depth, data.spacing);
+                                            let mesh = self.renderer.geometry.push_geometry(&bucket);
+                                            self.mesh_hull_points.insert(mesh, bucket.vertices.iter().map(|v| v.position).collect());
+                                            self.mesh_buckets.insert(mesh, bucket.clone());
+                                            if let Some(instance) = self.scene.instances.iter_mut().find(|instance| instance.entity == entity) {
+                                                instance.mesh = mesh;
+                                                instance.local_bounds = bucket.bounds;
+                                            }
+                                            self.scene.instances_dirty = true;
+                                            self.project.dirty = true;
+                                            self.has_uncommitted_edit = true;
+                                        }
+                                    }
                                     for entity in std::mem::take(&mut self.hierarchy.pending_soft_body_updates) {
                                         if let Some(settings) = self.hierarchy.soft_body_settings.get(&entity).cloned() {
                                             self.attach_soft_body_to_entity(entity, settings);
@@ -9224,6 +9243,27 @@ impl VoodooEditorApp {
                         self.entity_physics_desc.insert(eid, desc);
                         self.subscript_window.selected_child = Some(eid);
                     }
+                    PendingSpawnKind::Text3D => {
+                        let name = format!("{root_name}_ChildText_{child_count}");
+                        let data = Text3DData::default();
+                        let bucket = create_text_3d(&data.text, data.cell_size, data.depth, data.spacing);
+                        let mesh = self.renderer.geometry.push_geometry(&bucket);
+                        self.mesh_hull_points.insert(mesh, bucket.vertices.iter().map(|v| v.position).collect());
+                        self.mesh_buckets.insert(mesh, bucket.clone());
+                        let material = self.renderer.push_material(rhi, &PbrMaterialAsset {
+                            name: format!("{name}_Mat"),
+                            base_color: [0.92, 0.78, 0.42, 1.0],
+                            metallic: 0.35,
+                            roughness: 0.28,
+                            emissive: [0.0; 3],
+                            ior: 1.5,
+                            transmission: 0.0,
+                        });
+                        self.scene.attach_mesh(eid, mesh, material, bucket.bounds);
+                        self.scene.attach_text_3d(eid, data);
+                        self.entity_primitives.insert(eid, SavedPrimitiveKind::Text3D);
+                        self.subscript_window.selected_child = Some(eid);
+                    }
                     PendingSpawnKind::FluidSimulation => {
                         let name = format!("{root_name}_ChildFluid_{child_count}");
                         let eid = self.scene.spawn_entity(&name, tr, Some(root_eid));
@@ -9553,6 +9593,31 @@ impl VoodooEditorApp {
                 });
                 self.hierarchy.selected_entity = Some(entity);
                 self.project.status_message = format!("Created scene camera target '{name}'. Configure its transform and camera settings in the scene.");
+            }
+            PendingSpawnKind::Text3D => {
+                let index = self.scene.entities.len();
+                let name = format!("Text3D_{index}");
+                let data = Text3DData::default();
+                let bucket = create_text_3d(&data.text, data.cell_size, data.depth, data.spacing);
+                let mesh = self.renderer.geometry.push_geometry(&bucket);
+                self.mesh_hull_points.insert(mesh, bucket.vertices.iter().map(|v| v.position).collect());
+                self.mesh_buckets.insert(mesh, bucket.clone());
+                let material = self.renderer.push_material(rhi, &PbrMaterialAsset {
+                    name: format!("{name}_Mat"),
+                    base_color: [0.92, 0.78, 0.42, 1.0],
+                    metallic: 0.35,
+                    roughness: 0.28,
+                    emissive: [0.0; 3],
+                    ior: 1.5,
+                    transmission: 0.0,
+                });
+                let transform = Transform::from_position(Vec3::new(0.0, 1.5, 0.0));
+                let entity = self.scene.spawn_entity(&name, transform, None);
+                self.scene.attach_mesh(entity, mesh, material, bucket.bounds);
+                self.scene.attach_text_3d(entity, data);
+                self.entity_primitives.insert(entity, SavedPrimitiveKind::Text3D);
+                self.hierarchy.selected_entity = Some(entity);
+                self.project.status_message = format!("Created editable 3D text '{name}'. Edit its content in the hierarchy inspector.");
             }
             PendingSpawnKind::FluidSimulation => {
                 let index = self.scene.entities.len();
@@ -10143,6 +10208,7 @@ impl VoodooEditorApp {
                 fluid: self.entity_fluid_settings.get(&eid).cloned(),
                 network,
                 scene_camera: self.scene.scene_camera(eid).cloned(),
+                text_3d: self.scene.text_3d(eid).cloned(),
                 vertex_anim: inst_opt.map(|i| i.vertex_anim),
                 sprite: inst_opt.map(|i| i.sprite),
                 parent_name,
@@ -10606,6 +10672,9 @@ impl VoodooEditorApp {
             if let Some(camera) = se.scene_camera.clone() {
                 self.scene.attach_scene_camera(eid, camera);
             }
+            if let Some(text) = se.text_3d.clone() {
+                self.scene.attach_text_3d(eid, text);
+            }
             if first_entity.is_none() {
                 first_entity = Some(eid);
             }
@@ -10717,6 +10786,10 @@ impl VoodooEditorApp {
                     SavedPrimitiveKind::Sphere => Some(create_pbr_sphere(1.25, 32, 48)),
                     SavedPrimitiveKind::Box => Some(create_box(Vec3::splat(0.75))),
                     SavedPrimitiveKind::Plane => Some(create_plane(28.0, 16)),
+                    SavedPrimitiveKind::Text3D => {
+                        let text = se.text_3d.clone().unwrap_or_default();
+                        Some(create_text_3d(&text.text, text.cell_size, text.depth, text.spacing))
+                    }
                     SavedPrimitiveKind::Empty
                     | SavedPrimitiveKind::SceneEntity
                     | SavedPrimitiveKind::PlanarWater

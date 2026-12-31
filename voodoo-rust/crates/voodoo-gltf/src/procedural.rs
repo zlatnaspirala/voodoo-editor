@@ -517,6 +517,139 @@ pub fn create_named_geometry(name: &str) -> GeometryBucket {
     }
 }
 
+
+/// Build extruded 3D text using Voodoo's portable built-in 5x7 block glyph set.
+/// The output is standard mesh geometry and follows the normal asset/runtime pipeline.
+pub fn create_text_3d(text: &str, cell_size: f32, depth: f32, spacing: f32) -> GeometryBucket {
+    let cell = if cell_size.is_finite() { cell_size.clamp(0.005, 2.0) } else { 0.08 };
+    let extrusion = if depth.is_finite() { depth.clamp(0.005, 4.0) } else { 0.12 };
+    let gap = if spacing.is_finite() { spacing.clamp(0.0, 2.0) } else { 0.18 };
+    if text.trim().is_empty() {
+        return create_box(Vec3::splat(0.001));
+    }
+
+    let lines: Vec<Vec<char>> = text.lines().take(8)
+        .map(|line| line.chars().take(64).collect()).collect();
+    let total_height = lines.len().max(1) as f32 * 8.0 * cell;
+    let mut vertices = Vec::new();
+    let mut indices = Vec::new();
+
+    for (line_index, line) in lines.iter().enumerate() {
+        let line_width = if line.is_empty() { 0.0 }
+            else { (line.len() as f32 * (5.0 + gap) - gap) * cell };
+        let start_x = -line_width * 0.5;
+        let top_y = total_height * 0.5 - cell * 0.5 - line_index as f32 * 8.0 * cell;
+        for (char_index, character) in line.iter().enumerate() {
+            let rows = text_glyph_rows(*character);
+            for (row, bits) in rows.iter().enumerate() {
+                for column in 0..5 {
+                    if *bits & (1u8 << (4 - column)) == 0 { continue; }
+                    let center = Vec3::new(
+                        start_x + (char_index as f32 * (5.0 + gap) + column as f32 + 0.5) * cell,
+                        top_y - row as f32 * cell,
+                        0.0,
+                    );
+                    push_text_pixel_box(&mut vertices, &mut indices, center,
+                        Vec3::new(cell * 0.43, cell * 0.43, extrusion * 0.5));
+                }
+            }
+        }
+    }
+
+    if vertices.is_empty() { return create_box(Vec3::splat(0.001)); }
+    finalize_bucket(vertices, indices)
+}
+
+fn text_glyph_rows(character: char) -> [u8; 7] {
+    match character.to_ascii_uppercase() {
+        'A' => [0b01110,0b10001,0b10001,0b11111,0b10001,0b10001,0b10001],
+        'B' => [0b11110,0b10001,0b10001,0b11110,0b10001,0b10001,0b11110],
+        'C' => [0b01111,0b10000,0b10000,0b10000,0b10000,0b10000,0b01111],
+        'D' => [0b11110,0b10001,0b10001,0b10001,0b10001,0b10001,0b11110],
+        'E' => [0b11111,0b10000,0b10000,0b11110,0b10000,0b10000,0b11111],
+        'F' => [0b11111,0b10000,0b10000,0b11110,0b10000,0b10000,0b10000],
+        'G' => [0b01111,0b10000,0b10000,0b10111,0b10001,0b10001,0b01111],
+        'H' => [0b10001,0b10001,0b10001,0b11111,0b10001,0b10001,0b10001],
+        'I' => [0b11111,0b00100,0b00100,0b00100,0b00100,0b00100,0b11111],
+        'J' => [0b00111,0b00010,0b00010,0b00010,0b10010,0b10010,0b01100],
+        'K' => [0b10001,0b10010,0b10100,0b11000,0b10100,0b10010,0b10001],
+        'L' => [0b10000,0b10000,0b10000,0b10000,0b10000,0b10000,0b11111],
+        'M' => [0b10001,0b11011,0b10101,0b10101,0b10001,0b10001,0b10001],
+        'N' => [0b10001,0b11001,0b10101,0b10011,0b10001,0b10001,0b10001],
+        'O' => [0b01110,0b10001,0b10001,0b10001,0b10001,0b10001,0b01110],
+        'P' => [0b11110,0b10001,0b10001,0b11110,0b10000,0b10000,0b10000],
+        'Q' => [0b01110,0b10001,0b10001,0b10001,0b10101,0b10010,0b01101],
+        'R' => [0b11110,0b10001,0b10001,0b11110,0b10100,0b10010,0b10001],
+        'S' => [0b01111,0b10000,0b10000,0b01110,0b00001,0b00001,0b11110],
+        'T' => [0b11111,0b00100,0b00100,0b00100,0b00100,0b00100,0b00100],
+        'U' => [0b10001,0b10001,0b10001,0b10001,0b10001,0b10001,0b01110],
+        'V' => [0b10001,0b10001,0b10001,0b10001,0b10001,0b01010,0b00100],
+        'W' => [0b10001,0b10001,0b10001,0b10101,0b10101,0b10101,0b01010],
+        'X' => [0b10001,0b10001,0b01010,0b00100,0b01010,0b10001,0b10001],
+        'Y' => [0b10001,0b10001,0b01010,0b00100,0b00100,0b00100,0b00100],
+        'Z' => [0b11111,0b00001,0b00010,0b00100,0b01000,0b10000,0b11111],
+        '0' => [0b01110,0b10001,0b10011,0b10101,0b11001,0b10001,0b01110],
+        '1' => [0b00100,0b01100,0b00100,0b00100,0b00100,0b00100,0b01110],
+        '2' => [0b01110,0b10001,0b00001,0b00010,0b00100,0b01000,0b11111],
+        '3' => [0b11110,0b00001,0b00001,0b01110,0b00001,0b00001,0b11110],
+        '4' => [0b00010,0b00110,0b01010,0b10010,0b11111,0b00010,0b00010],
+        '5' => [0b11111,0b10000,0b10000,0b11110,0b00001,0b00001,0b11110],
+        '6' => [0b01110,0b10000,0b10000,0b11110,0b10001,0b10001,0b01110],
+        '7' => [0b11111,0b00001,0b00010,0b00100,0b01000,0b01000,0b01000],
+        '8' => [0b01110,0b10001,0b10001,0b01110,0b10001,0b10001,0b01110],
+        '9' => [0b01110,0b10001,0b10001,0b01111,0b00001,0b00001,0b01110],
+        '-' => [0b00000,0b00000,0b00000,0b11111,0b00000,0b00000,0b00000],
+        '_' => [0b00000,0b00000,0b00000,0b00000,0b00000,0b00000,0b11111],
+        '.' => [0b00000,0b00000,0b00000,0b00000,0b00000,0b00110,0b00110],
+        ':' => [0b00000,0b00110,0b00110,0b00000,0b00110,0b00110,0b00000],
+        '!' => [0b00100,0b00100,0b00100,0b00100,0b00100,0b00000,0b00100],
+        '?' => [0b01110,0b10001,0b00001,0b00010,0b00100,0b00000,0b00100],
+        ' ' => [0; 7],
+        _ => [0b01110,0b10001,0b00001,0b00010,0b00100,0b00000,0b00100],
+    }
+}
+
+fn push_text_pixel_box(vertices: &mut Vec<PackedVertex>, indices: &mut Vec<u32>, center: Vec3, half: Vec3) {
+    let hx = half.x; let hy = half.y; let hz = half.z;
+    let faces = [
+        ([0.0,0.0,1.0],[1.0,0.0,0.0,1.0],[[-hx,-hy,hz],[hx,-hy,hz],[hx,hy,hz],[-hx,hy,hz]]),
+        ([0.0,0.0,-1.0],[-1.0,0.0,0.0,1.0],[[hx,-hy,-hz],[-hx,-hy,-hz],[-hx,hy,-hz],[hx,hy,-hz]]),
+        ([1.0,0.0,0.0],[0.0,0.0,-1.0,1.0],[[hx,-hy,hz],[hx,-hy,-hz],[hx,hy,-hz],[hx,hy,hz]]),
+        ([-1.0,0.0,0.0],[0.0,0.0,1.0,1.0],[[-hx,-hy,-hz],[-hx,-hy,hz],[-hx,hy,hz],[-hx,hy,-hz]]),
+        ([0.0,1.0,0.0],[1.0,0.0,0.0,1.0],[[-hx,hy,hz],[hx,hy,hz],[hx,hy,-hz],[-hx,hy,-hz]]),
+        ([0.0,-1.0,0.0],[1.0,0.0,0.0,1.0],[[-hx,-hy,-hz],[hx,-hy,-hz],[hx,-hy,hz],[-hx,-hy,hz]]),
+    ];
+    let uvs = [[0.0,1.0],[1.0,1.0],[1.0,0.0],[0.0,0.0]];
+    for (normal, tangent, points) in faces {
+        let base = vertices.len() as u32;
+        for (i, point) in points.into_iter().enumerate() {
+            vertices.push(PackedVertex {
+                position: (center + Vec3::from_array(point)).to_array(),
+                normal, tangent, uv: uvs[i],
+            });
+        }
+        indices.extend_from_slice(&[base,base+1,base+2,base,base+2,base+3]);
+    }
+}
+
+#[cfg(test)]
+mod text_geometry_tests {
+    use super::*;
+    #[test]
+    fn text_geometry_builds_extruded_mesh() {
+        let geometry = create_text_3d("VOODOO RUST", 0.08, 0.16, 0.18);
+        assert!(!geometry.vertices.is_empty());
+        assert!(!geometry.lod_indices[0].is_empty());
+        assert!(geometry.bounds.radius > 0.0);
+    }
+    #[test]
+    fn empty_text_keeps_mesh_data_valid() {
+        let geometry = create_text_3d("", 0.08, 0.16, 0.18);
+        assert!(!geometry.vertices.is_empty());
+        assert!(!geometry.lod_indices[0].is_empty());
+    }
+}
+
 /// Creates a tesselated cube (`subdivs x subdivs` quads per face) ideal for
 /// XPBD softbody squishing and GPU vertex/morph animation.
 pub fn create_subdivided_box(half_extents: Vec3, subdivs: u32) -> GeometryBucket {

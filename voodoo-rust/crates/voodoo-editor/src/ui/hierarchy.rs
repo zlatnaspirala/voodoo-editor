@@ -33,6 +33,7 @@ pub enum PendingSpawnKind {
     Sphere,
     PlanarWater,
     FluidSimulation,
+    Text3D,
 }
 
 fn draw_texture_slot(
@@ -186,6 +187,8 @@ pub struct HierarchyUiState {
     pub pending_terrain_spawn: Option<BlockingVolumesDocument>,
     pub pending_terrain_export: bool,
     pub pending_spawn_object: Option<PendingSpawnKind>,
+    /// Text components edited in the inspector and awaiting mesh regeneration.
+    pub pending_text_3d_updates: Vec<EntityId>,
     pub pending_spawn_geometry: Option<String>,
     pub pending_create_subscript: Option<EntityId>,
     pub pending_open_subscript: Option<EntityId>,
@@ -229,6 +232,7 @@ impl Default for HierarchyUiState {
             pending_terrain_spawn: None,
             pending_terrain_export: false,
             pending_spawn_object: None,
+            pending_text_3d_updates: Vec::new(),
             pending_spawn_geometry: None,
             pending_create_subscript: None,
             pending_open_subscript: None,
@@ -725,6 +729,30 @@ impl HierarchyUiState {
                         }
                     }
                 });
+            }
+
+            if let Some(text) = scene.text_3d.get_mut(eid) {
+                ui.separator();
+                ui.strong("3D Text");
+                let mut changed = ui.add(
+                    egui::TextEdit::multiline(&mut text.text)
+                        .desired_rows(3)
+                        .desired_width(f32::INFINITY),
+                ).changed();
+                ui.horizontal(|ui| {
+                    ui.label("Cell size:");
+                    changed |= ui.add(egui::DragValue::new(&mut text.cell_size).range(0.005..=2.0).speed(0.005)).changed();
+                    ui.label("Depth:");
+                    changed |= ui.add(egui::DragValue::new(&mut text.depth).range(0.005..=4.0).speed(0.005)).changed();
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Letter spacing:");
+                    changed |= ui.add(egui::DragValue::new(&mut text.spacing).range(0.0..=2.0).speed(0.01)).changed();
+                });
+                if changed {
+                    self.pending_text_3d_updates.push(eid);
+                    self.scene_modified = true;
+                }
             }
 
             if let Some(camera) = scene.scene_camera_mut(eid) {
