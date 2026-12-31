@@ -1,21 +1,25 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Builds BOTH Android TV targets from the single Rust codebase:
-#   1) Native Android TV APK native libraries (Vulkan auto-fallback to OpenGL ES 3.0 Tier-3)
-#   2) Web / Android TV WebView WASM bundle (WebGPU auto-fallback to WebGL 2.0 Tier-3)
+# Low-level helper for the standalone Android TV Runtime native library.
+# The Editor's Android TV Package action is the complete path: it also stages
+# the currently open project/assets and assembles the dedicated Leanback APK.
 
-MODE="${1:-all}"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+MODE="${1:-native}"
+OUTPUT="$ROOT/packages/android-tv-runtime/jniLibs"
 
-if [ "$MODE" = "native" ] || [ "$MODE" = "all" ]; then
-  echo "==> Building Android TV native .so (arm64-v8a + armeabi-v7a for older TV sticks)..."
-  rustup target add aarch64-linux-android armv7-linux-androideabi || true
-  cargo ndk -t arm64-v8a -t armeabi-v7a -o ./android/app/src/main/jniLibs build -p voodoo-editor --release
+if [ "$MODE" != "native" ]; then
+  echo "Usage: $0 [native]" >&2
+  echo "Use the Voodoo Editor Android TV Package action to build a complete APK." >&2
+  exit 2
 fi
 
-if [ "$MODE" = "webgl2" ] || [ "$MODE" = "all" ]; then
-  echo "==> Building Emscripten WebGPU + WebGL 2.0 dual-fallback bundle for Android TV browsers..."
-  rustup target add wasm32-unknown-emscripten || true
-  cargo build -p voodoo-editor --target wasm32-unknown-emscripten --profile wasm-release
-  echo "==> Test desktop WebGL 2.0 fallback immediately via: http://localhost:8080/voodoo-editor.html?renderer=webgl2"
-fi
+echo "==> Building standalone Android TV Runtime native library (arm64-v8a)..."
+rustup target add aarch64-linux-android
+cargo ndk -t arm64-v8a -o "$OUTPUT" build \
+  -p voodoo-runtime --lib --release --features android-standalone
+
+test -f "$OUTPUT/arm64-v8a/libvoodoo_runtime.so"
+echo "Native library ready: $OUTPUT/arm64-v8a/libvoodoo_runtime.so"
+echo "Next: use the Editor's Android TV Package action to stage the open project and assemble the APK."

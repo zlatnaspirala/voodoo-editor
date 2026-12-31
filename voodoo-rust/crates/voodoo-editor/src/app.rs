@@ -369,10 +369,10 @@ fn deploy_android_apk(
         &apk,
     )
     .unwrap_or_else(|| {
-        if apk_file_name == "voodoo-runtime-debug.apk" {
-            "com.voodoo.rust.runtime".to_owned()
-        } else {
-            "com.voodoo.rust.editor".to_owned()
+        match apk_file_name {
+            "voodoo-runtime-debug.apk" => "com.voodoo.rust.runtime".to_owned(),
+            "voodoo-android-tv-debug.apk" => "com.voodoo.rust.androidtv".to_owned(),
+            _ => "com.voodoo.rust.editor".to_owned(),
         }
     });
     let launch = Command::new(&adb)
@@ -477,6 +477,8 @@ struct PackageBuildOptions {
     android_arm64: bool,
     android_armv7: bool,
     android_x86_64: bool,
+    // 0 = both ARM ABIs, 1 = 32-bit only, 2 = 64-bit only.
+    android_tv_abi_selection: u8,
     android_signing: bool,
     android_keystore_password: String,
 }
@@ -1145,18 +1147,66 @@ fn runtime_project_fingerprint(bytes: &[u8]) -> String {
     format!("{hash:016x}")
 }
 
+/// Ensure every selected Android ABI has its Rust standard library installed.
+///
+/// Rust targets are per-toolchain dependencies, so the Editor installs only the
+/// missing targets for the toolchain active in this workspace before invoking Cargo.
+fn ensure_android_rust_targets(workspace: &Path, android_abis: &[&str]) -> Result<(), String> {
+    let mut installed = Command::new("rustup");
+    installed.current_dir(workspace).args(["target", "list", "--installed"]);
+    let output = installed.output().map_err(|error| {
+        format!(
+            "Could not run rustup to inspect Android Rust targets: {error}. Install Rust with rustup and ensure rustup is available on PATH."
+        )
+    })?;
+    if !output.status.success() {
+        return Err(format!(
+            "Could not inspect installed Rust targets (rustup exited with {}).\\n{}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr)
+        ));
+    }
+
+    let installed_targets = String::from_utf8_lossy(&output.stdout);
+    for abi in android_abis {
+        let rust_target = match *abi {
+            "armeabi-v7a" => "armv7-linux-androideabi",
+            "arm64-v8a" => "aarch64-linux-android",
+            other => return Err(format!("Unsupported Android ABI selected for Rust target setup: {other}")),
+        };
+        if installed_targets.lines().any(|line| line.trim() == rust_target) {
+            continue;
+        }
+
+        // First-time packaging may need to download the Rust standard library.
+        // Keep this in the Editor build flow so users never need a manual terminal step.
+        let mut install = Command::new("rustup");
+        install.current_dir(workspace).args(["target", "add", rust_target]);
+        run_package_command(&mut install, &format!("Install Rust Android target ({rust_target})"))?;
+    }
+    Ok(())
+}
+
 fn build_android_runtime_apk(
+    target: PackageTarget,
     workspace: &Path,
     output_dir: &Path,
     options: &PackageBuildOptions,
     config: &PackageConfig,
 ) -> String {
+    let is_android_tv = target == PackageTarget::AndroidTv;
+    let platform_label = if is_android_tv { "Android TV Runtime" } else { "Android Runtime" };
     let Some(project_json) = options.android_runtime_project_json.as_deref() else {
-        return "Android Runtime packaging requires an open project snapshot.".into();
+        return format!("{platform_label} packaging requires an open project snapshot.");
     };
-    let application_id = match config.validate_android_runtime_application_id() {
-        Ok(value) => value,
-        Err(error) => return format!("Android application ID validation failed: {error}"),
+    let application_id = if is_android_tv {
+        // TV has a stable, independent app identity; it must never overwrite the mobile Runtime.
+        "com.voodoo.rust.androidtv".to_owned()
+    } else {
+        match config.validate_android_runtime_application_id() {
+            Ok(value) => value,
+            Err(error) => return format!("Android application ID validation failed: {error}"),
+        }
     };
     let ndk = match config.validate_ndk() {
         Ok(path) => path,
@@ -1166,14 +1216,22 @@ fn build_android_runtime_apk(
         Ok(path) => path,
         Err(error) => return format!("Android SDK validation failed: {error}"),
     };
-    let gradle_root = workspace.join("packages").join("android-runtime");
+    let gradle_root = workspace.join("packages").join(if is_android_tv {
+        "android-tv-runtime"
+    } else {
+        "android-runtime"
+    });
     if !gradle_root.join("settings.gradle.kts").is_file()
         || !gradle_root.join("app").join("build.gradle.kts").is_file()
     {
-        return format!("Standalone Android Runtime Gradle project is incomplete: {}", gradle_root.display());
+        return format!("{platform_label} Gradle project is incomplete: {}", gradle_root.display());
     }
-    if let Err(error) = ensure_android_runtime_appcompat_theme(&gradle_root) {
-        return format!("Could not configure Android Runtime AppCompat theme: {error}");
+    // The TV project owns its theme and manifest. Keep the mobile recovery helper
+    // scoped to the existing Android Runtime project so its working package is untouched.
+    if !is_android_tv {
+        if let Err(error) = ensure_android_runtime_appcompat_theme(&gradle_root) {
+            return format!("Could not configure Android Runtime AppCompat theme: {error}");
+        }
     }
 
     let staged_root = gradle_root.join("app/src/main/assets/voodoo-runtime");
@@ -1234,57 +1292,75 @@ fn build_android_runtime_apk(
         }
     }
 
-    let native_output = gradle_root.join("jniLibs");
-    let arm64_dir = native_output.join("arm64-v8a");
-    if let Err(error) = std::fs::create_dir_all(&arm64_dir) {
-        return format!("Could not create Android Runtime native library directory: {error}");
+    // A single TV APK may carry both ARM variants. Android chooses the
+    // compatible jniLibs/<abi> directory when installing on each device.
+    let android_abis: Vec<&str> = if is_android_tv {
+        match options.android_tv_abi_selection {
+            1 => vec!["armeabi-v7a"],
+            2 => vec!["arm64-v8a"],
+            _ => vec!["armeabi-v7a", "arm64-v8a"],
+        }
+    } else {
+        vec!["arm64-v8a"]
+    };
+    if let Err(error) = ensure_android_rust_targets(workspace, &android_abis) {
+        return format!("Android Rust target preparation failed: {error}");
     }
-    let runtime_library = arm64_dir.join("libvoodoo_runtime.so");
-    if runtime_library.exists() {
-        if let Err(error) = std::fs::remove_file(&runtime_library) {
-            return format!("Could not remove stale Android Runtime library: {error}");
+    let native_output = gradle_root.join("jniLibs");
+    // Remove stale libraries for ABIs excluded by the current GUI selection;
+    // otherwise Gradle would silently keep packaging them from an earlier build.
+    for known_abi in ["armeabi-v7a", "arm64-v8a"] {
+        if !android_abis.contains(&known_abi) {
+            let stale_library = native_output.join(known_abi).join("libvoodoo_runtime.so");
+            if stale_library.is_file() {
+                if let Err(error) = std::fs::remove_file(&stale_library) {
+                    return format!("Could not remove unselected Android TV ABI library {}: {error}", stale_library.display());
+                }
+            }
         }
     }
+    let target_dir = workspace.join("target").join(if is_android_tv { "android-tv-runtime" } else { "android-runtime" });
     let jolt_root = if options.use_jolt {
-        let root = match config.validate_jolt() {
+        Some(match config.validate_jolt() {
             Ok(path) => path,
             Err(error) => return format!("Jolt path validation failed: {error}"),
-        };
-        match build_android_jolt(&root, &ndk, Some(&sdk), "arm64-v8a") {
-            Ok(archive) => eprintln!("Android Jolt ready for arm64-v8a: {}", archive.display()),
-            Err(error) => return error,
+        })
+    } else { None };
+    for android_abi in &android_abis {
+        let abi_dir = native_output.join(android_abi);
+        if let Err(error) = std::fs::create_dir_all(&abi_dir) {
+            return format!("Could not create Android Runtime native library directory: {error}");
         }
-        Some(root)
-    } else {
-        None
-    };
-
-    let target_dir = workspace.join("target").join("android-runtime");
-    let mut cargo_ndk = Command::new("cargo");
-    cargo_ndk.current_dir(workspace)
-        .env("CARGO_TARGET_DIR", &target_dir)
-        .env("ANDROID_NDK_HOME", &ndk)
-        .env("ANDROID_NDK_ROOT", &ndk)
-        .env("NDK_HOME", &ndk)
-        .env("ANDROID_HOME", &sdk)
-        .env("ANDROID_SDK_ROOT", &sdk)
-        .args(["ndk", "-t", "arm64-v8a", "-o"])
-        .arg(&native_output)
-        .args(["build", "-p", "voodoo-runtime", "--lib", "--release"]);
-    if let Some(jolt) = jolt_root.as_deref() {
-        cargo_ndk.env("JOLT_PHYSICS_DIR", jolt);
-    }
-    let runtime_features = if options.use_jolt {
-        "android-standalone,voodoo-physics/jolt-cpp"
-    } else {
-        "android-standalone"
-    };
-    cargo_ndk.args(["--features", runtime_features]);
-    if let Err(error) = run_package_command(&mut cargo_ndk, "Android Runtime native library build (cargo-ndk)") {
-        return error;
-    }
-    if !runtime_library.is_file() {
-        return format!("Cargo completed, but Android Runtime library was not found: {}", runtime_library.display());
+        let runtime_library = abi_dir.join("libvoodoo_runtime.so");
+        if runtime_library.exists() {
+            if let Err(error) = std::fs::remove_file(&runtime_library) {
+                return format!("Could not remove stale Android Runtime library: {error}");
+            }
+        }
+        if let Some(jolt) = jolt_root.as_deref() {
+            match build_android_jolt(jolt, &ndk, Some(&sdk), android_abi) {
+                Ok(archive) => eprintln!("Android Jolt ready for {android_abi}: {}", archive.display()),
+                Err(error) => return error,
+            }
+        }
+        let mut cargo_ndk = Command::new("cargo");
+        cargo_ndk.current_dir(workspace)
+            .env("CARGO_TARGET_DIR", &target_dir)
+            .env("ANDROID_NDK_HOME", &ndk)
+            .env("ANDROID_NDK_ROOT", &ndk)
+            .env("NDK_HOME", &ndk)
+            .env("ANDROID_HOME", &sdk)
+            .env("ANDROID_SDK_ROOT", &sdk)
+            .args(["ndk", "-t", android_abi, "-o"])
+            .arg(&native_output)
+            .args(["build", "-p", "voodoo-runtime", "--lib", "--release"]);
+        if let Some(jolt) = jolt_root.as_deref() { cargo_ndk.env("JOLT_PHYSICS_DIR", jolt); }
+        let runtime_features = if options.use_jolt { "android-standalone,voodoo-physics/jolt-cpp" } else { "android-standalone" };
+        cargo_ndk.args(["--features", runtime_features]);
+        if let Err(error) = run_package_command(&mut cargo_ndk, &format!("Android Runtime native library build ({android_abi})")) { return error; }
+        if !runtime_library.is_file() {
+            return format!("Cargo completed, but Android Runtime library was not found: {}", runtime_library.display());
+        }
     }
 
     let wrapper = if cfg!(windows) { "gradlew.bat" } else { "gradlew" };
@@ -1327,11 +1403,16 @@ fn build_android_runtime_apk(
     if !apk.is_file() {
         return format!("Gradle completed, but Android Runtime APK was not found: {}", apk.display());
     }
-    let destination = output_dir.join("voodoo-runtime-debug.apk");
+    let apk_name = if is_android_tv {
+        "voodoo-android-tv-debug.apk"
+    } else {
+        "voodoo-runtime-debug.apk"
+    };
+    let destination = output_dir.join(apk_name);
     if let Err(error) = std::fs::copy(&apk, &destination) {
-        return format!("Could not copy Android Runtime APK to {}: {error}", destination.display());
+        return format!("Could not copy {platform_label} APK to {}: {error}", destination.display());
     }
-    format!("Android Runtime APK ready: {}\nProject '{}' ({} entities, FNV-1a {}) and {} assets packaged. Package id: {application_id}.", destination.display(), project_name, entity_count, project_hash, options.android_runtime_assets.len())
+    format!("{platform_label} APK ready: {}\nNative ABIs: {}. Project '{}' ({} entities, FNV-1a {}) and {} assets packaged. Package id: {application_id}.", destination.display(), android_abis.join(", "), project_name, entity_count, project_hash, options.android_runtime_assets.len())
 }
 
 fn run_platform_package_build(
@@ -1350,8 +1431,8 @@ fn run_platform_package_build(
     if let Err(e) = std::fs::create_dir_all(&output_dir) {
         return format!("Could not create output folder: {e}");
     }
-    if target == PackageTarget::AndroidRuntime {
-        return build_android_runtime_apk(&workspace, &output_dir, &options, &config);
+    if matches!(target, PackageTarget::AndroidRuntime | PackageTarget::AndroidTv) {
+        return build_android_runtime_apk(target, &workspace, &output_dir, &options, &config);
     }
     if matches!(
         target,
@@ -1480,13 +1561,13 @@ fn run_platform_package_build(
             }
             format!("Windows build completed: {}", destination.display())
         }
-        PackageTarget::AndroidRuntime => unreachable!("Android Runtime packaging is handled before the shared package builder"),
-        PackageTarget::Android | PackageTarget::AndroidTv => {
+        PackageTarget::AndroidRuntime | PackageTarget::AndroidTv => unreachable!("Standalone Android Runtime packaging is handled before the shared package builder"),
+        PackageTarget::Android => {
             let ndk = match config.validate_ndk() {
                 Ok(path) => path,
                 Err(e) => return format!("Android NDK validation failed: {e}"),
             };
-            if !options.android_arm64 && !options.android_armv7 && !options.android_x86_64 {
+            if !options.android_arm64 && !options.android_armv7 {
                 return "Select at least one Android ABI".into();
             }
             let sdk = if !config.android_sdk_path.trim().is_empty() {
@@ -1508,9 +1589,6 @@ fn run_platform_package_build(
                 }
                 if options.android_armv7 {
                     required_abis.push("armeabi-v7a");
-                }
-                if target == PackageTarget::AndroidTv && options.android_x86_64 {
-                    required_abis.push("x86_64");
                 }
                 for abi in required_abis {
                     match build_android_jolt(&jolt_root, &ndk, sdk.as_deref(), abi) {
@@ -1549,9 +1627,6 @@ fn run_platform_package_build(
             if options.android_armv7 {
                 args.extend(["-t".into(), "armeabi-v7a".into()]);
             }
-            if target == PackageTarget::AndroidTv && options.android_x86_64 {
-                args.extend(["-t".into(), "x86_64".into()]);
-            }
             args.extend([
                 "-o".into(),
                 output_dir.join("jniLibs").to_string_lossy().into_owned(),
@@ -1567,15 +1642,6 @@ fn run_platform_package_build(
             ndk_command.args(args);
             if let Err(e) = run_package_command(&mut ndk_command, "Android native library build (cargo-ndk)") {
                 return e;
-            }
-
-            // Android TV still exposes the native-library stage while its
-            // Leanback-specific launcher is developed separately.
-            if target == PackageTarget::AndroidTv && !options.android_signing {
-                return format!(
-                    "Android TV native libraries built in {}.",
-                    output_dir.join("jniLibs").display()
-                );
             }
 
             let gradle_root = PathBuf::from(config.android_gradle_project.trim());
@@ -4485,6 +4551,8 @@ pub struct VoodooEditorApp {
     package_android_arm64: bool,
     package_android_armv7: bool,
     package_android_x86_64: bool,
+    // Android TV ABI selection: both, ARM32 only, or ARM64 only.
+    package_android_tv_abi_selection: u8,
     package_android_signing: bool,
     package_android_password: String,
     package_build_running: bool,
@@ -5001,15 +5069,15 @@ impl VoodooEditorApp {
         if self.package_build_running {
             return;
         }
-        let project_json = if matches!(target, PackageTarget::Web | PackageTarget::Windows | PackageTarget::AndroidRuntime) {
+        let project_json = if matches!(target, PackageTarget::Web | PackageTarget::Windows | PackageTarget::AndroidRuntime | PackageTarget::AndroidTv) {
             let doc = match self.capture_snapshot() { Ok(doc) => doc, Err(error) => { self.package_status = format!("Could not save project geometry assets: {error}"); return; } };
             match doc.to_json() { Ok(json)=>Some(json), Err(error)=>{self.package_status=format!("Could not serialize the open project for runtime packaging: {error}");return;} }
         } else { None };
         let options = PackageBuildOptions {
             web_project_json: if target == PackageTarget::Web { project_json.clone() } else { None },
             windows_project_json: if target == PackageTarget::Windows { project_json.clone() } else { None },
-            android_runtime_project_json: if target == PackageTarget::AndroidRuntime { project_json } else { None },
-            android_runtime_assets: if target == PackageTarget::AndroidRuntime {
+            android_runtime_project_json: if matches!(target, PackageTarget::AndroidRuntime | PackageTarget::AndroidTv) { project_json } else { None },
+            android_runtime_assets: if matches!(target, PackageTarget::AndroidRuntime | PackageTarget::AndroidTv) {
                 self.assets.entries.iter().filter_map(|entry| {
                     self.assets.read_bytes(&entry.rel_path).map(|bytes| (entry.rel_path.clone(), bytes.to_vec()))
                 }).collect()
@@ -5032,6 +5100,7 @@ impl VoodooEditorApp {
             android_arm64: self.package_android_arm64,
             android_armv7: self.package_android_armv7,
             android_x86_64: self.package_android_x86_64,
+            android_tv_abi_selection: self.package_android_tv_abi_selection,
             android_signing: self.package_android_signing && target == PackageTarget::Android,
             android_keystore_password: std::mem::take(&mut self.package_android_password),
         };
@@ -5113,10 +5182,10 @@ impl VoodooEditorApp {
             return;
         }
         let config = self.package_config.clone();
-        let (output_dir, apk_file_name) = if target == PackageTarget::AndroidRuntime {
-            (self.package_android_runtime_output.clone(), "voodoo-runtime-debug.apk")
-        } else {
-            (self.package_android_output.clone(), "voodoo-debug.apk")
+        let (output_dir, apk_file_name) = match target {
+            PackageTarget::AndroidRuntime => (self.package_android_runtime_output.clone(), "voodoo-runtime-debug.apk"),
+            PackageTarget::AndroidTv => (self.package_android_tv_output.clone(), "voodoo-android-tv-debug.apk"),
+            _ => (self.package_android_output.clone(), "voodoo-debug.apk"),
         };
         let serial = self.adb_selected_device.clone();
         let (tx, rx) = mpsc::channel();
@@ -5534,6 +5603,7 @@ impl VoodooEditorApp {
             package_android_arm64: true,
             package_android_armv7: false,
             package_android_x86_64: true,
+            package_android_tv_abi_selection: 0,
             package_android_signing: false,
             package_android_password: String::new(),
             package_build_running: false,
@@ -8033,7 +8103,7 @@ impl VoodooEditorApp {
                     PackageTarget::MacOS => "Build macOS Package",
                     PackageTarget::Android => "Build Android Editor Package (EXPERIMENTAL)",
                     PackageTarget::AndroidRuntime => "Build Android Runtime APK",
-                    PackageTarget::AndroidTv => "Build Android TV Package",
+                    PackageTarget::AndroidTv => "Build Android TV Runtime APK",
                     PackageTarget::Web => "Build Web Package",
                     PackageTarget::WebEditor => "Build WebEditor Package (EXPERIMENTAL)",
                     PackageTarget::SteamDeck => "Build Steam Deck Package",
@@ -8118,7 +8188,7 @@ impl VoodooEditorApp {
                             PackageTarget::SteamDeck => &mut self.package_steamdeck_output,
                             PackageTarget::RaspberryPi => &mut self.package_raspberry_pi_output,
                         };
-                        ui.label(if matches!(target, PackageTarget::Android | PackageTarget::AndroidRuntime) { "APK output folder (separate from Gradle project)" } else { "Output folder" });
+                        ui.label(if matches!(target, PackageTarget::Android | PackageTarget::AndroidRuntime | PackageTarget::AndroidTv) { "APK output folder (separate from Gradle project)" } else { "Output folder" });
                         ui.add(egui::TextEdit::singleline(output).desired_width(f32::INFINITY));
                         ui.small("Relative paths are resolved from the Voodoo Rust workspace root.");
                         if let Err(e) = package_path_status(output) {
@@ -8182,7 +8252,7 @@ impl VoodooEditorApp {
                             }
                             PackageTarget::Android | PackageTarget::AndroidRuntime | PackageTarget::AndroidTv => {
                                 ui.label(match target {
-                                    PackageTarget::AndroidTv => "Android TV native libraries · cargo-ndk",
+                                    PackageTarget::AndroidTv => "Standalone Android TV Runtime APK · Leanback + cargo-ndk + Gradle",
                                     PackageTarget::AndroidRuntime => "Standalone game APK · Runtime cdylib + Gradle",
                                     _ => "Android Editor APK · cargo-ndk + Gradle",
                                 });
@@ -8201,14 +8271,24 @@ impl VoodooEditorApp {
                                         Ok(application_id) => ui.colored_label(egui::Color32::LIGHT_GREEN, format!("Application ID: {application_id}")),
                                         Err(error) => ui.colored_label(egui::Color32::YELLOW, error),
                                     };
+                                } else if target == PackageTarget::AndroidTv {
+                                    egui::ComboBox::from_id_salt("android_tv_abi_selection")
+                                        .selected_text(match self.package_android_tv_abi_selection {
+                                            1 => "32-bit ARM only (armeabi-v7a)",
+                                            2 => "64-bit ARM only (arm64-v8a)",
+                                            _ => "Both 32-bit + 64-bit ARM (recommended)",
+                                        })
+                                        .show_ui(ui, |ui| {
+                                            ui.selectable_value(&mut self.package_android_tv_abi_selection, 0, "Both 32-bit + 64-bit ARM (recommended)");
+                                            ui.selectable_value(&mut self.package_android_tv_abi_selection, 1, "32-bit ARM only (armeabi-v7a)");
+                                            ui.selectable_value(&mut self.package_android_tv_abi_selection, 2, "64-bit ARM only (arm64-v8a)");
+                                        });
+                                    ui.small("Android selects the matching native library at install time. Both ABIs can ship in one APK.");
+                                    ui.small("Your connected TV reports armeabi-v7a, so it requires the 32-bit option.");
                                 } else {
                                     ui.horizontal(|ui| {
                                         ui.checkbox(&mut self.package_android_arm64, "arm64-v8a");
-                                        if target == PackageTarget::AndroidTv {
-                                            ui.checkbox(&mut self.package_android_x86_64, "x86_64");
-                                        } else {
-                                            ui.checkbox(&mut self.package_android_armv7, "armeabi-v7a");
-                                        }
+                                        ui.checkbox(&mut self.package_android_armv7, "armeabi-v7a");
                                     });
                                 }
                                 ui.checkbox(&mut self.package_use_jolt, "Compile with Jolt Physics (jolt-cpp)");
@@ -8235,7 +8315,7 @@ impl VoodooEditorApp {
                                 } else if target == PackageTarget::AndroidTv {
                                     ui.add_enabled(false, egui::Checkbox::new(
                                         &mut self.package_android_signing,
-                                        "Google Play AAB (Android TV launcher not configured)",
+                                        "Google Play AAB (TV release signing not configured)",
                                     ));
                                 }
                                 if target == PackageTarget::Android && self.package_android_signing {
@@ -8250,7 +8330,8 @@ impl VoodooEditorApp {
                                     });
                                     ui.small("Builds app:bundleRelease and signs the resulting .aab for Google Play.");
                                 } else if target == PackageTarget::AndroidTv {
-                                    ui.small("Builds Android TV native libraries only; the TV launcher package is a separate step.");
+                                    ui.colored_label(egui::Color32::LIGHT_GREEN, "Uses the standalone Runtime with a dedicated Leanback launcher.");
+                                    ui.small("Builds an independent Android TV APK from the open project. No Editor UI is included.");
                                 } else if target == PackageTarget::AndroidRuntime {
                                     ui.small("Builds a separate debug game APK from the currently open project. No Editor package or Editor UI is included.");
                                 } else {
@@ -8328,10 +8409,10 @@ impl VoodooEditorApp {
                                     );
                                 });
                         }
-                        let (android_apk_output, android_apk_name) = if target == PackageTarget::AndroidRuntime {
-                            (&self.package_android_runtime_output, "voodoo-runtime-debug.apk")
-                        } else {
-                            (&self.package_android_output, "voodoo-debug.apk")
+                        let (android_apk_output, android_apk_name) = match target {
+                            PackageTarget::AndroidRuntime => (&self.package_android_runtime_output, "voodoo-runtime-debug.apk"),
+                            PackageTarget::AndroidTv => (&self.package_android_tv_output, "voodoo-android-tv-debug.apk"),
+                            _ => (&self.package_android_output, "voodoo-debug.apk"),
                         };
                         let android_apk_path = {
                             let output_dir = PathBuf::from(android_apk_output.trim());
@@ -8342,7 +8423,7 @@ impl VoodooEditorApp {
                             };
                             output_dir.join(android_apk_name)
                         };
-                        if matches!(target, PackageTarget::Android | PackageTarget::AndroidRuntime) {
+                        if matches!(target, PackageTarget::Android | PackageTarget::AndroidRuntime | PackageTarget::AndroidTv) {
                             ui.separator();
                             ui.heading("USB Device Deployment");
                             ui.horizontal(|ui| {

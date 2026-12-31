@@ -1,121 +1,135 @@
 # Android TV Build & Testing
 
-This document is the starting checklist for bringing the Voodoo Rust runtime to Android TV devices. It separates requirements to investigate from tests that have actually been completed. Do not mark a platform or device as supported until the relevant build and runtime checks have passed.
+This checklist covers the standalone Voodoo Rust Android TV Runtime. Android TV is a
+separate packaging target from the classic Android Runtime APK: the engine and
+project format are shared, while the application wrapper, package identity,
+manifest, launcher metadata and packaging output are independent.
 
-## Goals
+## Packaging architecture
 
-- Build and package the Voodoo runtime for supported Android TV hardware.
-- Make the application discoverable and launchable from the Android TV home screen.
-- Support TV remotes and game controllers without requiring a touchscreen or mouse.
-- Validate rendering, asset loading, Visual Script execution, networking, stability, and performance on real TV-class hardware.
-- Keep Android TV-specific behavior isolated from desktop and ordinary Android builds where practical.
+- Android Runtime Gradle project: `packages/android-runtime`.
+- Android TV Runtime Gradle project: `packages/android-tv-runtime`.
+- Android TV application ID: `com.voodoo.rust.androidtv`.
+- Android TV output APK: `packages/android-tv/voodoo-android-tv-debug.apk` (default).
+- Android TV native library: `libvoodoo_runtime.so`; it does not package the Editor library.
+- TV content is staged under `app/src/main/assets/voodoo-runtime/` from the open Editor project.
+- TV wrapper declares Leanback launcher support and touchscreen as not required.
+- TV wrapper has its own banner, landscape launcher activity and AppCompat theme.
 
-## Current status
+The Editor's Android TV Package action builds the standalone Runtime native library,
+stages the open project and registered assets, invokes the dedicated TV Gradle
+project, and copies the resulting APK to the selected output folder. The normal
+Android Runtime project and output are not used or modified by this path.
 
-- [ ] Android TV build configuration verified.
-- [ ] Android TV manifest and launcher entry verified.
-- [ ] APK installs and launches on a physical Android TV device.
-- [ ] Remote-control navigation and Back behavior verified.
-- [ ] Game controller input verified.
-- [ ] Rendering and runtime feature tests completed.
-- [ ] Performance and stability tests completed.
+## Current implementation status
 
-No device or build result is considered tested until its model, Android version, build revision, and test outcome are recorded below.
+- [x] Dedicated Android TV Gradle application project created.
+- [x] Dedicated Android TV application ID and launcher Activity created.
+- [x] Leanback launcher intent and TV feature declaration added.
+- [x] Touchscreen declared optional.
+- [x] TV launcher banner resource added.
+- [x] Android TV package action routed through the standalone Runtime build.
+- [x] TV APK has a separate output name and ADB install/launch path.
+- [ ] Build the APK locally from the Editor on a configured Android SDK/NDK host.
+- [ ] Install and launch from a physical Android TV launcher.
+- [ ] Verify remote D-pad, Select and Back behavior.
+- [ ] Verify game controller input.
+- [ ] Validate rendering, assets, VM, networking, lifecycle and stability on TV hardware.
 
-## Development prerequisites
+A checked implementation item means source/configuration exists; it does not mean a
+successful APK build or device test has been completed.
 
-Confirm and document the exact versions and paths used by the project before treating these as fixed requirements:
+## Build prerequisites
 
-- Rust toolchain and installed Android Rust target(s).
-- Android SDK, platform tools (adb), build tools, and NDK.
-- Required native build tools and linker configuration for the Android target.
-- Any project-specific environment variables and build features.
-- A physical Android TV device or Android TV emulator image.
+- Rust toolchain with the Android target for `arm64-v8a`.
+- `cargo-ndk`.
+- Android SDK platform/build-tools 36 and platform-tools.
+- Android NDK supported by the project.
+- JDK 17+ and the Gradle wrapper distributed with `packages/android`.
+- Physical Android TV device or Android TV emulator for validation.
 
-Record the actual versions used:
+## Android TV input architecture
 
-| Component | Tested version / path |
+The first TV input pass deliberately reuses the standalone Runtime's existing
+keyboard/gameplay input state rather than introducing a second gameplay system.
+
+### Implemented remote mapping
+
+| Android TV remote input | Runtime action |
 | --- | --- |
-| Rust toolchain | TODO |
-| Android SDK | TODO |
-| Android NDK | TODO |
-| Android platform / build tools | TODO |
-| Host OS | TODO |
-| Build command and features | TODO |
+| D-pad Up | Forward (same as W) |
+| D-pad Down | Backward (same as S) |
+| D-pad Left | Strafe left (same as A) |
+| D-pad Right | Strafe right (same as D) |
+| D-pad Center / Select | Primary action (currently jump in FPS controller) |
+| Enter / Numpad Enter | Primary action |
+| Back | Left to Android system/activity navigation; not mapped to movement |
 
-## Build and packaging checklist
+The TV Java Activity traces common D-pad, Select, Back, A/B and media-play key
+events and forwards them unchanged to GameActivity. The Rust runtime logs received
+TV navigation keys. These traces are diagnostic only and do not consume input.
 
-- [ ] Identify the existing Android build path and determine whether it already supports TV devices.
-- [ ] Confirm the required Android ABI(s), starting with the ABI supported by the target device (commonly arm64-v8a).
-- [ ] Verify native libraries and all packaged assets are included in the APK.
-- [ ] Verify application ID, version metadata, minimum/target SDK settings, and signing configuration.
-- [ ] Inspect the merged Android manifest rather than relying only on source manifest files.
-- [ ] Add the Android TV launcher intent/category and required TV metadata if needed.
-- [ ] Declare touchscreen hardware as not required if the application can operate without it.
-- [ ] Confirm the app appears in the TV launcher and can be started with the remote.
-- [ ] Keep phone/tablet behavior valid if the same package is intended to support both form factors.
+This first pass is intentionally modest: D-pad gameplay and primary action are
+mapped, but there is not yet a dedicated focus-navigation layer for menus, a
+configurable remote profile, or analog gamepad-axis support. Controller events
+must be verified on hardware before claiming full gamepad support.
 
-Do not assume that a successful generic Android APK build proves Android TV compatibility.
+### Physical TV input test
 
-## Android TV application and input requirements
+- [ ] D-pad events appear in `adb logcat` under `VoodooAndroidTV`.
+- [ ] Rust runtime receives arrow key events under `RuntimeInput`.
+- [ ] D-pad movement works in an FPS project with the VM running.
+- [ ] D-pad Center / Select triggers the primary action.
+- [ ] Enter triggers the primary action when emitted by the remote.
+- [ ] Back follows expected Android system navigation and does not leave a stuck key.
+- [ ] Holding a D-pad direction produces stable movement and key release.
+- [ ] A/B and media keys are observed; behavior is documented per device.
+- [ ] USB/Bluetooth controller buttons and analog axes are tested separately.
+
+Useful filtered log command:
+
+```sh
+adb logcat -s VoodooAndroidTV:I RuntimeInput:I
+```
+
+## Device test checklist
 
 ### Launcher and display
 
-- [ ] Application is visible in the Android TV launcher.
-- [ ] App starts directly into a usable TV-friendly screen.
-- [ ] Layout is readable from typical viewing distance and respects TV safe areas.
-- [ ] Fullscreen/immersive behavior is intentional and Back/system navigation remains usable.
-- [ ] Orientation and display resizing are tested on target hardware.
-- [ ] No required interaction depends on touch, hover, or a mouse cursor.
+- [ ] APK installs successfully.
+- [ ] App appears in the Android TV launcher.
+- [ ] Launcher displays the Voodoo TV banner and app name.
+- [ ] App starts directly into the packaged project.
+- [ ] Landscape rendering and viewport sizing work.
+- [ ] Safe areas and readable UI scale are acceptable from viewing distance.
 
-### Remote control
+### Remote and controller
 
-Test the actual remote key events delivered by each target device. Expected behavior should be defined explicitly:
+- [ ] D-pad Up/Down/Left/Right reaches intended runtime navigation.
+- [ ] Center/Enter activates the focused item.
+- [ ] Back returns to a safe prior state without corrupting gameplay.
+- [ ] Focus remains visible and does not become trapped or disappear.
+- [ ] Bluetooth/USB gamepad buttons, D-pad, sticks and triggers work.
+- [ ] Controller connect/disconnect is handled safely.
 
-- D-pad Up/Down/Left/Right: move focus or navigate the active runtime UI.
-- Center/Enter: activate the focused item.
-- Back: close the current screen or return to the previous safe state; it must not unexpectedly terminate gameplay or corrupt runtime state.
-- Menu/Media keys: handle only when intentionally supported; otherwise ignore safely.
-- Focus: always show a clear focused/selected state and never lose focus in a navigable UI.
+A successful APK build does not prove remote-control compatibility. Record actual
+key events and behavior from each target device. A 3D game may use a different
+remote mapping from menu navigation.
 
-A 3D game may use different remote mappings from menus. Document the mapping and provide a gamepad path for controls that a TV remote cannot reasonably express.
+### Runtime validation
 
-### Game controllers
-
-- [ ] Detect supported Bluetooth and USB controllers.
-- [ ] Verify buttons, D-pad, analog sticks, triggers, and connection/disconnection.
-- [ ] Verify controller input does not conflict with Android system navigation.
-- [ ] Document controller mappings and unsupported devices.
-
-## Runtime validation
-
-Run tests on both a minimal sample project and a representative real project where available.
-
-- [ ] Application startup, shutdown, pause, and resume.
-- [ ] Landscape/TV display rendering, viewport resizing, and fullscreen transitions.
-- [ ] GPU renderer initialization and sustained 3D rendering.
-- [ ] Texture, material, mesh, shader, and asset loading.
-- [ ] Scene transitions and project loading.
+- [ ] Startup, pause, resume and shutdown.
+- [ ] Vulkan initialization and fallback behavior on supported hardware.
+- [ ] GLES compatibility where the device does not provide the preferred Vulkan path.
+- [ ] Mesh, texture, material, shader and asset loading.
+- [ ] Project identity and packaged project contents.
 - [ ] Visual Script VM execution and input events.
-- [ ] Audio playback, volume behavior, and audio focus.
-- [ ] Network connection, disconnect, reconnect, and multiplayer session behavior.
-- [ ] Background/foreground transitions and device sleep/wake.
-- [ ] Long-running stability and memory usage.
-- [ ] Error reporting and useful runtime logs accessible through adb logcat.
+- [ ] Audio playback and audio focus.
+- [ ] Networking and reconnect behavior.
+- [ ] Device sleep/wake and long-running stability.
+- [ ] Useful diagnostics through `adb logcat`.
 
-Mark features unsupported or not yet tested explicitly; do not infer support from another platform.
-
-## Test procedure
-
-1. Record the source branch and exact commit SHA.
-2. Record the build command, enabled Cargo features, target ABI, SDK/NDK versions, and build result.
-3. Install the APK on the target device using the project's documented install procedure (or adb install).
-4. Launch from the Android TV home screen, not only through a development command.
-5. Exercise the remote, game controller, lifecycle, rendering, assets, VM, audio, and networking checklists above.
-6. Capture relevant logs and record reproducible failures with steps to reproduce.
-7. Repeat after fixes and record the new commit SHA.
-
-Useful device diagnostics:
+## Useful device diagnostics
 
 ```sh
 adb devices
@@ -126,27 +140,16 @@ adb shell getprop ro.product.cpu.abi
 adb logcat
 ```
 
-These commands collect basic device information and logs; they are not a substitute for the project's actual build instructions.
-
 ## Test results
 
-Add one entry per tested device/build. Keep failed and partial results; they help prevent regressions.
+Record the source branch and exact commit SHA with every result.
 
 | Date | Device / emulator | Android version | ABI | Commit | Result / notes |
 | --- | --- | --- | --- | --- | --- |
-| TODO | Not tested yet | — | — | — | Initial test pending |
-
-Suggested result values: **Pass**, **Fail**, **Partial**, or **Not tested**.
-
-## Known issues and follow-up work
-
-- [ ] Determine the canonical Android build command and document it here after verifying it locally.
-- [ ] Confirm whether a dedicated Android TV manifest/flavor is needed or whether the existing Android package can safely serve both phone and TV.
-- [ ] Implement and test TV-friendly focus navigation for any runtime/editor-facing UI intended to run on TV.
-- [ ] Define default remote and game-controller mappings.
-- [ ] Establish a repeatable APK packaging and installation workflow.
-- [ ] Add Android TV build/test coverage to the platform support documentation once results exist.
+| TODO | Not tested yet | — | — | — | APK/device test pending |
 
 ## Support policy
 
-Android TV support is **experimental / unverified** until a real device has passed the build, launcher, input, runtime, and stability checks. Emulator results are useful but must be labeled as emulator tests and must not be presented as physical-device validation.
+Android TV remains **experimental / unverified** until a physical TV device passes
+the build, launcher, remote, controller, runtime and stability checks. Emulator
+results are useful but must be labeled as emulator tests.
