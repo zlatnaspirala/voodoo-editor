@@ -321,6 +321,8 @@ pub struct SavedProjectileLauncher {
     pub projectile_asset_id: u64,
     pub muzzle_offset: [f32; 3],
     pub fire_interval_sec: f32,
+    /// Suppress automatic first-person click/touch firing without disabling VM Fire Projectile nodes.
+    pub prevent_fire: bool,
 }
 
 impl Default for SavedProjectileLauncher {
@@ -329,6 +331,7 @@ impl Default for SavedProjectileLauncher {
             projectile_asset_id: 1,
             muzzle_offset: [0.0, 0.0, 0.75],
             fire_interval_sec: 0.25,
+            prevent_fire: false,
         }
     }
 }
@@ -548,6 +551,14 @@ mod tests {
         assert_eq!(decoded_asset.geometry, ProjectileGeometry::Sphere);
         assert!(!decoded_asset.attach_light);
         assert_eq!(decoded_launcher.projectile_asset_id, asset.id);
+        assert!(!decoded_launcher.prevent_fire);
+    }
+
+    #[test]
+    fn legacy_projectile_launcher_defaults_controller_fire_to_enabled() {
+        let json = r#"{"projectile_asset_id":7,"muzzle_offset":[0.0,0.0,1.0],"fire_interval_sec":0.5}"#;
+        let launcher: SavedProjectileLauncher = serde_json::from_str(json).unwrap();
+        assert!(!launcher.prevent_fire);
     }
 
     #[test]
