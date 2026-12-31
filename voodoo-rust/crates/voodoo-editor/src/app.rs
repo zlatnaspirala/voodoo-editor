@@ -477,6 +477,8 @@ struct PackageBuildOptions {
     android_arm64: bool,
     android_armv7: bool,
     android_x86_64: bool,
+    // 0 = both ARM ABIs, 1 = 32-bit only, 2 = 64-bit only.
+    android_tv_abi_selection: u8,
     android_signing: bool,
     android_keystore_password: String,
 }
@@ -1250,65 +1252,60 @@ fn build_android_runtime_apk(
         }
     }
 
-    // Android TV hardware is not guaranteed to be 64-bit. Keep the mobile
-    // Runtime on its established arm64 ABI, but build the TV package for the
-    // 32-bit ARM ABI reported by the target television.
-    let android_abi = if is_android_tv { "armeabi-v7a" } else { "arm64-v8a" };
-    let native_output = gradle_root.join("jniLibs");
-    let abi_dir = native_output.join(android_abi);
-    if let Err(error) = std::fs::create_dir_all(&abi_dir) {
-        return format!("Could not create Android Runtime native library directory: {error}");
-    }
-    let runtime_library = abi_dir.join("libvoodoo_runtime.so");
-    if runtime_library.exists() {
-        if let Err(error) = std::fs::remove_file(&runtime_library) {
-            return format!("Could not remove stale Android Runtime library: {error}");
+    // A single TV APK may carry both ARM variants. Android chooses the
+    // compatible jniLibs/<abi> directory when installing on each device.
+    let android_abis: Vec<&str> = if is_android_tv {
+        match options.android_tv_abi_selection {
+            1 => vec!["armeabi-v7a"],
+            2 => vec!["arm64-v8a"],
+            _ => vec!["armeabi-v7a", "arm64-v8a"],
         }
-    }
+    } else {
+        vec!["arm64-v8a"]
+    };
+    let native_output = gradle_root.join("jniLibs");
+    let target_dir = workspace.join("target").join(if is_android_tv { "android-tv-runtime" } else { "android-runtime" });
     let jolt_root = if options.use_jolt {
-        let root = match config.validate_jolt() {
+        Some(match config.validate_jolt() {
             Ok(path) => path,
             Err(error) => return format!("Jolt path validation failed: {error}"),
-        };
-        match build_android_jolt(&root, &ndk, Some(&sdk), android_abi) {
-            Ok(archive) => eprintln!("Android Jolt ready for {android_abi}: {}", archive.display()),
-            Err(error) => return error,
+        })
+    } else { None };
+    for android_abi in &android_abis {
+        let abi_dir = native_output.join(android_abi);
+        if let Err(error) = std::fs::create_dir_all(&abi_dir) {
+            return format!("Could not create Android Runtime native library directory: {error}");
         }
-        Some(root)
-    } else {
-        None
-    };
-
-    let target_dir = workspace.join("target").join(if is_android_tv {
-        "android-tv-runtime"
-    } else {
-        "android-runtime"
-    });
-    let mut cargo_ndk = Command::new("cargo");
-    cargo_ndk.current_dir(workspace)
-        .env("CARGO_TARGET_DIR", &target_dir)
-        .env("ANDROID_NDK_HOME", &ndk)
-        .env("ANDROID_NDK_ROOT", &ndk)
-        .env("NDK_HOME", &ndk)
-        .env("ANDROID_HOME", &sdk)
-        .env("ANDROID_SDK_ROOT", &sdk)
-        .args(["ndk", "-t", android_abi, "-o"])
-        .arg(&native_output)
-        .args(["build", "-p", "voodoo-runtime", "--lib", "--release"]);
-    if let Some(jolt) = jolt_root.as_deref() {
-        cargo_ndk.env("JOLT_PHYSICS_DIR", jolt);
-    }
-    let runtime_features = if options.use_jolt {
-        "android-standalone,voodoo-physics/jolt-cpp"
-    } else {
-        "android-standalone"
-    };
-    cargo_ndk.args(["--features", runtime_features]);
-    if let Err(error) = run_package_command(&mut cargo_ndk, "Android Runtime native library build (cargo-ndk)") {
-        return error;
-    }
-    if !runtime_library.is_file() {
-        return format!("Cargo completed, but Android Runtime library was not found: {}", runtime_library.display());
+        let runtime_library = abi_dir.join("libvoodoo_runtime.so");
+        if runtime_library.exists() {
+            if let Err(error) = std::fs::remove_file(&runtime_library) {
+                return format!("Could not remove stale Android Runtime library: {error}");
+            }
+        }
+        if let Some(jolt) = jolt_root.as_deref() {
+            match build_android_jolt(jolt, &ndk, Some(&sdk), android_abi) {
+                Ok(archive) => eprintln!("Android Jolt ready for {android_abi}: {}", archive.display()),
+                Err(error) => return error,
+            }
+        }
+        let mut cargo_ndk = Command::new("cargo");
+        cargo_ndk.current_dir(workspace)
+            .env("CARGO_TARGET_DIR", &target_dir)
+            .env("ANDROID_NDK_HOME", &ndk)
+            .env("ANDROID_NDK_ROOT", &ndk)
+            .env("NDK_HOME", &ndk)
+            .env("ANDROID_HOME", &sdk)
+            .env("ANDROID_SDK_ROOT", &sdk)
+            .args(["ndk", "-t", android_abi, "-o"])
+            .arg(&native_output)
+            .args(["build", "-p", "voodoo-runtime", "--lib", "--release"]);
+        if let Some(jolt) = jolt_root.as_deref() { cargo_ndk.env("JOLT_PHYSICS_DIR", jolt); }
+        let runtime_features = if options.use_jolt { "android-standalone,voodoo-physics/jolt-cpp" } else { "android-standalone" };
+        cargo_ndk.args(["--features", runtime_features]);
+        if let Err(error) = run_package_command(&mut cargo_ndk, &format!("Android Runtime native library build ({android_abi})")) { return error; }
+        if !runtime_library.is_file() {
+            return format!("Cargo completed, but Android Runtime library was not found: {}", runtime_library.display());
+        }
     }
 
     let wrapper = if cfg!(windows) { "gradlew.bat" } else { "gradlew" };
@@ -1360,7 +1357,7 @@ fn build_android_runtime_apk(
     if let Err(error) = std::fs::copy(&apk, &destination) {
         return format!("Could not copy {platform_label} APK to {}: {error}", destination.display());
     }
-    format!("{platform_label} APK ready: {}\nNative ABI: {android_abi}. Project '{}' ({} entities, FNV-1a {}) and {} assets packaged. Package id: {application_id}.", destination.display(), project_name, entity_count, project_hash, options.android_runtime_assets.len())
+    format!("{platform_label} APK ready: {}\nNative ABIs: {}. Project '{}' ({} entities, FNV-1a {}) and {} assets packaged. Package id: {application_id}.", destination.display(), android_abis.join(", "), project_name, entity_count, project_hash, options.android_runtime_assets.len())
 }
 
 fn run_platform_package_build(
@@ -4499,6 +4496,8 @@ pub struct VoodooEditorApp {
     package_android_arm64: bool,
     package_android_armv7: bool,
     package_android_x86_64: bool,
+    // Android TV ABI selection: both, ARM32 only, or ARM64 only.
+    package_android_tv_abi_selection: u8,
     package_android_signing: bool,
     package_android_password: String,
     package_build_running: bool,
@@ -5046,6 +5045,7 @@ impl VoodooEditorApp {
             android_arm64: self.package_android_arm64,
             android_armv7: self.package_android_armv7,
             android_x86_64: self.package_android_x86_64,
+            android_tv_abi_selection: self.package_android_tv_abi_selection,
             android_signing: self.package_android_signing && target == PackageTarget::Android,
             android_keystore_password: std::mem::take(&mut self.package_android_password),
         };
@@ -5548,6 +5548,7 @@ impl VoodooEditorApp {
             package_android_arm64: true,
             package_android_armv7: false,
             package_android_x86_64: true,
+            package_android_tv_abi_selection: 0,
             package_android_signing: false,
             package_android_password: String::new(),
             package_build_running: false,
@@ -8216,8 +8217,19 @@ impl VoodooEditorApp {
                                         Err(error) => ui.colored_label(egui::Color32::YELLOW, error),
                                     };
                                 } else if target == PackageTarget::AndroidTv {
-                                    ui.label("ABI: arm64-v8a (initial TV target)");
-                                    ui.small("The TV wrapper uses the standalone Runtime library, not the Editor library.");
+                                    egui::ComboBox::from_id_salt("android_tv_abi_selection")
+                                        .selected_text(match self.package_android_tv_abi_selection {
+                                            1 => "32-bit ARM only (armeabi-v7a)",
+                                            2 => "64-bit ARM only (arm64-v8a)",
+                                            _ => "Both 32-bit + 64-bit ARM (recommended)",
+                                        })
+                                        .show_ui(ui, |ui| {
+                                            ui.selectable_value(&mut self.package_android_tv_abi_selection, 0, "Both 32-bit + 64-bit ARM (recommended)");
+                                            ui.selectable_value(&mut self.package_android_tv_abi_selection, 1, "32-bit ARM only (armeabi-v7a)");
+                                            ui.selectable_value(&mut self.package_android_tv_abi_selection, 2, "64-bit ARM only (arm64-v8a)");
+                                        });
+                                    ui.small("Android selects the matching native library at install time. Both ABIs can ship in one APK.");
+                                    ui.small("Your connected TV reports armeabi-v7a, so it requires the 32-bit option.");
                                 } else {
                                     ui.horizontal(|ui| {
                                         ui.checkbox(&mut self.package_android_arm64, "arm64-v8a");
