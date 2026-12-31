@@ -688,6 +688,9 @@ impl HierarchyUiState {
                         launcher_changed |= ui.add(egui::DragValue::new(&mut launcher.muzzle_offset[1]).speed(0.05).prefix("Y ")).changed();
                         launcher_changed |= ui.add(egui::DragValue::new(&mut launcher.muzzle_offset[2]).speed(0.05).prefix("Z ")).changed();
                     });
+                    launcher_changed |= ui.checkbox(&mut launcher.prevent_fire, "Prevent controller auto-fire")
+                        .on_hover_text("Stops automatic first-person click/touch firing. Visual Script Fire Projectile remains available.")
+                        .changed();
                     ui.horizontal(|ui| {
                         ui.label("Fire interval");
                         launcher_changed |= ui.add(egui::DragValue::new(&mut launcher.fire_interval_sec).range(0.01..=30.0).suffix(" s")).changed();
