@@ -9245,6 +9245,8 @@ impl VoodooEditorApp {
                     }
                     PendingSpawnKind::Text3D => {
                         let name = format!("{root_name}_ChildText_{child_count}");
+                        // Spawn the child first so its mesh and Text3D component share the same entity.
+                        let eid = self.scene.spawn_entity(&name, tr, Some(root_eid));
                         let data = Text3DData::default();
                         let bucket = create_text_3d(&data.text, data.cell_size, data.depth, data.spacing);
                         let mesh = self.renderer.geometry.push_geometry(&bucket);
