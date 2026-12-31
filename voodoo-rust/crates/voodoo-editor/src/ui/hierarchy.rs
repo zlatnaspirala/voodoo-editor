@@ -660,6 +660,7 @@ impl HierarchyUiState {
                 // Projectile launcher is an optional component on any scene entity.
                 ui.separator();
                 ui.strong("Projectile Launcher");
+                let mut remove_projectile_launcher = false;
                 if let Some(launcher) = self.projectile_launchers.get_mut(&eid) {
                     let mut launcher_changed = false;
                     let selected_name = projectile_assets.iter()
@@ -687,8 +688,7 @@ impl HierarchyUiState {
                         ui.label("Fire interval");
                         launcher_changed |= ui.add(egui::DragValue::new(&mut launcher.fire_interval_sec).range(0.01..=30.0).suffix(" s")).changed();
                         if ui.small_button("Remove").clicked() {
-                            self.projectile_launchers.remove(&eid);
-                            self.scene_modified = true;
+                            remove_projectile_launcher = true;
                         }
                     });
                     if launcher_changed {
@@ -701,6 +701,10 @@ impl HierarchyUiState {
                         projectile_asset_id: projectile_assets[0].id,
                         ..SavedProjectileLauncher::default()
                     });
+                    self.scene_modified = true;
+                }
+                if remove_projectile_launcher {
+                    self.projectile_launchers.remove(&eid);
                     self.scene_modified = true;
                 }
 
