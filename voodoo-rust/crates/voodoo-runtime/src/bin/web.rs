@@ -2390,7 +2390,7 @@ mod web {
             EmdawnRhiDevice::new("#canvas", 1280, 720).expect("initialize Voodoo Emscripten RHI");
         let (width, height) = rhi.surface_size();
         let mut renderer = VoodooRenderer::new(&mut rhi);
-        let (scene, camera_mode, controller_entity, script, entity_sub_scripts, mut physics, soft_bodies, orbit, animations, cinematic_paths, network_settings, worker_bodies, video_materials, fluid_runtime) = match load_project(&mut rhi, &mut renderer) {
+        let (mut scene, camera_mode, controller_entity, script, entity_sub_scripts, mut physics, soft_bodies, orbit, animations, cinematic_paths, network_settings, worker_bodies, video_materials, fluid_runtime) = match load_project(&mut rhi, &mut renderer) {
             Ok(project) => project,
             Err(error) => {
                 panic!("Voodoo Runtime project startup failed: {error}");
