@@ -41,6 +41,7 @@ use voodoo_physics::{BodyDesc, BodyShape, CollisionEvent, MotionType, PhysicsWor
 use voodoo_render::{CullModeKind, VoodooRenderer};
 use voodoo_rhi::RhiDevice;
 use voodoo_runtime::softbody::SoftBodyRuntimeSystem;
+use voodoo_runtime::projectiles::ProjectileRuntime;
 use std::collections::{HashMap, HashSet};
 #[cfg(target_os = "emscripten")]
 use std::ffi::{c_char, CStr};
@@ -2311,6 +2312,7 @@ struct AppScriptHost<'a> {
     rhi: &'a mut dyn RhiDevice,
     entity_fluid_settings: &'a mut HashMap<EntityId, voodoo_runtime::fluid::FluidSettings>,
     fluid_runtime: &'a mut voodoo_runtime::FluidRuntimeSystem,
+    projectiles: &'a mut ProjectileRuntime,
     imported_animations: &'a mut Vec<(AnimationClip, Vec<EntityId>, bool, f32, f32, f32, bool)>,
     cinematic_paths: &'a [SavedCinematicPath],
     hierarchy_hidden_entities: &'a mut HashSet<EntityId>,
@@ -2778,6 +2780,15 @@ impl<'a> EngineScriptHost for AppScriptHost<'a> {
         self.entity_fluid_settings.remove(&eid);
         self.physics.remove_entity(eid);
         self.scene.despawn_entity(eid);
+    }
+
+    fn fire_projectile(&mut self, slot: usize) -> bool {
+        // Entity-attached scripts fire from their own launcher; the main graph uses its slot input.
+        let entity = self.active_script_entity.or_else(|| {
+            (slot < self.scene.transforms.len()).then(|| self.scene.transforms.entity_at_slot(slot))
+        });
+        let Some(entity) = entity else { return false; };
+        self.projectiles.fire(entity, self.scene, self.physics, self.renderer, self.rhi)
     }
 
     fn add_mesh(
@@ -4490,6 +4501,8 @@ pub struct VoodooEditorApp {
     pub soft_bodies: SoftBodyRuntimeSystem,
     pub entity_fluid_settings: HashMap<EntityId, voodoo_runtime::fluid::FluidSettings>,
     pub fluid_runtime: voodoo_runtime::FluidRuntimeSystem,
+    /// Shared transient projectile state used by editor Play mode and the VM.
+    pub projectile_runtime: ProjectileRuntime,
     pub net: NetworkSession,
     pub imported_animations: Vec<(AnimationClip, Vec<EntityId>, bool, f32, f32, f32, bool)>,
     pub cinematic_paths: Vec<SavedCinematicPath>,
@@ -4940,6 +4953,7 @@ impl VoodooEditorApp {
         if !self.node_canvas.script_running {
             return;
         }
+        self.projectile_runtime.sync_configuration(&self.hierarchy.projectile_launchers, &self.projectile_assets);
         let mut host = AppScriptHost {
             scene: &mut self.scene,
             physics: &mut self.physics,
@@ -4947,6 +4961,7 @@ impl VoodooEditorApp {
             rhi,
             entity_fluid_settings: &mut self.entity_fluid_settings,
             fluid_runtime: &mut self.fluid_runtime,
+            projectiles: &mut self.projectile_runtime,
             imported_animations: &mut self.imported_animations,
             cinematic_paths: &self.cinematic_paths,
             hierarchy_hidden_entities: &mut self.hierarchy_hidden_entities,
@@ -5004,6 +5019,7 @@ impl VoodooEditorApp {
         self.last_ui_event_checked = checked;
         self.last_ui_event_value = value;
         self.last_ui_event_kind = kind;
+        self.projectile_runtime.sync_configuration(&self.hierarchy.projectile_launchers, &self.projectile_assets);
         let mut host = AppScriptHost {
             scene: &mut self.scene,
             physics: &mut self.physics,
@@ -5011,6 +5027,7 @@ impl VoodooEditorApp {
             rhi,
             entity_fluid_settings: &mut self.entity_fluid_settings,
             fluid_runtime: &mut self.fluid_runtime,
+            projectiles: &mut self.projectile_runtime,
             imported_animations: &mut self.imported_animations,
             cinematic_paths: &self.cinematic_paths,
             hierarchy_hidden_entities: &mut self.hierarchy_hidden_entities,
@@ -5542,6 +5559,7 @@ impl VoodooEditorApp {
             soft_bodies: SoftBodyRuntimeSystem::default(),
             entity_fluid_settings: HashMap::new(),
             fluid_runtime: voodoo_runtime::FluidRuntimeSystem::default(),
+            projectile_runtime: ProjectileRuntime::default(),
             net: NetworkSession::new(),
             imported_animations: Vec::new(),
             cinematic_paths: Vec::new(),
@@ -5998,6 +6016,7 @@ impl VoodooEditorApp {
         }
 
         if self.node_canvas.script_running {
+            self.projectile_runtime.sync_configuration(&self.hierarchy.projectile_launchers, &self.projectile_assets);
             let mut host = AppScriptHost {
                 scene: &mut self.scene,
                 physics: &mut self.physics,
@@ -6005,6 +6024,7 @@ impl VoodooEditorApp {
                 rhi,
                 entity_fluid_settings: &mut self.entity_fluid_settings,
                 fluid_runtime: &mut self.fluid_runtime,
+                projectiles: &mut self.projectile_runtime,
                 imported_animations: &mut self.imported_animations,
                 cinematic_paths: &self.cinematic_paths,
                 hierarchy_hidden_entities: &mut self.hierarchy_hidden_entities,
@@ -8913,6 +8933,18 @@ impl VoodooEditorApp {
         };
 
         if primary_clicked && pointer_in_viewport {
+            if self.node_canvas.script_running && self.controllers.active == ControllerKind::FirstPerson {
+                let controller_entity = self.entity_sub_scripts.iter()
+                    .find(|(_, sub_script)| sub_script.is_controller)
+                    .map(|(entity, _)| *entity);
+                self.projectile_runtime.fire_controller(
+                    controller_entity,
+                    &mut self.scene,
+                    &mut self.physics,
+                    &mut self.renderer,
+                    rhi,
+                );
+            }
             if let Some(hit) = current_hit {
                 if self.node_canvas.script_running {
                     // In Play, a viewport click remains a gameplay On Ray Hit event.
