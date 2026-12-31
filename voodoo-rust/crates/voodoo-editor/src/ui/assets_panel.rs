@@ -1,5 +1,5 @@
 use crate::assets::{AssetEntry, AssetKind, AssetRegistry, PbrMaterialDocument};
-use crate::project::SavedCinematicPath;
+use crate::project::{SavedCinematicPath, SavedProjectileAsset};
 use egui::{Color32, FontId, Pos2, Rect, RichText, Shape, Stroke, Vec2};
 use std::collections::HashMap;
 use std::path::Path;
@@ -15,6 +15,7 @@ pub enum AssetsPanelAction {
     SpawnAsset(String),
     AddScriptNode(String, AssetKind),
     SelectCinematicPath(u64),
+    CreateProjectileAsset,
 }
 
 #[derive(Debug, Clone)]
@@ -571,6 +572,7 @@ impl AssetsPanelState {
         ui: &mut egui::Ui,
         assets: &mut AssetRegistry,
         cinematic_paths: &[SavedCinematicPath],
+        projectile_assets: &[SavedProjectileAsset],
         active_cinematic_path_id: u64,
     ) -> AssetsPanelAction {
         self.ensure_icon_textures(ui.ctx());
@@ -729,6 +731,33 @@ impl AssetsPanelState {
                         }
                     });
                 });
+        }
+        // Projectiles are project-owned reusable gameplay assets, not imported files.
+        ui.horizontal(|ui| {
+            ui.strong("Projectile Assets");
+            ui.label(format!("{} definitions", projectile_assets.len()));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.small_button("＋ New").clicked() {
+                    action = AssetsPanelAction::CreateProjectileAsset;
+                }
+            });
+        });
+        if projectile_assets.is_empty() {
+            ui.label(RichText::new("No projectile assets yet. Create one, then attach its launcher to any scene object.").weak());
+        } else {
+            ui.horizontal_wrapped(|ui| {
+                for projectile in projectile_assets {
+                    ui.label(format!("◉ {}", projectile.name))
+                        .on_hover_text(format!(
+                            "ID {} • {:?} • {:.1} m/s • {:.1}s lifetime • light {}",
+                            projectile.id,
+                            projectile.geometry,
+                            projectile.speed,
+                            projectile.lifetime_sec,
+                            if projectile.attach_light { "on" } else { "off" },
+                        ));
+                }
+            });
         }
         ui.separator();
 
