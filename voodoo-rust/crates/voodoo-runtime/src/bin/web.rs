@@ -461,7 +461,7 @@ mod web {
     fn load_project(
         rhi: &mut dyn RhiDevice,
         renderer: &mut VoodooRenderer,
-    ) -> Result<(Scene, u8, CompiledProgram, HashMap<EntityId, CompiledProgram>, PhysicsWorld, SoftBodyRuntimeSystem, OrbitCameraController, Vec<RuntimeAnimation>, Vec<SavedCinematicPath>, Vec<(u32, u32, f32)>, Vec<(EntityId, String, serde_json::Value)>, Vec<(voodoo_core::MaterialId, voodoo_gltf::VideoMaterialAsset)>, FluidRuntimeSystem), String> {
+    ) -> Result<(Scene, u8, Option<EntityId>, CompiledProgram, HashMap<EntityId, CompiledProgram>, PhysicsWorld, SoftBodyRuntimeSystem, OrbitCameraController, Vec<RuntimeAnimation>, Vec<SavedCinematicPath>, Vec<(u32, u32, f32)>, Vec<(EntityId, String, serde_json::Value)>, Vec<(voodoo_core::MaterialId, voodoo_gltf::VideoMaterialAsset)>, FluidRuntimeSystem), String> {
         let json = std::fs::read_to_string(PROJECT_PATH)
             .map_err(|error| format!("Could not read packaged project {PROJECT_PATH}: {error}"))?;
         let doc = SavedProjectFile::from_json(&json)?;
@@ -774,7 +774,8 @@ mod web {
             })
             .collect();
         log::info!("[RuntimeNet] Restored {} entity replication configuration(s)", network_settings.len());
-        Ok((scene, doc.camera_mode, script, entity_sub_scripts, physics, soft_bodies, orbit, runtime_animations, cinematic_paths, network_settings, worker_bodies, video_materials, fluid_runtime))
+        let controller_entity = doc.entities.iter().zip(saved_entity_ids.iter().copied()).find_map(|(saved, entity)| saved.sub_script.as_ref().filter(|sub| sub.is_controller).map(|_| entity));
+        Ok((scene, doc.camera_mode, controller_entity, script, entity_sub_scripts, physics, soft_bodies, orbit, runtime_animations, cinematic_paths, network_settings, worker_bodies, video_materials, fluid_runtime))
     }
 
     struct RuntimeScriptHost<'a> {
@@ -1654,6 +1655,30 @@ mod web {
         }
     }
 
+    /// Resolve player spawn from the scene object explicitly marked as the controller.
+    /// Editor orbit-camera state is viewport navigation, never a runtime player spawn.
+    fn controller_world_pose(scene: &mut Scene, controller: Option<EntityId>) -> Option<(Vec3, Vec3)> {
+        let entity = controller?;
+        scene.transforms.propagate();
+        let world = scene.transforms.world(entity)?;
+        let (_, rotation, position) = world.to_scale_rotation_translation();
+        Some((position, (rotation * Vec3::Z).normalize_or_zero()))
+    }
+
+    /// Keep the controller scene object attached to the physics-owned player position.
+    fn sync_controller_entity_position(scene: &mut Scene, controller: Option<EntityId>, world_position: Vec3) {
+        let Some(entity) = controller else { return };
+        scene.transforms.propagate();
+        let Some(mut local) = scene.transforms.local(entity) else { return };
+        local.translation = if let Some(parent) = scene.transforms.parent(entity) {
+            scene.transforms.world(parent)
+                .map(|matrix| matrix.inverse().transform_point3(world_position))
+                .filter(|position| position.is_finite())
+                .unwrap_or(world_position)
+        } else { world_position };
+        scene.transforms.set_local(entity, local);
+    }
+
     struct RuntimeState {
         rhi: EmdawnRhiDevice,
         renderer: VoodooRenderer,
@@ -1687,6 +1712,7 @@ mod web {
         look_dragging: bool,
         keys: [bool; 8],
         camera_mode: u8,
+        controller_entity: Option<EntityId>,
         script: CompiledProgram,
         script_vm: ScriptVm,
         script_started: bool,
@@ -2211,6 +2237,7 @@ mod web {
                 }
             }
 
+            sync_controller_entity_position(&mut state.scene, state.controller_entity, state.fps_feet);
             let horizontal_speed = state.fps_velocity.x.hypot(state.fps_velocity.z);
             if state.fps_grounded && horizontal_speed > 0.4 {
                 state.fps_bob_phase += dt * horizontal_speed * 2.1;
@@ -2363,15 +2390,25 @@ mod web {
             EmdawnRhiDevice::new("#canvas", 1280, 720).expect("initialize Voodoo Emscripten RHI");
         let (width, height) = rhi.surface_size();
         let mut renderer = VoodooRenderer::new(&mut rhi);
-        let (scene, camera_mode, script, entity_sub_scripts, mut physics, soft_bodies, orbit, animations, cinematic_paths, network_settings, worker_bodies, video_materials, fluid_runtime) = match load_project(&mut rhi, &mut renderer) {
+        let (scene, camera_mode, controller_entity, script, entity_sub_scripts, mut physics, soft_bodies, orbit, animations, cinematic_paths, network_settings, worker_bodies, video_materials, fluid_runtime) = match load_project(&mut rhi, &mut renderer) {
             Ok(project) => project,
             Err(error) => {
                 panic!("Voodoo Runtime project startup failed: {error}");
             }
         };
         let video_source_id = start_video_materials(&video_materials);
-        let forward = scene.camera.forward.normalize_or_zero();
-        let fps_feet = scene.camera.position - Vec3::Y * 1.72;
+        let (fps_feet, forward) = if camera_mode == 1 {
+            controller_world_pose(&mut scene, controller_entity).unwrap_or_else(|| {
+                log::error!("[RuntimeController] FPS mode has no valid scene object marked as Controller; spawning at world origin.");
+                (Vec3::ZERO, Vec3::Z)
+            })
+        } else {
+            (scene.camera.position - Vec3::Y * 1.72, scene.camera.forward.normalize_or_zero())
+        };
+        if camera_mode == 1 {
+            scene.camera.position = fps_feet + Vec3::Y * 1.72;
+            scene.camera.forward = forward;
+        }
         // Match the native runtime: FPS movement must be resolved by the physics
         // character controller, not by moving the camera through scene geometry.
         let fps_character_controller = if camera_mode == 1 {
@@ -2465,6 +2502,7 @@ mod web {
             look_dragging: false,
             keys: [false; 8],
             camera_mode,
+            controller_entity,
             fps_feet,
             fps_velocity: Vec3::ZERO,
             fps_grounded: true,
