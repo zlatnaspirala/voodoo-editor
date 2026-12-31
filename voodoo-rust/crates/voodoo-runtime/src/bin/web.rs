@@ -2094,6 +2094,11 @@ mod web {
         for collision in &state.physics_collisions { state.collision_entities_scratch.push(collision.entity_a); state.collision_entities_scratch.push(collision.entity_b); }
         state.collision_entities_scratch.sort_unstable();
         state.collision_entities_scratch.dedup();
+        // Sample animated GLB bones before VM fire requests resolve their muzzle transforms.
+        for animation in &mut state.animations {
+            animation.update(state.scene.time_sec, &mut state.scene.transforms);
+        }
+        state.scene.transforms.propagate();
         {
             let mut host = RuntimeScriptHost {
                 scene: &mut state.scene,
