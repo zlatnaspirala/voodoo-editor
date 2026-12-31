@@ -188,6 +188,17 @@ impl ProjectileRuntime {
         }
     }
 
+    /// Remove every transient shot when Play mode stops or the project is reset.
+    pub fn clear(&mut self, scene: &mut Scene, physics: &mut PhysicsWorld) {
+        let instances = std::mem::take(&mut self.instances);
+        for (entity, instance) in instances {
+            if instance.has_body { physics.remove_entity(entity); }
+            if let Some(light) = instance.light_entity { scene.despawn_entity(light); }
+            scene.despawn_entity(entity);
+        }
+        self.last_fire_sec.clear();
+    }
+
     /// Used by automatic controller input only; ordinary launchers never auto-fire.
     pub fn fire_controller(
         &mut self,
