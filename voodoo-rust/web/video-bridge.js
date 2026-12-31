@@ -57,7 +57,7 @@
   async function startFileBytes(id, bytes, assetPath, options) {
     const key = String(id);
     stop(key);
-    const normalized = String(assetPath).replace(/^\\/+/, "");
+    const normalized = String(assetPath).replace(/^[\\/]+/, "");
     const extension = normalized.split(".").pop().toLowerCase();
     const mime = ({
       mp4: "video/mp4", webm: "video/webm", ogv: "video/ogg",
@@ -89,7 +89,7 @@
   }
 
   async function startFile(id, assetPath, options) {
-    const normalized = String(assetPath).replace(/^\\/+/, "");
+    const normalized = String(assetPath).replace(/^[\\/]+/, "");
     if (normalized.split("/").some(part => !part || part === "." || part === "..")) {
       throw new Error("Invalid video asset path");
     }
