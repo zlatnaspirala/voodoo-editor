@@ -3,7 +3,7 @@ use crate::egui_rhi::EguiRhiRenderer;
 use crate::input::{ControllerKind, ControllerRuntime, EditorCameraState, KeyboardState};
 use crate::project::{
     ProjectState, SavedAnimationClip, SavedEntity, SavedMaterial, SavedPhysics, SavedPrimitiveKind, SavedProjectFile,
-    SavedRenderSettings, SavedMeshGeometry, SavedMeshMaterial, SavedMeshSlot, SavedGeometryRef, SavedCinematicPath, SavedNetworkSettings, SubScriptData,
+    SavedRenderSettings, SavedMeshGeometry, SavedMeshMaterial, SavedMeshSlot, SavedGeometryRef, SavedCinematicPath, SavedProjectileAsset, SavedNetworkSettings, SubScriptData,
 };
 use crate::ui::ai_node_window::AiNodeWindowState;
 use crate::ui::assets_panel::{AssetsPanelAction, AssetsPanelState};
@@ -4493,6 +4493,8 @@ pub struct VoodooEditorApp {
     pub net: NetworkSession,
     pub imported_animations: Vec<(AnimationClip, Vec<EntityId>, bool, f32, f32, f32, bool)>,
     pub cinematic_paths: Vec<SavedCinematicPath>,
+    /// Reusable projectile definitions shown in the Assets panel and referenced by launchers.
+    pub projectile_assets: Vec<SavedProjectileAsset>,
     pub active_cinematic_path_id: u64,
     next_cinematic_path_id: u64,
     pub hierarchy_hidden_entities: HashSet<EntityId>,
@@ -5543,6 +5545,7 @@ impl VoodooEditorApp {
             net: NetworkSession::new(),
             imported_animations: Vec::new(),
             cinematic_paths: Vec::new(),
+            projectile_assets: Vec::new(),
             active_cinematic_path_id: 0,
             next_cinematic_path_id: 1,
             hierarchy_hidden_entities: HashSet::new(),
@@ -10115,6 +10118,7 @@ impl VoodooEditorApp {
                 material_slots,
                 mesh_slots,
                 physics,
+                projectile_launcher: None,
                 soft_body: self.hierarchy.soft_body_settings.get(&eid).cloned(),
                 fluid: self.entity_fluid_settings.get(&eid).cloned(),
                 network,
@@ -10162,6 +10166,7 @@ impl VoodooEditorApp {
                 ControllerKind::Cinematic => 6,
             },
             cinematic_path: self.controllers.cinematic.path.clone(),
+            projectile_assets: self.projectile_assets.clone(),
             cinematic_paths: {
                 let mut paths = self.cinematic_paths.clone();
                 if let Some(asset) = paths.iter_mut().find(|asset| asset.id == self.active_cinematic_path_id) {
@@ -10867,6 +10872,7 @@ impl VoodooEditorApp {
             6 => ControllerKind::Cinematic,
             _ => ControllerKind::Orbit,
         };
+        self.projectile_assets = doc.projectile_assets.clone();
         self.cinematic_paths = doc.cinematic_paths.clone();
         if self.cinematic_paths.is_empty() && !doc.cinematic_path.keyframes.is_empty() {
             self.cinematic_paths.push(SavedCinematicPath::new(1, "Cinematic Path", doc.cinematic_path.clone()));
