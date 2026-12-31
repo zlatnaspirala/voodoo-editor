@@ -8,6 +8,7 @@ use voodoo_gltf::{
 };
 use voodoo_net::{NetEmitMask, NetTransport, NetworkSession, ReplicationPacket};
 use voodoo_physics::{MotionType, PhysicsWorld, SoftBodyKind, SoftBodySettings};
+use crate::project::{SavedProjectileAsset, SavedProjectileLauncher};
 use crate::ui::game_ui::{UiCanvas, UiElementKind, UiTextAlign};
 use crate::assets::{AssetKind, AssetRegistry};
 use voodoo_gltf::{NormalMapType, PbrMaterialTextureSet};
@@ -202,6 +203,8 @@ pub struct HierarchyUiState {
     pub pending_create_material_assets: Vec<(EntityId, MaterialId)>,
     /// XPBD components authored for scene entities.
     pub soft_body_settings: HashMap<EntityId, SoftBodySettings>,
+    /// Projectile launchers are entity components; assets are shared by stable project ID.
+    pub projectile_launchers: HashMap<EntityId, SavedProjectileLauncher>,
     pub pending_soft_body_updates: Vec<EntityId>,
     pub pending_remove_soft_body: Option<EntityId>,
     pub pending_fluid_updates: Vec<EntityId>,
@@ -238,6 +241,7 @@ impl Default for HierarchyUiState {
             pending_open_material_graph: None,
             pending_create_material_assets: Vec::new(),
             soft_body_settings: HashMap::new(),
+            projectile_launchers: HashMap::new(),
             pending_soft_body_updates: Vec::new(),
             pending_remove_soft_body: None,
             pending_fluid_updates: Vec::new(),
@@ -261,6 +265,7 @@ impl HierarchyUiState {
         hidden_entities: &std::collections::HashSet<EntityId>,
         imported_animations: &[(voodoo_gltf::AnimationClip, Vec<EntityId>, bool, f32, f32, f32, bool)],
         fluid_settings: &mut HashMap<EntityId, voodoo_runtime::fluid::FluidSettings>,
+        projectile_assets: &[SavedProjectileAsset],
     ) {
         ui.horizontal(|ui| {
             ui.heading("Scene Hierarchy");
@@ -651,6 +656,53 @@ impl HierarchyUiState {
                         delete_selected = true;
                     }
                 });
+
+                // Projectile launcher is an optional component on any scene entity.
+                ui.separator();
+                ui.strong("Projectile Launcher");
+                if let Some(launcher) = self.projectile_launchers.get_mut(&eid) {
+                    let mut launcher_changed = false;
+                    let selected_name = projectile_assets.iter()
+                        .find(|asset| asset.id == launcher.projectile_asset_id)
+                        .map(|asset| asset.name.as_str())
+                        .unwrap_or("Missing projectile asset");
+                    egui::ComboBox::from_id_salt(("projectile_launcher_asset", eid))
+                        .selected_text(selected_name)
+                        .show_ui(ui, |ui| {
+                            for asset in projectile_assets {
+                                launcher_changed |= ui.selectable_value(
+                                    &mut launcher.projectile_asset_id,
+                                    asset.id,
+                                    &asset.name,
+                                ).changed();
+                            }
+                        });
+                    ui.horizontal(|ui| {
+                        ui.label("Muzzle offset");
+                        launcher_changed |= ui.add(egui::DragValue::new(&mut launcher.muzzle_offset[0]).speed(0.05).prefix("X ")).changed();
+                        launcher_changed |= ui.add(egui::DragValue::new(&mut launcher.muzzle_offset[1]).speed(0.05).prefix("Y ")).changed();
+                        launcher_changed |= ui.add(egui::DragValue::new(&mut launcher.muzzle_offset[2]).speed(0.05).prefix("Z ")).changed();
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("Fire interval");
+                        launcher_changed |= ui.add(egui::DragValue::new(&mut launcher.fire_interval_sec).range(0.01..=30.0).suffix(" s")).changed();
+                        if ui.small_button("Remove").clicked() {
+                            self.projectile_launchers.remove(&eid);
+                            self.scene_modified = true;
+                        }
+                    });
+                    if launcher_changed {
+                        self.scene_modified = true;
+                    }
+                } else if projectile_assets.is_empty() {
+                    ui.label(egui::RichText::new("Create a Projectile Asset in the Assets panel first.").weak());
+                } else if ui.button("＋ Attach Projectile Launcher").clicked() {
+                    self.projectile_launchers.insert(eid, SavedProjectileLauncher {
+                        projectile_asset_id: projectile_assets[0].id,
+                        ..SavedProjectileLauncher::default()
+                    });
+                    self.scene_modified = true;
+                }
 
                 // Create My Own Sub-Script / Open Sub-Script action
                 ui.horizontal_wrapped(|ui| {
