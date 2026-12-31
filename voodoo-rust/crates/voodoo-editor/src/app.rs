@@ -1147,6 +1147,46 @@ fn runtime_project_fingerprint(bytes: &[u8]) -> String {
     format!("{hash:016x}")
 }
 
+/// Ensure every selected Android ABI has its Rust standard library installed.
+///
+/// Rust targets are per-toolchain dependencies, so the Editor installs only the
+/// missing targets for the toolchain active in this workspace before invoking Cargo.
+fn ensure_android_rust_targets(workspace: &Path, android_abis: &[&str]) -> Result<(), String> {
+    let mut installed = Command::new("rustup");
+    installed.current_dir(workspace).args(["target", "list", "--installed"]);
+    let output = installed.output().map_err(|error| {
+        format!(
+            "Could not run rustup to inspect Android Rust targets: {error}. Install Rust with rustup and ensure rustup is available on PATH."
+        )
+    })?;
+    if !output.status.success() {
+        return Err(format!(
+            "Could not inspect installed Rust targets (rustup exited with {}).\\n{}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr)
+        ));
+    }
+
+    let installed_targets = String::from_utf8_lossy(&output.stdout);
+    for abi in android_abis {
+        let rust_target = match *abi {
+            "armeabi-v7a" => "armv7-linux-androideabi",
+            "arm64-v8a" => "aarch64-linux-android",
+            other => return Err(format!("Unsupported Android ABI selected for Rust target setup: {other}")),
+        };
+        if installed_targets.lines().any(|line| line.trim() == rust_target) {
+            continue;
+        }
+
+        // First-time packaging may need to download the Rust standard library.
+        // Keep this in the Editor build flow so users never need a manual terminal step.
+        let mut install = Command::new("rustup");
+        install.current_dir(workspace).args(["target", "add", rust_target]);
+        run_package_command(&mut install, &format!("Install Rust Android target ({rust_target})"))?;
+    }
+    Ok(())
+}
+
 fn build_android_runtime_apk(
     target: PackageTarget,
     workspace: &Path,
@@ -1263,6 +1303,9 @@ fn build_android_runtime_apk(
     } else {
         vec!["arm64-v8a"]
     };
+    if let Err(error) = ensure_android_rust_targets(workspace, &android_abis) {
+        return format!("Android Rust target preparation failed: {error}");
+    }
     let native_output = gradle_root.join("jniLibs");
     // Remove stale libraries for ABIs excluded by the current GUI selection;
     // otherwise Gradle would silently keep packaging them from an earlier build.
