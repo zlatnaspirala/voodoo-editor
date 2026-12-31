@@ -16,6 +16,7 @@ pub enum AssetsPanelAction {
     AddScriptNode(String, AssetKind),
     SelectCinematicPath(u64),
     CreateProjectileAsset,
+    ProjectileAssetsChanged,
 }
 
 #[derive(Debug, Clone)]
@@ -745,6 +746,7 @@ impl AssetsPanelState {
         if projectile_assets.is_empty() {
             ui.label(RichText::new("No projectile assets yet. Create one, then attach its launcher to any scene object.").weak());
         } else {
+            let mut projectile_changed = false;
             for projectile in projectile_assets.iter_mut() {
                 egui::CollapsingHeader::new(format!("◉ {}", projectile.name))
                     .id_salt(("projectile_asset", projectile.id))
@@ -752,7 +754,7 @@ impl AssetsPanelState {
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.label("Name");
-                            ui.text_edit_singleline(&mut projectile.name);
+                            projectile_changed |= ui.text_edit_singleline(&mut projectile.name).changed();
                         });
                         ui.horizontal(|ui| {
                             ui.label("Geometry");
@@ -773,20 +775,21 @@ impl AssetsPanelState {
                                     .unwrap_or_else(|| "Choose a mesh asset in the next asset-picker step.".into())
                             ).weak());
                         }
-                        ui.add(egui::Slider::new(&mut projectile.speed, 0.1..=250.0).text("Speed"));
-                        ui.add(egui::Slider::new(&mut projectile.lifetime_sec, 0.05..=60.0).text("Lifetime (s)"));
-                        ui.add(egui::Slider::new(&mut projectile.radius, 0.01..=2.0).text("Physics radius"));
-                        ui.add(egui::Slider::new(&mut projectile.mass, 0.01..=100.0).text("Mass"));
-                        ui.add(egui::Slider::new(&mut projectile.restitution, 0.0..=1.0).text("Restitution"));
+                        projectile_changed |= ui.add(egui::Slider::new(&mut projectile.speed, 0.1..=250.0).text("Speed")).changed();
+                        projectile_changed |= ui.add(egui::Slider::new(&mut projectile.lifetime_sec, 0.05..=60.0).text("Lifetime (s)")).changed();
+                        projectile_changed |= ui.add(egui::Slider::new(&mut projectile.radius, 0.01..=2.0).text("Physics radius")).changed();
+                        projectile_changed |= ui.add(egui::Slider::new(&mut projectile.mass, 0.01..=100.0).text("Mass")).changed();
+                        projectile_changed |= ui.add(egui::Slider::new(&mut projectile.restitution, 0.0..=1.0).text("Restitution")).changed();
                         ui.separator();
-                        ui.checkbox(&mut projectile.attach_light, "Attach light to projectile");
+                        projectile_changed |= ui.checkbox(&mut projectile.attach_light, "Attach light to projectile").changed();
                         if projectile.attach_light {
-                            ui.color_edit_button_rgb(&mut projectile.light_color);
-                            ui.add(egui::Slider::new(&mut projectile.light_intensity, 0.0..=50.0).text("Light intensity"));
-                            ui.add(egui::Slider::new(&mut projectile.light_range, 0.1..=40.0).text("Light range"));
+                            projectile_changed |= ui.color_edit_button_rgb(&mut projectile.light_color).changed();
+                            projectile_changed |= ui.add(egui::Slider::new(&mut projectile.light_intensity, 0.0..=50.0).text("Light intensity")).changed();
+                            projectile_changed |= ui.add(egui::Slider::new(&mut projectile.light_range, 0.1..=40.0).text("Light range")).changed();
                         }
                     });
             }
+            if projectile_changed { action = AssetsPanelAction::ProjectileAssetsChanged; }
         }
         ui.separator();
 
