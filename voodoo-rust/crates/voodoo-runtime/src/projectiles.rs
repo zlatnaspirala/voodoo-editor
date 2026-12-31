@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 
 use glam::{Quat, Vec3};
-use voodoo_core::{EntityId, LightData, LightKind, Scene, Transform};
+use voodoo_core::{EntityId, LightData, LightKind, MaterialId, MeshId, Scene, Transform};
 use voodoo_gltf::{PbrMaterialAsset, create_box, create_capsule, create_cone, create_icosphere};
 use voodoo_physics::{BodyDesc, BodyShape, MotionType, PhysicsWorld};
 use voodoo_render::VoodooRenderer;
@@ -27,6 +27,8 @@ pub struct ProjectileRuntime {
     assets: Vec<SavedProjectileAsset>,
     last_fire_sec: HashMap<EntityId, f32>,
     instances: HashMap<EntityId, ProjectileInstance>,
+    /// GPU geometry/material are shared by every shot using the same reusable asset.
+    render_cache: HashMap<u64, (MeshId, MaterialId)>,
 }
 
 impl ProjectileRuntime {
@@ -98,18 +100,24 @@ impl ProjectileRuntime {
                 ProjectileGeometry::Mesh => create_icosphere(1.0, 2),
             }
         };
-        let mesh = renderer.geometry.push_geometry(&geometry);
-        let tint = Vec3::from_array(asset.light_color).clamp(Vec3::ZERO, Vec3::ONE);
-        let material_asset = PbrMaterialAsset {
-            name: format!("{}_projectile_material", asset.name),
-            base_color: if is_laser { [tint.x, tint.y, tint.z, 1.0] } else { [1.0, 0.72, 0.32, 1.0] },
-            metallic: 0.15,
-            roughness: 0.35,
-            emissive: if is_laser { (tint * asset.light_intensity.max(1.0)).to_array() } else { [0.0; 3] },
-            ior: 1.5,
-            transmission: 0.0,
+        let (mesh, material) = if let Some(&cached) = self.render_cache.get(&asset.id) {
+            cached
+        } else {
+            let mesh = renderer.geometry.push_geometry(&geometry);
+            let tint = Vec3::from_array(asset.light_color).clamp(Vec3::ZERO, Vec3::ONE);
+            let material_asset = PbrMaterialAsset {
+                name: format!("{}_projectile_material", asset.name),
+                base_color: if is_laser { [tint.x, tint.y, tint.z, 1.0] } else { [1.0, 0.72, 0.32, 1.0] },
+                metallic: 0.15,
+                roughness: 0.35,
+                emissive: if is_laser { (tint * asset.light_intensity.max(1.0)).to_array() } else { [0.0; 3] },
+                ior: 1.5,
+                transmission: 0.0,
+            };
+            let material = renderer.push_material(rhi, &material_asset);
+            self.render_cache.insert(asset.id, (mesh, material));
+            (mesh, material)
         };
-        let material = renderer.push_material(rhi, &material_asset);
         let projectile_position = if is_laser { muzzle + direction * (max_range * 0.5) } else { muzzle };
         let projectile_scale = if is_laser { Vec3::new(beam_width, beam_width, max_range) } else { Vec3::splat(radius) };
         let projectile = scene.spawn_entity(
@@ -119,17 +127,31 @@ impl ProjectileRuntime {
         );
         scene.attach_mesh(projectile, mesh, material, geometry.bounds);
 
-        let has_body = !is_laser;
+        let has_body = true;
         let mass = if asset.mass.is_finite() { asset.mass.max(0.001) } else { 0.15 };
         let restitution = if asset.restitution.is_finite() { asset.restitution.clamp(0.0, 1.0) } else { 0.15 };
-        if has_body {
+        // Lasers use a short-lived static beam collider so the same collision-event
+        // cleanup handles impacts on every physics backend; physical shots stay dynamic.
+        let (shape, motion) = if is_laser {
+            (
+                BodyShape::Box {
+                    half_extents: Vec3::new(beam_width * 0.5, beam_width * 0.5, max_range * 0.5),
+                },
+                MotionType::Static,
+            )
+        } else {
             let shape = match asset.geometry {
                 ProjectileGeometry::Box => BodyShape::Box { half_extents: Vec3::splat(radius * 0.5) },
                 _ => BodyShape::Sphere { radius },
             };
-            physics.add_body(projectile, Transform { translation: muzzle, rotation, scale: Vec3::ONE }, BodyDesc {
-                shape, motion: MotionType::Dynamic, mass, restitution,
-            });
+            (shape, MotionType::Dynamic)
+        };
+        physics.add_body(projectile, Transform {
+            translation: projectile_position,
+            rotation,
+            scale: Vec3::ONE,
+        }, BodyDesc { shape, motion, mass, restitution });
+        if !is_laser {
             let speed = if asset.speed.is_finite() { asset.speed.clamp(0.0, 500.0) } else { 28.0 };
             physics.apply_impulse(projectile, direction * speed * mass);
         }
