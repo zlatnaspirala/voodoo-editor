@@ -796,7 +796,7 @@ impl AssetsPanelState {
                                 .show_ui(ui, |ui| {
                                     ui.selectable_value(&mut selected_mesh, String::new(), "Use primitive fallback");
                                     for path in &mesh_assets {
-                                        ui.selectable_value(&mut selected_mesh, path.clone(), path);
+                                        ui.selectable_value(&mut selected_mesh, path.clone(), path.as_str());
                                     }
                                 });
                             if projectile.mesh_asset.as_ref().map(|mesh| mesh.asset.as_str()) !=
