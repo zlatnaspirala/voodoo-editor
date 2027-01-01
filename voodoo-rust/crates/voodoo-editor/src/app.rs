@@ -2788,7 +2788,9 @@ impl<'a> EngineScriptHost for AppScriptHost<'a> {
             (slot < self.scene.transforms.len()).then(|| self.scene.transforms.entity_at_slot(slot))
         });
         let Some(entity) = entity else { return false; };
-        self.projectiles.fire(entity, self.scene, self.physics, self.renderer, self.rhi)
+        let fired = self.projectiles.fire(entity, self.scene, self.physics, self.renderer, self.rhi);
+        let _ = self.projectiles.take_pending_worker_registrations();
+        fired
     }
 
     fn add_mesh(
@@ -8951,6 +8953,7 @@ impl VoodooEditorApp {
                     &mut self.renderer,
                     rhi,
                 );
+                let _ = self.projectile_runtime.take_pending_worker_registrations();
             }
             if let Some(hit) = current_hit {
                 if self.node_canvas.script_running {
