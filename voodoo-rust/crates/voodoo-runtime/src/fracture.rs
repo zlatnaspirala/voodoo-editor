@@ -98,9 +98,9 @@ impl FractureRuntimeSystem {
         let source_local = scene.transforms.local(source_entity)
             .ok_or(FractureRuntimeError::SourceTransformMissing)?;
         let source_parent = scene.parent(source_entity);
-        let source_name = scene.entities.get(source_entity)
-            .map(|meta| meta.name.clone())
-            .unwrap_or_else(|| "Fracture".to_string());
+        let (source_name, source_active) = scene.entities.get(source_entity)
+            .map(|meta| (meta.name.clone(), meta.active))
+            .unwrap_or_else(|| ("Fracture".to_string(), true));
 
         // Slice before mutating the scene so invalid planes leave the source untouched.
         let PlaneSliceResult { positive, negative } =
@@ -140,12 +140,17 @@ impl FractureRuntimeSystem {
             negative_local.geometry.bounds,
         );
 
-        // Preserve source render flags; fragments are otherwise normal scene meshes.
+        // Preserve source visibility/activation as well as shadow behavior. A hidden
+        // or disabled source must not unexpectedly become visible after a fracture call.
+        if let Some(meta) = scene.entities.get_mut(positive_entity) { meta.active = source_active; }
+        if let Some(meta) = scene.entities.get_mut(negative_entity) { meta.active = source_active; }
         if let Some(instance) = scene.instances.iter_mut().find(|item| item.entity == positive_entity) {
             instance.cast_shadows = source_instance.cast_shadows;
+            instance.visible = source_instance.visible;
         }
         if let Some(instance) = scene.instances.iter_mut().find(|item| item.entity == negative_entity) {
             instance.cast_shadows = source_instance.cast_shadows;
+            instance.visible = source_instance.visible;
         }
         if let Some(instance) = scene.instances.iter_mut().find(|item| item.entity == source_entity) {
             instance.visible = false;
