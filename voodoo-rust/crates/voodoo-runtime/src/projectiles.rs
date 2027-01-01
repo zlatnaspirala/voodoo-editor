@@ -7,7 +7,7 @@ use std::hash::{Hash, Hasher};
 
 use glam::{Quat, Vec3};
 use voodoo_core::{EntityId, LightData, LightKind, MaterialId, MeshId, Scene, Transform};
-use voodoo_gltf::{PbrMaterialAsset, create_box, create_capsule, create_cone, create_icosphere};
+use voodoo_gltf::{PbrMaterialAsset, create_box, create_bullet, create_capsule, create_cone, create_icosphere};
 use voodoo_physics::{BodyDesc, BodyShape, MotionType, PhysicsWorld};
 use voodoo_render::VoodooRenderer;
 use voodoo_rhi::RhiDevice;
@@ -138,8 +138,8 @@ impl ProjectileRuntime {
                 ProjectileGeometry::Capsule => create_capsule(0.55, 0.85, 12, 20),
                 ProjectileGeometry::Box => create_box(Vec3::splat(0.5)),
                 ProjectileGeometry::Cone => create_cone(0.85, 2.0, 24),
-                // Custom mesh geometry is resolved in the asset-import stage; retain a safe
-                // visible fallback until that asset has been decoded into the runtime cache.
+                ProjectileGeometry::Bullet => create_bullet(0.38, 2.0, 24),
+                // Keep old project files using the removed Mesh option loadable.
                 ProjectileGeometry::Mesh => create_icosphere(1.0, 2),
             }
         };
