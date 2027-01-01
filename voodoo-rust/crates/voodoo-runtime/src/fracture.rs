@@ -118,8 +118,9 @@ impl FractureRuntimeSystem {
         let parent_axis = source_local.to_matrix()
             .transform_vector3(local_axis)
             .normalize_or_zero();
-        let source_width = (source_geometry.bounds_max - source_geometry.bounds_min)
-            .dot(local_axis.abs());
+        // GeometryBucket stores a bounding sphere rather than AABB min/max.
+        // Its diameter is a conservative scale for a visible separation gap.
+        let source_width = source_geometry.bounds.radius * 2.0;
         // Keep a clearly visible gap even when the authored separation is tiny.
         let visible_gap = separation.max(source_width.abs() * 0.15).max(0.02);
         let half_gap = visible_gap * 0.5;
