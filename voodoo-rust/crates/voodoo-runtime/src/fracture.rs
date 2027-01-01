@@ -111,18 +111,18 @@ impl FractureRuntimeSystem {
         let negative_local = recenter_fragment(negative);
         let mut positive_transform = fragment_transform(source_local, positive_local.centroid);
         let mut negative_transform = fragment_transform(source_local, negative_local.centroid);
-        // Fragment translations are expressed in the parent's coordinate space,
-        // while the slicing plane is expressed in mesh-local space. Transform the
-        // axis through the source basis before applying the gap.
+        // Fragment translations are in parent space. Rotate the local cut normal
+        // without applying scale to the direction; account for scale separately in
+        // the displacement distance below.
         let local_axis = plane_normal.normalize_or_zero();
-        let parent_axis = source_local.to_matrix()
-            .transform_vector3(local_axis)
-            .normalize_or_zero();
-        // GeometryBucket stores a bounding sphere rather than AABB min/max.
-        // Its diameter is a conservative scale for a visible separation gap.
-        let source_width = source_geometry.bounds.radius * 2.0;
-        // Keep a clearly visible gap even when the authored separation is tiny.
-        let visible_gap = separation.max(source_width.abs() * 0.15).max(0.02);
+        let parent_axis = (source_local.rotation * local_axis).normalize_or_zero();
+        // GeometryBucket stores a bounding sphere. Estimate the cut object's width
+        // along the scaled normal, then move each half by a quarter of that width.
+        // This makes the cut visibly open instead of leaving the fragments nearly
+        // touching at the original center point.
+        let scaled_axis_length = (source_local.scale * local_axis).length();
+        let source_width = source_geometry.bounds.radius * 2.0 * scaled_axis_length;
+        let visible_gap = separation.max(source_width.abs() * 0.5).max(0.02);
         let half_gap = visible_gap * 0.5;
         positive_transform.translation += parent_axis * half_gap;
         negative_transform.translation -= parent_axis * half_gap;
