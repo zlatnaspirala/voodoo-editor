@@ -215,6 +215,8 @@ pub enum OpCode {
     ScaleEntity { slot_reg: u16, factor_reg: u16 },
     AddScale { slot_reg: u16, delta_reg: u16 },
     DespawnEntity { slot_reg: u16 },
+    /// Slice an entity using its editor-authored Destruction Mesh component.
+    SliceMesh { slot_reg: u16 },
     FireProjectile { slot_reg: u16, dst_fired: u16 },
     AttachProjectileLauncher {
         slot_reg: u16,
