@@ -74,7 +74,9 @@ impl ProjectileRuntime {
         assets: &[SavedProjectileAsset],
     ) {
         self.launchers.clone_from(launchers);
-        self.assets.clone_from_slice(assets);
+        // Asset collections can grow or shrink while the editor is running; unlike
+        // clone_from_slice, Vec::clone_from accepts a different source length.
+        self.assets = assets.to_vec();
         self.last_fire_sec.retain(|entity, _| self.launchers.contains_key(entity));
     }
 
