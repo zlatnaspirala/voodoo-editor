@@ -702,13 +702,26 @@ impl HierarchyUiState {
                         self.scene_modified = true;
                     }
                 } else if projectile_assets.is_empty() {
-                    ui.label(egui::RichText::new("Create a Projectile Asset in the Assets panel first.").weak());
-                } else if ui.button("＋ Attach Projectile Launcher").clicked() {
-                    self.projectile_launchers.insert(eid, SavedProjectileLauncher {
-                        projectile_asset_id: projectile_assets[0].id,
-                        ..SavedProjectileLauncher::default()
+                    ui.label(egui::RichText::new("No Projectile assets exist yet. Create one in Assets → Projectiles.").weak());
+                } else {
+                    // Choose the reusable asset as part of the attach action, rather than silently taking the first entry.
+                    let mut selected_asset_id = projectile_assets[0].id;
+                    ui.horizontal(|ui| {
+                        egui::ComboBox::from_id_salt(("attach_projectile_asset", eid))
+                            .selected_text(projectile_assets.iter().find(|asset| asset.id == selected_asset_id).map(|asset| asset.name.as_str()).unwrap_or("Select projectile"))
+                            .show_ui(ui, |ui| {
+                                for asset in projectile_assets {
+                                    ui.selectable_value(&mut selected_asset_id, asset.id, &asset.name);
+                                }
+                            });
+                        if ui.button("＋ Attach").clicked() {
+                            self.projectile_launchers.insert(eid, SavedProjectileLauncher {
+                                projectile_asset_id: selected_asset_id,
+                                ..SavedProjectileLauncher::default()
+                            });
+                            self.scene_modified = true;
+                        }
                     });
-                    self.scene_modified = true;
                 }
                 if remove_projectile_launcher {
                     self.projectile_launchers.remove(&eid);
