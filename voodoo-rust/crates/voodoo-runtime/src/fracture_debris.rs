@@ -51,6 +51,8 @@ struct DebrisBody {
 #[derive(Default)]
 pub struct FractureDebrisSystem {
     bodies: HashMap<EntityId, DebrisBody>,
+    // Reused each tick so iterating keys does not allocate in steady state.
+    scratch: Vec<EntityId>,
 }
 
 impl FractureDebrisSystem {
@@ -66,6 +68,7 @@ impl FractureDebrisSystem {
         if self.bodies.contains_key(&entity) || !scene.entities.contains_key(entity) {
             return false;
         }
+        scene.transforms.propagate();
         let Some(instance) = scene.instances.iter().find(|i| i.entity == entity) else {
             return false;
         };
@@ -138,8 +141,10 @@ impl FractureDebrisSystem {
         let dt = dt.min(0.1);
         const GRAVITY: Vec3 = Vec3::new(0.0, -9.81, 0.0);
 
-        let entities: Vec<EntityId> = self.bodies.keys().copied().collect();
-        for entity in entities {
+        self.scratch.clear();
+        self.scratch.extend(self.bodies.keys().copied());
+        for index in 0..self.scratch.len() {
+            let entity = self.scratch[index];
             if !scene.entities.contains_key(entity) {
                 if let Some(body) = self.bodies.remove(&entity) {
                     scene.kinematic.remove(body.collider);
