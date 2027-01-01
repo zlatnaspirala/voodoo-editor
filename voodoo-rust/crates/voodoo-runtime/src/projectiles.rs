@@ -3,6 +3,7 @@
 //! Launcher configuration belongs to scene entities; projectile instances are
 //! independent world-space entities so detaching a launcher never despawns a shot.
 use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
 
 use glam::{Quat, Vec3};
 use voodoo_core::{EntityId, LightData, LightKind, MaterialId, MeshId, Scene, Transform};
@@ -28,7 +29,7 @@ pub struct ProjectileRuntime {
     last_fire_sec: HashMap<EntityId, f32>,
     instances: HashMap<EntityId, ProjectileInstance>,
     /// GPU geometry/material are shared by every shot using the same reusable asset.
-    render_cache: HashMap<u64, (MeshId, MaterialId)>,
+    render_cache: HashMap<u64, (u64, MeshId, MaterialId)>,
     /// New shots are handed to the optional WebAssembly physics worker after VM execution.
     pending_worker_registrations: Vec<EntityId>,
 }
@@ -121,8 +122,31 @@ impl ProjectileRuntime {
                 ProjectileGeometry::Mesh => create_icosphere(1.0, 2),
             }
         };
-        let (mesh, material) = if let Some(&cached) = self.render_cache.get(&asset.id) {
-            cached
+        // The asset ID is stable while its editable definition can change; include a
+        // serialized signature so switching Physical/Laser or changing its appearance
+        // never reuses a stale GPU material from an earlier version of the asset.
+        let mut signature_hasher = std::collections::hash_map::DefaultHasher::new();
+        serde_json::to_string(&asset).unwrap_or_default().hash(&mut signature_hasher);
+        let asset_signature = signature_hasher.finish();
+        let (mesh, material) = if let Some(&(signature, mesh, material)) = self.render_cache.get(&asset.id) {
+            if signature == asset_signature {
+                (mesh, material)
+            } else {
+                let mesh = renderer.geometry.push_geometry(&geometry);
+                let tint = Vec3::from_array(asset.light_color).clamp(Vec3::ZERO, Vec3::ONE);
+                let material_asset = PbrMaterialAsset {
+                    name: format!("{}_projectile_material", asset.name),
+                    base_color: if is_laser { [tint.x, tint.y, tint.z, 1.0] } else { [1.0, 0.72, 0.32, 1.0] },
+                    metallic: 0.15,
+                    roughness: 0.35,
+                    emissive: if is_laser { (tint * asset.light_intensity.max(1.0)).to_array() } else { [0.0; 3] },
+                    ior: 1.5,
+                    transmission: 0.0,
+                };
+                let material = renderer.push_material(rhi, &material_asset);
+                self.render_cache.insert(asset.id, (asset_signature, mesh, material));
+                (mesh, material)
+            }
         } else {
             let mesh = renderer.geometry.push_geometry(&geometry);
             let tint = Vec3::from_array(asset.light_color).clamp(Vec3::ZERO, Vec3::ONE);
@@ -136,7 +160,7 @@ impl ProjectileRuntime {
                 transmission: 0.0,
             };
             let material = renderer.push_material(rhi, &material_asset);
-            self.render_cache.insert(asset.id, (mesh, material));
+            self.render_cache.insert(asset.id, (asset_signature, mesh, material));
             (mesh, material)
         };
         let projectile_position = if is_laser { muzzle + direction * (max_range * 0.5) } else { muzzle };
