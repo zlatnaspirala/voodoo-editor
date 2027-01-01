@@ -119,7 +119,7 @@ A cube sliced into two convex pieces is the first Jolt acceptance test. Each pie
 - [x] Resolve movement against static AABB blockers through the existing `move_and_slide_fast` solver; the caller supplies the fixed-step delta.
 - [x] Convert resolved world displacement through the parent world matrix before updating the fragment's local transform.
 - [x] Remove expired fragment colliders and despawn their scene entities; remove colliders when debris is detached.
-- [x] Keep the steady-state simulation loop allocation-free per body; document that entity-key collection is currently built once per step and should be replaced with reusable scratch storage if profiling warrants it.
+- [x] Reuse the entity-key scratch buffer so the steady-state tick does not allocate while enumerating debris.
 - [x] Document limitations: no true angular inertia, no realistic chunk-to-chunk rigid-body response, and conservative sphere-derived AABB collision for non-box geometry.
 
 **Stage 3 implementation notes (dev)**
@@ -127,7 +127,7 @@ A cube sliced into two convex pieces is the first Jolt acceptance test. Each pie
 - Added `FractureDebrisSystem` and `FractureDebrisSettings` in `voodoo-runtime::fracture_debris`.
 - `attach_pair` activates both entities returned by `FractureRuntimeSystem::split_entity_by_plane`; it rolls back the first registration if the second fails.
 - Each piece owns independent linear velocity, gravity scale, age/lifetime, sleep state, and optional visual-only angular velocity.
-- The collider uses a conservative cube derived from the fragment's local bounding sphere and world scale. It collides with existing `StaticBlocker` AABBs and the configured custom floor; it does not collide dynamically with other debris.
+- The collider uses a conservative cube derived from the fragment's local bounding sphere and a Frobenius-norm world-scale bound, including nested non-uniform transforms. It collides with existing `StaticBlocker` AABBs and the configured custom floor; it does not collide dynamically with other debris.
 - `step` must be called by the host runtime/editor fixed-step loop. Stage 3 is therefore implemented as a reusable runtime adapter, but the fracture trigger and fixed-step call site are not yet wired into Play/VM.
 - Added tests for floor settling and independent fragment velocity. Cargo execution and visual runtime acceptance are still pending; do not mark the Stage 3 exit verified until those tests pass and a two-piece runtime smoke test succeeds.
 
