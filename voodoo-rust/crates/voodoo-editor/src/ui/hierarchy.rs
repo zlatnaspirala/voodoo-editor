@@ -708,26 +708,29 @@ impl HierarchyUiState {
                     ui.label(egui::RichText::new("No Projectile assets exist yet. Create one in Assets → Projectiles.").weak());
                 } else {
                     // Choose the reusable asset as part of the attach action, rather than silently taking the first entry.
-                    let selected_asset_id = self.projectile_asset_selection.entry(eid).or_insert(projectile_assets[0].id);
-                    if !projectile_assets.iter().any(|asset| asset.id == *selected_asset_id) {
-                        *selected_asset_id = projectile_assets[0].id;
+                    let mut selected_asset_id = *self.projectile_asset_selection.entry(eid).or_insert(projectile_assets[0].id);
+                    if !projectile_assets.iter().any(|asset| asset.id == selected_asset_id) {
+                        selected_asset_id = projectile_assets[0].id;
                     }
+                    let mut attach_selected = false;
                     ui.horizontal(|ui| {
                         egui::ComboBox::from_id_salt(("attach_projectile_asset", eid))
-                            .selected_text(projectile_assets.iter().find(|asset| asset.id == *selected_asset_id).map(|asset| asset.name.as_str()).unwrap_or("Select projectile"))
+                            .selected_text(projectile_assets.iter().find(|asset| asset.id == selected_asset_id).map(|asset| asset.name.as_str()).unwrap_or("Select projectile"))
                             .show_ui(ui, |ui| {
                                 for asset in projectile_assets {
-                                    ui.selectable_value(selected_asset_id, asset.id, &asset.name);
+                                    ui.selectable_value(&mut selected_asset_id, asset.id, &asset.name);
                                 }
                             });
-                        if ui.button("＋ Attach").clicked() {
-                            self.projectile_launchers.insert(eid, SavedProjectileLauncher {
-                                projectile_asset_id: *selected_asset_id,
-                                ..SavedProjectileLauncher::default()
-                            });
-                            self.scene_modified = true;
-                        }
+                        attach_selected = ui.button("＋ Attach").clicked();
                     });
+                    self.projectile_asset_selection.insert(eid, selected_asset_id);
+                    if attach_selected {
+                        self.projectile_launchers.insert(eid, SavedProjectileLauncher {
+                            projectile_asset_id: selected_asset_id,
+                            ..SavedProjectileLauncher::default()
+                        });
+                        self.scene_modified = true;
+                    }
                 }
                 if remove_projectile_launcher {
                     self.projectile_launchers.remove(&eid);
