@@ -9,7 +9,6 @@ use std::collections::HashMap;
 use glam::{Quat, Vec3};
 use voodoo_core::{EntityId, KinematicId, Scene};
 use crate::fracture::FractureFragments;
-use voodoo_core::Transform;
 
 #[derive(Debug, Clone, Copy)]
 pub struct FractureDebrisSettings {
