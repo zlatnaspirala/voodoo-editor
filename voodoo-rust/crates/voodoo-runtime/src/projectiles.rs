@@ -173,7 +173,7 @@ impl ProjectileRuntime {
             let tint = Vec3::from_array(asset.light_color).clamp(Vec3::ZERO, Vec3::ONE);
             let material_asset = PbrMaterialAsset {
                 name: format!("{}_projectile_material", asset.name),
-                base_color: if is_laser { [tint.x, tint.y, tint.z, 1.0] } else { asset.base_color },
+                base_color: asset.base_color,
                 metallic: asset.metallic.clamp(0.0, 1.0),
                 roughness: asset.roughness.clamp(0.02, 1.0),
                 emissive: if is_laser { (tint * asset.light_intensity.max(1.0)).to_array() } else { asset.emissive },
