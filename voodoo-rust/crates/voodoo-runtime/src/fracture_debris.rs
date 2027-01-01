@@ -77,11 +77,16 @@ impl FractureDebrisSystem {
             return false;
         };
         let center = world.transform_point3(bounds.center);
-        // The Frobenius norm is a conservative upper bound even when nested
-        // non-uniform scales introduce shear into the world matrix.
-        let scale = (world.x_axis.truncate().length_squared()
-            + world.y_axis.truncate().length_squared()
-            + world.z_axis.truncate().length_squared()).sqrt();
+        // Bound the largest singular value without inflating identity transforms.
+        // sqrt(||M||_1 * ||M||_inf) remains conservative under nested shear.
+        let x = world.x_axis.truncate();
+        let y = world.y_axis.truncate();
+        let z = world.z_axis.truncate();
+        let norm_one = x.abs().element_sum().max(y.abs().element_sum()).max(z.abs().element_sum());
+        let norm_inf = (x.x.abs() + y.x.abs() + z.x.abs())
+            .max(x.y.abs() + y.y.abs() + z.y.abs())
+            .max(x.z.abs() + y.z.abs() + z.z.abs());
+        let scale = (norm_one * norm_inf).sqrt();
         let half = Vec3::splat((bounds.radius * scale).max(0.01));
         let collider = scene.kinematic.register_mover(
             format!("fracture_debris_{entity:?}"),
