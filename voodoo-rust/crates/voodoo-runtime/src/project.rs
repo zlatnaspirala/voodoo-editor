@@ -658,6 +658,34 @@ mod tests {
     }
 
     #[test]
+    fn destruction_mesh_settings_round_trip_and_legacy_default() {
+        let legacy = r#"{
+            "name":"LegacyCube","active":true,
+            "transform":{"translation":[0.0,0.0,0.0],"rotation":[0.0,0.0,0.0,1.0],"scale":[1.0,1.0,1.0]},
+            "primitive":"Box","water":null,"light":null,"material":null,
+            "physics":null,"vertex_anim":null,"sprite":null
+        }"#;
+        let mut entity: SavedEntity = serde_json::from_str(legacy).unwrap();
+        assert!(entity.destruction_mesh.is_none());
+
+        entity.destruction_mesh = Some(SavedDestructionMesh {
+            enabled: false,
+            slice_normal: [0.0, 1.0, 0.0],
+            slice_distance: 0.25,
+            separation: 0.12,
+            impulse: 6.5,
+            max_fragments: 48,
+        });
+        let encoded = serde_json::to_string(&entity).unwrap();
+        let decoded: SavedEntity = serde_json::from_str(&encoded).unwrap();
+        let settings = decoded.destruction_mesh.unwrap();
+        assert!(!settings.enabled);
+        assert_eq!(settings.slice_normal, [0.0, 1.0, 0.0]);
+        assert!((settings.slice_distance - 0.25).abs() < f32::EPSILON);
+        assert_eq!(settings.max_fragments, 48);
+    }
+
+    #[test]
     fn legacy_entity_without_scene_camera_deserializes() {
         let json = r#"{
             "name":"LegacyCube","active":true,
