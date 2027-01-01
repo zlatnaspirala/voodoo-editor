@@ -744,9 +744,10 @@ impl ScriptVm {
                     let slot = self.registers[*slot_reg as usize].as_usize();
                     host.despawn_entity(slot);
                 }
-                OpCode::SliceMesh { slot_reg } => {
+                OpCode::SliceMesh { slot_reg, dst_sliced } => {
                     let slot = self.registers[*slot_reg as usize].as_usize();
-                    let _ = host.slice_mesh(slot);
+                    let sliced = host.slice_mesh(slot);
+                    self.registers[*dst_sliced as usize] = Value::Bool(sliced);
                 }
                 OpCode::FireProjectile { slot_reg, dst_fired } => {
                     let slot = self.registers[*slot_reg as usize].as_usize();
