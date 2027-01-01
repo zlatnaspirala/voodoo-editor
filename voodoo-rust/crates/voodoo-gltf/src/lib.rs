@@ -19,7 +19,7 @@ pub use ply::{PlyFormat, PlyKind, load_ply_bytes};
 #[cfg(feature = "editor-inspection")]
 pub use ply::{PlySummary, inspect_ply_summary};
 pub use procedural::{
-    create_box, create_capsule, create_cone, create_cylinder, create_icosphere, create_pbr_sphere,
+    create_box, create_bullet, create_capsule, create_cone, create_cylinder, create_icosphere, create_pbr_sphere,
     create_plane, create_sprite_quad, create_subdivided_box, create_terrain_grid, create_torus,
     create_torus_knot, create_named_geometry, create_text_3d,
 };
