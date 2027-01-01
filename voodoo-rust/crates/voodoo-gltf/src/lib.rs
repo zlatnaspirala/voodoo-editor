@@ -1,5 +1,6 @@
 pub mod animation;
 pub mod geometry;
+pub mod fracture;
 pub mod loader;
 pub mod lod_builder;
 pub mod morph;
@@ -8,6 +9,7 @@ pub mod procedural;
 pub mod terrain_json;
 
 pub use animation::{AnimationChannel, AnimationClip, AnimationValues, parse_bvh_animation};
+pub use fracture::{MeshFragment, PlaneSliceResult, SliceError, slice_mesh_by_plane, slice_mesh_by_plane_with_epsilon};
 pub use geometry::{GeometryBucket, LodRange, Meshlet64, PackedVertex, PbrMapChannel, PbrMaterialAsset, PbrMaterialTextureSet, NormalMapType, VideoMaterialAsset, VideoMaterialFit, VideoMaterialSource};
 pub use loader::{
     GltfError, ImportedMesh, ImportedNode, ImportedSplatCloud, SceneImport, load_glb_async,
