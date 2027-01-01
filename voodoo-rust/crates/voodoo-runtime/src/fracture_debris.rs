@@ -150,6 +150,7 @@ impl FractureDebrisSystem {
             if body.lifetime_seconds > 0.0 && body.age >= body.lifetime_seconds {
                 scene.kinematic.remove(body.collider);
                 self.bodies.remove(&entity);
+                scene.despawn_entity(entity);
                 continue;
             }
             body.age += dt;
