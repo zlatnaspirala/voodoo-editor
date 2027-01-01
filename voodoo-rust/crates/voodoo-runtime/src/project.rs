@@ -295,6 +295,11 @@ pub struct SavedProjectileAsset {
     pub radius: f32,
     pub mass: f32,
     pub restitution: f32,
+    /// Editable PBR appearance shared by every projectile spawned from this asset.
+    pub base_color: [f32; 4],
+    pub metallic: f32,
+    pub roughness: f32,
+    pub emissive: [f32; 3],
     /// Maximum beam length for laser projectiles.
     pub max_range: f32,
     /// Laser beam thickness in world units.
@@ -319,6 +324,10 @@ impl Default for SavedProjectileAsset {
             radius: 0.08,
             mass: 0.15,
             restitution: 0.15,
+            base_color: [1.0, 0.72, 0.32, 1.0],
+            metallic: 0.15,
+            roughness: 0.35,
+            emissive: [0.0, 0.0, 0.0],
             max_range: 60.0,
             beam_width: 0.025,
             attach_light: false,
