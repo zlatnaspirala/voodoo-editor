@@ -81,6 +81,7 @@ impl FractureRuntimeSystem {
         source_geometry: &voodoo_gltf::GeometryBucket,
         plane_normal: Vec3,
         plane_distance: f32,
+        separation: f32,
     ) -> Result<FractureFragments, FractureRuntimeError> {
         if !scene.entities.contains_key(source_entity) {
             return Err(FractureRuntimeError::SourceEntityMissing);
@@ -108,8 +109,14 @@ impl FractureRuntimeSystem {
 
         let positive_local = recenter_fragment(positive);
         let negative_local = recenter_fragment(negative);
-        let positive_transform = fragment_transform(source_local, positive_local.centroid);
-        let negative_transform = fragment_transform(source_local, negative_local.centroid);
+        let mut positive_transform = fragment_transform(source_local, positive_local.centroid);
+        let mut negative_transform = fragment_transform(source_local, negative_local.centroid);
+        // The slicer returns geometrically adjacent halves. Move each pivot in
+        // opposite local-space directions so the configured gap is visible at once.
+        let separation_axis = plane_normal.normalize_or_zero();
+        let half_gap = separation.max(0.0) * 0.5;
+        positive_transform.translation += separation_axis * half_gap;
+        negative_transform.translation -= separation_axis * half_gap;
 
         // The MegaGeometryPool is append-only: every fragment receives its own mesh
         // allocation, preventing writes or later simulation from touching shared assets.
@@ -174,9 +181,7 @@ impl FractureRuntimeSystem {
         self.fractured_sources.get(&source).copied()
     }
 
-    /// Restore source visibility and hide its fragments without destroying their
-    /// generated meshes. This is useful for reset/undo; mesh-pool reclamation is
-    /// intentionally deferred until the renderer has a safe free-list API.
+    /// Restore one source before the editor removes its Play-session fragment entities.
     pub fn restore_source(&mut self, scene: &mut Scene, source: EntityId) -> bool {
         let Some(fragments) = self.fractured_sources.remove(&source) else {
             return false;
@@ -193,6 +198,17 @@ impl FractureRuntimeSystem {
         }
         scene.instances_dirty = true;
         true
+    }
+
+    /// Restore every source at the end of Play. The editor then despawns all
+    /// entities created after its Play baseline, including these hidden fragments.
+    pub fn restore_all(&mut self, scene: &mut Scene) -> usize {
+        let sources: Vec<EntityId> = self.fractured_sources.keys().copied().collect();
+        let mut restored = 0;
+        for source in sources {
+            restored += usize::from(self.restore_source(scene, source));
+        }
+        restored
     }
 }
 
