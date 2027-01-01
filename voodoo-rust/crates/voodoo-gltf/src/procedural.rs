@@ -321,6 +321,18 @@ pub fn create_bullet(radius: f32, length: f32, sectors: u32) -> GeometryBucket {
     for sector in 0..sectors {
         indices.extend_from_slice(&[center, sector + 1, sector]);
     }
+    // Close the nose with a single tip vertex instead of leaving a tiny open ring.
+    let tip = vertices.len() as u32;
+    vertices.push(PackedVertex {
+        position: [0.0, 0.0, nose_tip],
+        normal: [0.0, 0.0, 1.0],
+        tangent: [1.0, 0.0, 0.0, 1.0],
+        uv: [0.5, 1.0],
+    });
+    let last_ring = (profile.len() as u32 - 1) * stride;
+    for sector in 0..sectors {
+        indices.extend_from_slice(&[last_ring + sector, last_ring + sector + 1, tip]);
+    }
     finalize_bucket(vertices, indices)
 }
 
