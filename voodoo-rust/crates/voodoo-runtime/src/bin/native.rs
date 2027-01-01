@@ -1490,7 +1490,7 @@ fn frame(s:&mut RuntimeState,dt:f32){
   s.net_entities_scratch.sort_unstable();
   s.net_entities_scratch.dedup();
   {let mut host=RuntimeScriptHost{scene:&mut s.scene,renderer:&mut s.renderer,rhi:&mut s.rhi,physics:&mut s.physics,net:&mut s.net,animations:&mut s.animations,cinematic_paths:&s.cinematic_paths,cinematic_playback:&mut s.cinematic_playback,fluid_runtime:&mut s.fluid_runtime,projectiles:&mut s.projectiles,active_script_entity:None,dt};execute_sub_script_frame(&s.entity_sub_scripts,&mut s.entity_sub_script_vms,&mut s.sub_scripts_dispatched_loaded,&s.active_sub_script_ids,&s.collision_entities_scratch,&s.net_entities_scratch,&mut host)}
-  s.projectiles.update(dt,&s.physics_collisions,&mut s.scene,&mut s.physics);
+  let _ = s.projectiles.update(dt,&s.physics_collisions,&mut s.scene,&mut s.physics);
   for (slot_u32, _) in s.net.tracked_slots() {
    if !s.net.owns_entity(slot_u32) { continue; }
    let slot = slot_u32 as usize;
