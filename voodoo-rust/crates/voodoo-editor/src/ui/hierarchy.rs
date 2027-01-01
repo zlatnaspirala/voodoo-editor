@@ -8,7 +8,7 @@ use voodoo_gltf::{
 };
 use voodoo_net::{NetEmitMask, NetTransport, NetworkSession, ReplicationPacket};
 use voodoo_physics::{MotionType, PhysicsWorld, SoftBodyKind, SoftBodySettings};
-use crate::project::{SavedProjectileAsset, SavedProjectileLauncher};
+use crate::project::{SavedDestructionMesh, SavedProjectileAsset, SavedProjectileLauncher};
 use crate::ui::game_ui::{UiCanvas, UiElementKind, UiTextAlign};
 use crate::assets::{AssetKind, AssetRegistry};
 use voodoo_gltf::{NormalMapType, PbrMaterialTextureSet};
@@ -208,6 +208,8 @@ pub struct HierarchyUiState {
     pub soft_body_settings: HashMap<EntityId, SoftBodySettings>,
     /// Projectile launchers are entity components; assets are shared by stable project ID.
     pub projectile_launchers: HashMap<EntityId, SavedProjectileLauncher>,
+    /// Per-entity Destruction Mesh settings; generated fragments are runtime-only.
+    pub destruction_meshes: HashMap<EntityId, SavedDestructionMesh>,
     /// Remembers the asset selected in the attach picker for each hierarchy entity.
     pub projectile_asset_selection: HashMap<EntityId, u64>,
     pub pending_soft_body_updates: Vec<EntityId>,
@@ -248,6 +250,7 @@ impl Default for HierarchyUiState {
             pending_create_material_assets: Vec::new(),
             soft_body_settings: HashMap::new(),
             projectile_launchers: HashMap::new(),
+            destruction_meshes: HashMap::new(),
             projectile_asset_selection: HashMap::new(),
             pending_soft_body_updates: Vec::new(),
             pending_remove_soft_body: None,
@@ -663,6 +666,45 @@ impl HierarchyUiState {
                         delete_selected = true;
                     }
                 });
+
+                // This component configures destruction without replacing the source mesh.
+                ui.separator();
+                ui.strong("Destruction Mesh");
+                if let Some(settings) = self.destruction_meshes.get_mut(&eid) {
+                    let mut changed = false;
+                    changed |= ui.checkbox(&mut settings.enabled, "Component Enabled").changed();
+                    ui.label("Slice Plane (local space)");
+                    ui.horizontal(|ui| {
+                        ui.label("Normal:");
+                        for axis in 0..3 {
+                            changed |= ui.add(egui::DragValue::new(&mut settings.slice_normal[axis]).speed(0.02).range(-1.0..=1.0).prefix(["X ", "Y ", "Z "][axis])).changed();
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("Distance:");
+                        changed |= ui.add(egui::DragValue::new(&mut settings.slice_distance).speed(0.05)).changed();
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("Fragment gap:");
+                        changed |= ui.add(egui::DragValue::new(&mut settings.separation).speed(0.01).range(0.0..=2.0)).changed();
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("Impulse:");
+                        changed |= ui.add(egui::DragValue::new(&mut settings.impulse).speed(0.1).range(0.0..=100.0)).changed();
+                        ui.label("Max fragments:");
+                        changed |= ui.add(egui::DragValue::new(&mut settings.max_fragments).range(2..=512)).changed();
+                    });
+                    ui.small("Settings are saved with this entity. The original mesh remains unchanged until slicing is triggered.");
+                    if ui.small_button("Remove Destruction Mesh").clicked() {
+                        self.destruction_meshes.remove(&eid);
+                        self.scene_modified = true;
+                    } else if changed {
+                        self.scene_modified = true;
+                    }
+                } else if ui.button("＋ Attach Destruction Mesh").on_hover_text("Add destruction settings without changing this entity's mesh or transform.").clicked() {
+                    self.destruction_meshes.insert(eid, SavedDestructionMesh::default());
+                    self.scene_modified = true;
+                }
 
                 // Projectile launcher is an optional component on any scene entity.
                 ui.separator();
