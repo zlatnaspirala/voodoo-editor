@@ -183,7 +183,7 @@ mod tests {
     fn debris_scene(y: f32) -> (Scene, EntityId) {
         let mut scene = Scene::new();
         let entity = scene.spawn_entity("fragment", Transform::from_position(Vec3::new(0.0, y, 0.0)), None);
-        scene.attach_mesh(entity, voodoo_core::MeshId::null(), voodoo_core::MaterialId::null(),
+        scene.attach_mesh(entity, voodoo_core::MeshId(0), voodoo_core::MaterialId(0),
             BoundingSphere { center: Vec3::ZERO, radius: 0.5 });
         scene.transforms.propagate();
         (scene, entity)
@@ -204,7 +204,7 @@ mod tests {
     fn debris_entities_have_independent_velocity() {
         let (mut scene, a) = debris_scene(3.0);
         let b = scene.spawn_entity("second", Transform::from_position(Vec3::new(4.0, 3.0, 0.0)), None);
-        scene.attach_mesh(b, voodoo_core::MeshId::null(), voodoo_core::MaterialId::null(),
+        scene.attach_mesh(b, voodoo_core::MeshId(0), voodoo_core::MaterialId(0),
             BoundingSphere { center: Vec3::ZERO, radius: 0.5 });
         scene.transforms.propagate();
         let mut debris = FractureDebrisSystem::default();
