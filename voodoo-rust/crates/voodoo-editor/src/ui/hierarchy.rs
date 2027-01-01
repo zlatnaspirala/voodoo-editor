@@ -208,6 +208,8 @@ pub struct HierarchyUiState {
     pub soft_body_settings: HashMap<EntityId, SoftBodySettings>,
     /// Projectile launchers are entity components; assets are shared by stable project ID.
     pub projectile_launchers: HashMap<EntityId, SavedProjectileLauncher>,
+    /// Remembers the asset selected in the attach picker for each hierarchy entity.
+    pub projectile_asset_selection: HashMap<EntityId, u64>,
     pub pending_soft_body_updates: Vec<EntityId>,
     pub pending_remove_soft_body: Option<EntityId>,
     pub pending_fluid_updates: Vec<EntityId>,
@@ -246,6 +248,7 @@ impl Default for HierarchyUiState {
             pending_create_material_assets: Vec::new(),
             soft_body_settings: HashMap::new(),
             projectile_launchers: HashMap::new(),
+            projectile_asset_selection: HashMap::new(),
             pending_soft_body_updates: Vec::new(),
             pending_remove_soft_body: None,
             pending_fluid_updates: Vec::new(),
@@ -705,18 +708,21 @@ impl HierarchyUiState {
                     ui.label(egui::RichText::new("No Projectile assets exist yet. Create one in Assets → Projectiles.").weak());
                 } else {
                     // Choose the reusable asset as part of the attach action, rather than silently taking the first entry.
-                    let mut selected_asset_id = projectile_assets[0].id;
+                    let selected_asset_id = self.projectile_asset_selection.entry(eid).or_insert(projectile_assets[0].id);
+                    if !projectile_assets.iter().any(|asset| asset.id == *selected_asset_id) {
+                        *selected_asset_id = projectile_assets[0].id;
+                    }
                     ui.horizontal(|ui| {
                         egui::ComboBox::from_id_salt(("attach_projectile_asset", eid))
-                            .selected_text(projectile_assets.iter().find(|asset| asset.id == selected_asset_id).map(|asset| asset.name.as_str()).unwrap_or("Select projectile"))
+                            .selected_text(projectile_assets.iter().find(|asset| asset.id == *selected_asset_id).map(|asset| asset.name.as_str()).unwrap_or("Select projectile"))
                             .show_ui(ui, |ui| {
                                 for asset in projectile_assets {
-                                    ui.selectable_value(&mut selected_asset_id, asset.id, &asset.name);
+                                    ui.selectable_value(selected_asset_id, asset.id, &asset.name);
                                 }
                             });
                         if ui.button("＋ Attach").clicked() {
                             self.projectile_launchers.insert(eid, SavedProjectileLauncher {
-                                projectile_asset_id: selected_asset_id,
+                                projectile_asset_id: *selected_asset_id,
                                 ..SavedProjectileLauncher::default()
                             });
                             self.scene_modified = true;
