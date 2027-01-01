@@ -3,7 +3,7 @@ use crate::egui_rhi::EguiRhiRenderer;
 use crate::input::{ControllerKind, ControllerRuntime, EditorCameraState, KeyboardState};
 use crate::project::{
     ProjectState, SavedAnimationClip, SavedEntity, SavedMaterial, SavedPhysics, SavedPrimitiveKind, SavedProjectFile,
-    SavedRenderSettings, SavedMeshGeometry, SavedMeshMaterial, SavedMeshSlot, SavedGeometryRef, SavedCinematicPath, SavedProjectileAsset, SavedNetworkSettings, SubScriptData,
+    SavedRenderSettings, SavedMeshGeometry, SavedMeshMaterial, SavedMeshSlot, SavedGeometryRef, SavedCinematicPath, SavedProjectileAsset, SavedProjectileLauncher, SavedNetworkSettings, SubScriptData,
 };
 use crate::ui::ai_node_window::AiNodeWindowState;
 use crate::ui::assets_panel::{AssetsPanelAction, AssetsPanelState};
@@ -2313,6 +2313,7 @@ struct AppScriptHost<'a> {
     entity_fluid_settings: &'a mut HashMap<EntityId, voodoo_runtime::fluid::FluidSettings>,
     fluid_runtime: &'a mut voodoo_runtime::FluidRuntimeSystem,
     projectiles: &'a mut ProjectileRuntime,
+    projectile_launchers: &'a mut HashMap<EntityId, SavedProjectileLauncher>,
     imported_animations: &'a mut Vec<(AnimationClip, Vec<EntityId>, bool, f32, f32, f32, bool)>,
     cinematic_paths: &'a [SavedCinematicPath],
     hierarchy_hidden_entities: &'a mut HashSet<EntityId>,
@@ -2791,6 +2792,27 @@ impl<'a> EngineScriptHost for AppScriptHost<'a> {
         let fired = self.projectiles.fire(entity, self.scene, self.physics, self.renderer, self.rhi);
         let _ = self.projectiles.take_pending_worker_registrations();
         fired
+    }
+
+    fn attach_projectile_launcher(&mut self, slot: usize, asset_id: u64, interval_sec: f32, muzzle_offset: Vec3) -> bool {
+        let entity = self.active_script_entity.or_else(|| (slot < self.scene.transforms.len()).then(|| self.scene.transforms.entity_at_slot(slot)));
+        let Some(entity) = entity else { return false; };
+        let launcher = SavedProjectileLauncher {
+            projectile_asset_id: asset_id,
+            muzzle_offset: muzzle_offset.to_array(),
+            fire_interval_sec: interval_sec,
+            ..SavedProjectileLauncher::default()
+        };
+        if !self.projectiles.attach_launcher(entity, launcher.clone()) { return false; }
+        self.projectile_launchers.insert(entity, launcher);
+        true
+    }
+
+    fn detach_projectile_launcher(&mut self, slot: usize) -> bool {
+        let entity = self.active_script_entity.or_else(|| (slot < self.scene.transforms.len()).then(|| self.scene.transforms.entity_at_slot(slot)));
+        let Some(entity) = entity else { return false; };
+        self.projectile_launchers.remove(&entity);
+        self.projectiles.detach_launcher(entity)
     }
 
     fn add_mesh(
@@ -4964,6 +4986,7 @@ impl VoodooEditorApp {
             entity_fluid_settings: &mut self.entity_fluid_settings,
             fluid_runtime: &mut self.fluid_runtime,
             projectiles: &mut self.projectile_runtime,
+            projectile_launchers: &mut self.hierarchy.projectile_launchers,
             imported_animations: &mut self.imported_animations,
             cinematic_paths: &self.cinematic_paths,
             hierarchy_hidden_entities: &mut self.hierarchy_hidden_entities,
@@ -5030,6 +5053,7 @@ impl VoodooEditorApp {
             entity_fluid_settings: &mut self.entity_fluid_settings,
             fluid_runtime: &mut self.fluid_runtime,
             projectiles: &mut self.projectile_runtime,
+            projectile_launchers: &mut self.hierarchy.projectile_launchers,
             imported_animations: &mut self.imported_animations,
             cinematic_paths: &self.cinematic_paths,
             hierarchy_hidden_entities: &mut self.hierarchy_hidden_entities,
@@ -6027,6 +6051,7 @@ impl VoodooEditorApp {
                 entity_fluid_settings: &mut self.entity_fluid_settings,
                 fluid_runtime: &mut self.fluid_runtime,
                 projectiles: &mut self.projectile_runtime,
+                projectile_launchers: &mut self.hierarchy.projectile_launchers,
                 imported_animations: &mut self.imported_animations,
                 cinematic_paths: &self.cinematic_paths,
                 hierarchy_hidden_entities: &mut self.hierarchy_hidden_entities,
