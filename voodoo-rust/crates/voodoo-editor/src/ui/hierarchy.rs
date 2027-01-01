@@ -670,6 +670,7 @@ impl HierarchyUiState {
                 // This component configures destruction without replacing the source mesh.
                 ui.separator();
                 ui.strong("Destruction Mesh");
+                let mut remove_destruction_mesh = false;
                 if let Some(settings) = self.destruction_meshes.get_mut(&eid) {
                     let mut changed = false;
                     changed |= ui.checkbox(&mut settings.enabled, "Component Enabled").changed();
@@ -695,18 +696,20 @@ impl HierarchyUiState {
                         changed |= ui.add(egui::DragValue::new(&mut settings.max_fragments).range(2..=512)).changed();
                     });
                     ui.small("Settings are saved with this entity. The original mesh remains unchanged until slicing is triggered.");
-                    if ui.small_button("Remove Destruction Mesh").clicked() {
-                        self.destruction_meshes.remove(&eid);
-                        self.scene_modified = true;
-                    } else if changed {
+                    remove_destruction_mesh = ui.small_button("Remove Destruction Mesh").clicked();
+                    if changed {
                         self.scene_modified = true;
                     }
                 } else if ui.button("＋ Attach Destruction Mesh").on_hover_text("Add destruction settings without changing this entity's mesh or transform.").clicked() {
                     self.destruction_meshes.insert(eid, SavedDestructionMesh::default());
                     self.scene_modified = true;
                 }
+                if remove_destruction_mesh {
+                    self.destruction_meshes.remove(&eid);
+                    self.scene_modified = true;
+                }
 
-                // Projectile launcher is an optional component on any scene entity.
+                // Projectile launcher                // Projectile launcher is an optional component on any scene entity.
                 ui.separator();
                 ui.strong("Projectile Launcher");
                 let mut remove_projectile_launcher = false;
