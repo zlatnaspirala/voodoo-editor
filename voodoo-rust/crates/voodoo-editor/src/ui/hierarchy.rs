@@ -210,6 +210,8 @@ pub struct HierarchyUiState {
     pub projectile_launchers: HashMap<EntityId, SavedProjectileLauncher>,
     /// Per-entity Destruction Mesh settings; generated fragments are runtime-only.
     pub destruction_meshes: HashMap<EntityId, SavedDestructionMesh>,
+    /// Entity whose geometry should be sliced after the inspector pass.
+    pub pending_destruction_slice: Option<EntityId>,
     /// Remembers the asset selected in the attach picker for each hierarchy entity.
     pub projectile_asset_selection: HashMap<EntityId, u64>,
     pub pending_soft_body_updates: Vec<EntityId>,
@@ -251,6 +253,7 @@ impl Default for HierarchyUiState {
             soft_body_settings: HashMap::new(),
             projectile_launchers: HashMap::new(),
             destruction_meshes: HashMap::new(),
+            pending_destruction_slice: None,
             projectile_asset_selection: HashMap::new(),
             pending_soft_body_updates: Vec::new(),
             pending_remove_soft_body: None,
@@ -696,7 +699,10 @@ impl HierarchyUiState {
                         ui.label("Max fragments:");
                         changed |= ui.add(egui::DragValue::new(&mut settings.max_fragments).range(2..=512)).changed();
                     });
-                    ui.small("Settings are saved with this entity. The original mesh remains unchanged until slicing is triggered.");
+                    ui.small("Settings are saved with this entity. Stage 1 slices render geometry; physics rebuilding follows in Stage 2.");
+                    if ui.button("Slice Mesh").on_hover_text("Split this mesh using the configured local-space plane.").clicked() {
+                        self.pending_destruction_slice = Some(eid);
+                    }
                     remove_destruction_mesh = ui.small_button("Remove Destruction Mesh").clicked();
                     if changed {
                         self.scene_modified = true;
