@@ -7532,9 +7532,8 @@ impl VoodooEditorApp {
                                         };
                                         match result {
                                             Ok(()) => {
-                                                self.project.status_message = format!("Destruction Mesh: sliced entity {:?} into two fragments.", entity);
-                                                self.project.dirty = true;
-                                                self.has_uncommitted_edit = true;
+                                                // Fracture is transient Play state: never dirty or serialize the edit-mode project.
+                                                self.project.status_message = format!("Destruction Mesh: sliced entity {:?} into two temporary fragments.", entity);
                                             }
                                             Err(message) => {
                                                 self.project.status_message = format!("Destruction Mesh: {message}");
