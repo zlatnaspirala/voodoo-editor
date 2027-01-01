@@ -83,6 +83,8 @@ pub trait EngineScriptHost {
     fn scale_entity(&mut self, _slot: usize, _factor: Vec3) {}
     fn add_scale(&mut self, _slot: usize, _delta: Vec3) {}
     fn despawn_entity(&mut self, _slot: usize) {}
+    /// Slice a scene entity using its attached Destruction Mesh settings.
+    fn slice_mesh(&mut self, _slot: usize) -> bool { false }
     /// Fire the reusable projectile configured on the selected scene entity.
     /// Hosts return false when the slot has no launcher or its cooldown is active.
     fn fire_projectile(&mut self, _slot: usize) -> bool { false }
@@ -741,6 +743,10 @@ impl ScriptVm {
                 OpCode::DespawnEntity { slot_reg } => {
                     let slot = self.registers[*slot_reg as usize].as_usize();
                     host.despawn_entity(slot);
+                }
+                OpCode::SliceMesh { slot_reg } => {
+                    let slot = self.registers[*slot_reg as usize].as_usize();
+                    let _ = host.slice_mesh(slot);
                 }
                 OpCode::FireProjectile { slot_reg, dst_fired } => {
                     let slot = self.registers[*slot_reg as usize].as_usize();
