@@ -323,10 +323,36 @@ mod tests {
     use crate::procedural::create_box;
 
     fn assert_closed_mesh(fragment: &MeshFragment) {
+        use std::collections::HashMap;
+
         let indices = &fragment.geometry.lod_indices[0];
         assert_eq!(indices.len() % 3, 0);
         assert!(indices.iter().all(|&index| (index as usize) < fragment.geometry.vertices.len()));
         assert!(fragment.volume_estimate > 0.0);
+
+        // Surface vertices are intentionally duplicated at material/normal seams.
+        // Compare quantized positions so this checks geometric watertightness, not index reuse.
+        let quantize = |position: [f32; 3]| -> (i64, i64, i64) {
+            (
+                (position[0] * 100_000.0).round() as i64,
+                (position[1] * 100_000.0).round() as i64,
+                (position[2] * 100_000.0).round() as i64,
+            )
+        };
+        let mut edge_counts: HashMap<((i64, i64, i64), (i64, i64, i64)), usize> = HashMap::new();
+        for triangle in indices.chunks_exact(3) {
+            for edge in 0..3 {
+                let a = quantize(fragment.geometry.vertices[triangle[edge] as usize].position);
+                let b = quantize(fragment.geometry.vertices[triangle[(edge + 1) % 3] as usize].position);
+                let key = if a <= b { (a, b) } else { (b, a) };
+                *edge_counts.entry(key).or_default() += 1;
+            }
+        }
+        assert!(
+            edge_counts.values().all(|&count| count == 2),
+            "fragment contains open or non-manifold geometric edges: {:?}",
+            edge_counts.iter().filter(|(_, count)| **count != 2).collect::<Vec<_>>()
+        );
     }
 
     #[test]
