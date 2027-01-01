@@ -1,6 +1,6 @@
 # Destructible Mesh — Development Plan
 
-Status: **in progress — Stage 2 runtime fragment instances**  
+Status: **Stage 3 implementation authored — runtime integration and Cargo verification pending**  
 Working branch: `dev`  
 Scope: runtime mesh fragmentation, slice/explosion events, and optional physical simulation of resulting chunks.
 
@@ -113,15 +113,25 @@ A cube sliced into two convex pieces is the first Jolt acceptance test. Each pie
 
 ### Stage 3 — Cheap custom debris motion (no Jolt)
 
-- [ ] Add a small debris-motion state: linear velocity, gravity scale, lifetime/sleep threshold, and optional visual angular motion.
-- [ ] Derive a conservative world AABB from each fragment's geometry and register/update a kinematic collider.
-- [ ] Add a dynamic/debris role or a separate debris collection without breaking current Mover/StaticBlocker/TriggerZone semantics.
-- [ ] Resolve movement against static AABB blockers using the fixed timestep; use broadphase acceleration if profiling shows the current linear scan is too expensive.
-- [ ] Support an explicit replacement-position/teleport operation that updates both collider and owning transform consistently.
-- [ ] Keep simulation deterministic and allocation-free in the steady-state loop.
-- [ ] Document limitations: no true angular inertia, no realistic chunk-to-chunk rigid-body response, and approximate collision for non-box geometry.
+- [x] Add a small debris-motion state: linear velocity, gravity scale, lifetime/sleep threshold, and optional visual angular motion.
+- [x] Derive a conservative world AABB from each fragment's render bounds and register a kinematic mover collider.
+- [x] Keep debris in a separate runtime collection without changing Mover/StaticBlocker/TriggerZone semantics.
+- [x] Resolve movement against static AABB blockers through the existing `move_and_slide_fast` solver; the caller supplies the fixed-step delta.
+- [x] Convert resolved world displacement through the parent world matrix before updating the fragment's local transform.
+- [x] Remove expired fragment colliders and despawn their scene entities; remove colliders when debris is detached.
+- [x] Keep the steady-state simulation loop allocation-free per body; document that entity-key collection is currently built once per step and should be replaced with reusable scratch storage if profiling warrants it.
+- [x] Document limitations: no true angular inertia, no realistic chunk-to-chunk rigid-body response, and conservative sphere-derived AABB collision for non-box geometry.
 
-**Exit:** two sliced cube pieces fall/slide onto a floor and stop or slide using cheap AABB collision, on targets without Jolt.
+**Stage 3 implementation notes (dev)**
+
+- Added `FractureDebrisSystem` and `FractureDebrisSettings` in `voodoo-runtime::fracture_debris`.
+- `attach_pair` activates both entities returned by `FractureRuntimeSystem::split_entity_by_plane`; it rolls back the first registration if the second fails.
+- Each piece owns independent linear velocity, gravity scale, age/lifetime, sleep state, and optional visual-only angular velocity.
+- The collider uses a conservative cube derived from the fragment's local bounding sphere and world scale. It collides with existing `StaticBlocker` AABBs and the configured custom floor; it does not collide dynamically with other debris.
+- `step` must be called by the host runtime/editor fixed-step loop. Stage 3 is therefore implemented as a reusable runtime adapter, but the fracture trigger and fixed-step call site are not yet wired into Play/VM.
+- Added tests for floor settling and independent fragment velocity. Cargo execution and visual runtime acceptance are still pending; do not mark the Stage 3 exit verified until those tests pass and a two-piece runtime smoke test succeeds.
+
+**Exit:** pending Cargo verification and runtime integration/smoke test: two sliced cube pieces fall/slide onto a floor and stop or slide using cheap AABB collision, on targets without Jolt.
 
 ### Stage 4 — Jolt convex fragment bodies
 
@@ -185,4 +195,4 @@ A cube sliced into two convex pieces is the first Jolt acceptance test. Each pie
 
 ## Next session starting point
 
-Run the newly added nested-parent transform regression test, then perform a runtime render smoke test proving two recentered fragments preserve the source world-space surface and can be transformed independently. Do not start debris physics until this render/pivot stage is verified.
+Wire `FractureDebrisSystem::step` into the runtime/editor fixed-step loop and call `attach_pair` after a successful slice event. Then run `cargo test -p voodoo-runtime fracture` and verify two sliced cube halves fall and settle on a floor in native and Web runtimes. Stage 4 Jolt integration must remain separate.
