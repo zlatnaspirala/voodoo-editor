@@ -77,9 +77,11 @@ impl FractureDebrisSystem {
             return false;
         };
         let center = world.transform_point3(bounds.center);
-        let scale = world.x_axis.truncate().length()
-            .max(world.y_axis.truncate().length())
-            .max(world.z_axis.truncate().length());
+        // The Frobenius norm is a conservative upper bound even when nested
+        // non-uniform scales introduce shear into the world matrix.
+        let scale = (world.x_axis.truncate().length_squared()
+            + world.y_axis.truncate().length_squared()
+            + world.z_axis.truncate().length_squared()).sqrt();
         let half = Vec3::splat((bounds.radius * scale).max(0.01));
         let collider = scene.kinematic.register_mover(
             format!("fracture_debris_{entity:?}"),
