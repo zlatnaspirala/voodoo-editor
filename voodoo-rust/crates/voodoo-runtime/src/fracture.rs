@@ -235,4 +235,38 @@ mod tests {
         let actual = fragment.to_matrix().transform_point3(Vec3::ZERO);
         assert!((actual - expected).length() < 1.0e-4);
     }
+
+    #[test]
+    fn recentered_fragment_preserves_world_position_under_nested_parent() {
+        let parent = Transform {
+            translation: Vec3::new(-3.0, 5.0, 2.0),
+            rotation: glam::Quat::from_rotation_z(-0.35),
+            scale: Vec3::new(1.25, 0.8, 1.6),
+        };
+        let source = Transform {
+            translation: Vec3::new(4.0, -2.0, 7.0),
+            rotation: glam::Quat::from_rotation_y(0.7),
+            scale: Vec3::new(2.0, 1.5, 0.5),
+        };
+        let centroid = Vec3::new(0.5, -0.25, 0.75);
+        let fragment = fragment_transform(source, centroid);
+
+        let expected_world = parent.to_matrix()
+            * source.to_matrix()
+            * Mat4::from_translation(centroid);
+        let actual_world = parent.to_matrix() * fragment.to_matrix();
+
+        for local_point in [
+            Vec3::ZERO,
+            Vec3::new(0.2, -0.4, 0.7),
+            Vec3::new(-1.0, 0.5, 0.25),
+        ] {
+            let expected = expected_world.transform_point3(local_point);
+            let actual = actual_world.transform_point3(local_point);
+            assert!(
+                (actual - expected).length() < 1.0e-4,
+                "nested fragment point moved: expected {expected:?}, got {actual:?}"
+            );
+        }
+    }
 }
