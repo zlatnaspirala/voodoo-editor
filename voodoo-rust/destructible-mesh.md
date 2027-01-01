@@ -1,6 +1,6 @@
 # Destructible Mesh — Development Plan
 
-Status: **in progress — Stage 1 geometry foundation**  
+Status: **in progress — Stage 2 runtime fragment instances**  
 Working branch: `dev`  
 Scope: runtime mesh fragmentation, slice/explosion events, and optional physical simulation of resulting chunks.
 
@@ -81,25 +81,34 @@ A cube sliced into two convex pieces is the first Jolt acceptance test. Each pie
 
 ### Stage 1 — Deterministic plane slicing of a cube (first implementation)
 
-- [ ] Add a pure geometry operation that clips triangles against a plane into positive and negative sides.
-- [ ] Interpolate position and supported vertex attributes at edge intersections (at minimum normals/UVs when present).
-- [ ] Collect cut-boundary segments, build a closed cap polygon, triangulate it, and assign consistent winding/normals.
-- [ ] Return two independent mesh buffers and metadata (local centroid, AABB, approximate volume).
-- [ ] Validate the input: reject or report degenerate planes, empty sides, open/non-manifold boundaries, and unsupported topology instead of emitting corrupt geometry.
-- [ ] Add unit tests for axis-aligned and oblique cuts, watertight caps, winding, bounds, and deterministic output.
+- [x] Add a pure geometry operation that clips triangles against a plane into positive and negative sides.
+- [x] Interpolate position and supported vertex attributes at edge intersections (at minimum normals/UVs when present).
+- [x] Collect cut-boundary points, build a closed cap polygon, triangulate it, and assign consistent winding/normals.
+- [x] Return two independent mesh buffers and metadata (local centroid, AABB, approximate volume).
+- [x] Validate the input: reject or report degenerate planes, empty sides, open/non-manifold boundaries, and unsupported topology instead of emitting corrupt geometry.
+- [x] Add unit tests for axis-aligned and oblique cuts, watertight caps, winding, bounds, and deterministic output.
 
-**Exit:** a cube can be sliced through its center into two closed, renderable pieces. Geometry tests pass without requiring Jolt or a graphics device.
+**Exit:** geometry implementation and cube/oblique/watertight tests are authored. Test execution is still pending CI/local Cargo verification; do not treat the exit as verified until the tests pass.
 
 ### Stage 2 — Runtime fragment creation and rendering
 
-- [ ] Create two runtime fragment instances from Stage 1 output.
-- [ ] Preserve the original object's world transform by converting generated local-space geometry/centroids correctly.
-- [ ] Offset each fragment's pivot to its centroid and compensate its transform so the visible result does not jump at creation.
-- [ ] Upload fragment geometry once; update only transforms during movement.
-- [ ] Keep the source object intact until the fracture transaction succeeds, then hide/replace it atomically.
-- [ ] Add cleanup for fragment meshes, render instances, and fracture groups.
+- [x] Create two runtime fragment scene instances from Stage 1 output.
+- [x] Preserve the source object's local/world placement, including nested parents, by composing the centroid offset with its local transform.
+- [x] Recenter each fragment's local vertices around its volume centroid and compensate its entity transform.
+- [x] Upload each fragment geometry once through the existing MegaGeometryPool path; transforms remain normal scene transforms.
+- [x] Keep the source object intact until both fragment geometries have been generated and uploaded, then hide the source instance.
+- [ ] Add full cleanup for fragment mesh allocations, render instances, and fracture groups. MegaGeometryPool currently has no mesh free-list API; restore_source currently hides the fragments and restores source visibility without reclaiming GPU mesh allocations.
 
-**Exit:** slicing a cube visibly replaces the source with two independently transformable chunks, with no one-frame gap or visual pop.
+**Stage 2 implementation notes (dev)**
+
+- Added `voodoo-runtime::FractureRuntimeSystem::split_entity_by_plane` and exported its public result/error types.
+- The API validates source entity, render instance, and MeshId before slicing; failed slice requests leave the scene unchanged.
+- Positive and negative fragments receive private MeshIds, sibling entities under the same parent, the source material and shadow flag, and centroid-compensated transforms.
+- The original source mesh/asset is not modified or despawned. It is hidden only after both fragment entities are attached.
+- `restore_source` restores source visibility and hides the generated fragment instances. GPU mesh reclamation is deferred because the current renderer pool is append-only.
+- Added a transform unit test covering rotated, non-uniformly scaled source transforms. Runtime render verification and Cargo/CI test results are still pending.
+
+**Exit:** pending runtime smoke test: slicing a cube must visibly replace it with two independently transformable chunks without a one-frame gap or visual pop.
 
 ### Stage 3 — Cheap custom debris motion (no Jolt)
 
@@ -175,4 +184,4 @@ A cube sliced into two convex pieces is the first Jolt acceptance test. Each pie
 
 ## Next session starting point
 
-Begin with **Stage 0 inspection**, then implement only the **Stage 1 cube plane-slice geometry tests**. Before coding, inspect the actual mesh vertex layout and Jolt convex-shape APIs on the current `dev` branch. Keep the first commit small and independently testable.
+Run the geometry and runtime fracture tests on the current `dev` branch, then add a small runtime smoke test proving two recentered fragments preserve the source world-space surface. Do not start debris physics until this render/pivot stage is verified.
