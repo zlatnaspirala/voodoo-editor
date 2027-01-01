@@ -39,6 +39,7 @@ pub enum AssetCategoryFilter {
     AnimBvh,
     Terrains,
     Fonts,
+    Projectiles,
 }
 
 impl AssetCategoryFilter {
@@ -68,6 +69,8 @@ impl AssetCategoryFilter {
                 matches!(entry.kind, AssetKind::Font)
                     || entry.folder().starts_with("fonts")
             }
+            // Projectiles are serialized project assets rather than files in the imported Assets folder.
+            Self::Projectiles => false,
         }
     }
 }
@@ -799,6 +802,18 @@ impl AssetsPanelState {
                         }
                         ui.separator();
                         projectile_changed |= ui.checkbox(&mut projectile.attach_light, "Attach light to projectile").changed();
+                        ui.separator();
+                        ui.label("Projectile PBR Material");
+                        projectile_changed |= ui.color_edit_button_rgba_unmultiplied(&mut egui::Color32::WHITE).changed() && false;
+                        projectile_changed |= ui.color_edit_button_rgba_unmultiplied(&mut egui::Rgba::from_rgba_unmultiplied(
+                            projectile.base_color[0], projectile.base_color[1], projectile.base_color[2], projectile.base_color[3]
+                        )).changed();
+                        projectile_changed |= ui.add(egui::Slider::new(&mut projectile.metallic, 0.0..=1.0).text("Material metallic")).changed();
+                        projectile_changed |= ui.add(egui::Slider::new(&mut projectile.roughness, 0.02..=1.0).text("Material roughness")).changed();
+                        ui.horizontal(|ui| {
+                            ui.label("Emissive");
+                            projectile_changed |= ui.color_edit_button_rgb(&mut projectile.emissive).changed();
+                        });
                         if projectile.attach_light {
                             projectile_changed |= ui.color_edit_button_rgb(&mut projectile.light_color).changed();
                             projectile_changed |= ui.add(egui::Slider::new(&mut projectile.light_intensity, 0.0..=50.0).text("Light intensity")).changed();
@@ -842,6 +857,7 @@ impl AssetsPanelState {
                     .iter()
                     .filter(|e| AssetCategoryFilter::Fonts.matches(e))
                     .count();
+                let count_projectiles = projectile_assets.len();
 
                 let categories = [
                     (AssetCategoryFilter::All, "All", total_all, Color32::from_rgb(180, 195, 215)),
@@ -851,6 +867,7 @@ impl AssetsPanelState {
                     (AssetCategoryFilter::AnimBvh, "BVH / Mocap", count_bvh, Color32::from_rgb(34, 197, 94)),
                     (AssetCategoryFilter::Terrains, "Terrains", count_terrains, Color32::from_rgb(45, 212, 191)),
                     (AssetCategoryFilter::Fonts, "Fonts", count_fonts, Color32::from_rgb(129, 140, 248)),
+                    (AssetCategoryFilter::Projectiles, "Projectiles", count_projectiles, Color32::from_rgb(251, 146, 60)),
                 ];
 
                 ui.horizontal_wrapped(|ui| {
@@ -872,6 +889,11 @@ impl AssetsPanelState {
                         }
                     }
                 });
+
+                // Projectile definitions are shown in their dedicated section above, not as imported files.
+                if self.category == AssetCategoryFilter::Projectiles {
+                    ui.label(RichText::new("Select a projectile above to edit its geometry, PBR material and special parameters.").weak());
+                }
 
                 // Folder Combobox and Search Filter
                 self.folder_index_scratch.clear();
@@ -936,7 +958,7 @@ impl AssetsPanelState {
                 let needle = self.filter.trim();
                 self.matching_index_scratch.clear();
                 for (index, e) in assets.entries.iter().enumerate() {
-                    if !self.category.matches(e) {
+                    if self.category == AssetCategoryFilter::Projectiles || !self.category.matches(e) {
                         continue;
                     }
                     if !self.subfolder_filter.is_empty() {
