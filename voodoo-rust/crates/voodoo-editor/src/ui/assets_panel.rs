@@ -1,5 +1,5 @@
 use crate::assets::{AssetEntry, AssetKind, AssetRegistry, PbrMaterialDocument};
-use crate::project::{ProjectileGeometry, ProjectileKind, SavedCinematicPath, SavedProjectileAsset};
+use crate::project::{ProjectileGeometry, ProjectileKind, SavedCinematicPath, SavedGeometryRef, SavedProjectileAsset};
 use egui::{Color32, FontId, Pos2, Rect, RichText, Shape, Stroke, Vec2};
 use std::collections::HashMap;
 use std::path::Path;
@@ -783,11 +783,33 @@ impl AssetsPanelState {
                             });
                         }
                         if projectile.geometry == ProjectileGeometry::Mesh && projectile.kind == ProjectileKind::Physical {
-                            ui.label(RichText::new(
-                                projectile.mesh_asset.as_ref()
-                                    .map(|mesh| format!("Mesh: {}", mesh.asset))
-                                    .unwrap_or_else(|| "Choose a mesh asset in the next asset-picker step.".into())
-                            ).weak());
+                            let mut selected_mesh = projectile.mesh_asset.as_ref()
+                                .map(|mesh| mesh.asset.clone())
+                                .unwrap_or_default();
+                            let mesh_assets: Vec<String> = assets.entries.iter()
+                                .filter(|entry| matches!(entry.kind, AssetKind::ModelGlb | AssetKind::ModelObj | AssetKind::ModelPly))
+                                .map(|entry| entry.rel_path.clone())
+                                .collect();
+                            egui::ComboBox::from_id_salt(("projectile_mesh_asset", projectile.id))
+                                .selected_text(if selected_mesh.is_empty() { "Select custom mesh…" } else { selected_mesh.as_str() })
+                                .show_ui(ui, |ui| {
+                                    ui.selectable_value(&mut selected_mesh, String::new(), "Use primitive fallback");
+                                    for path in &mesh_assets {
+                                        ui.selectable_value(&mut selected_mesh, path.clone(), path);
+                                    }
+                                });
+                            if projectile.mesh_asset.as_ref().map(|mesh| mesh.asset.as_str()) !=
+                                (!selected_mesh.is_empty()).then_some(selected_mesh.as_str()) {
+                                projectile.mesh_asset = if selected_mesh.is_empty() {
+                                    None
+                                } else {
+                                    Some(SavedGeometryRef { asset: selected_mesh, mesh_index: None })
+                                };
+                                projectile_changed = true;
+                            }
+                            if mesh_assets.is_empty() {
+                                ui.label(RichText::new("Import a GLB, OBJ or PLY model into Assets first.").weak());
+                            }
                         }
                         if projectile.kind == ProjectileKind::Laser {
                             projectile_changed |= ui.add(egui::Slider::new(&mut projectile.max_range, 1.0..=500.0).text("Beam range")).changed();
