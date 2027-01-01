@@ -4356,3 +4356,26 @@ mod script_variable_compiler_tests {
         assert!(matches!(default, PinDefault::String(ref json) if json.contains("\"enabled\":true")));
     }
 }
+
+
+#[cfg(test)]
+mod projectile_launcher_node_tests {
+    use super::*;
+
+    #[test]
+    fn attach_detach_and_fire_projectile_nodes_compile() {
+        let mut graph = NodeGraph::new();
+        let start = add_script_node(&mut graph, ScriptNodeKind::Event(EventKind::OnStart), [0.0, 0.0]);
+        let attach = add_script_node(&mut graph, ScriptNodeKind::AttachProjectileLauncher, [220.0, 0.0]);
+        let fire = add_script_node(&mut graph, ScriptNodeKind::FireProjectile, [460.0, 0.0]);
+        let detach = add_script_node(&mut graph, ScriptNodeKind::DetachProjectileLauncher, [700.0, 0.0]);
+        graph.connect(start, 0, attach, 0).expect("connect attach");
+        graph.connect(attach, 0, fire, 0).expect("connect fire");
+        graph.connect(fire, 0, detach, 0).expect("connect detach");
+
+        let program = compile_visual_script(&graph).expect("compile projectile launcher flow");
+        assert!(program.on_start.iter().any(|op| matches!(op, OpCode::AttachProjectileLauncher { .. })));
+        assert!(program.on_start.iter().any(|op| matches!(op, OpCode::FireProjectile { .. })));
+        assert!(program.on_start.iter().any(|op| matches!(op, OpCode::DetachProjectileLauncher { .. })));
+    }
+}
