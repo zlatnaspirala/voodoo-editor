@@ -2321,6 +2321,8 @@ struct AppScriptHost<'a> {
     imported_asset_cache: &'a mut HashMap<String, CachedModelAsset>,
     mesh_hull_points: &'a mut HashMap<MeshId, Vec<[f32; 3]>>,
     mesh_buckets: &'a mut HashMap<MeshId, GeometryBucket>,
+    destruction_meshes: &'a mut HashMap<EntityId, crate::project::SavedDestructionMesh>,
+    fracture_runtime: &'a mut FractureRuntimeSystem,
     mesh_asset_refs: &'a mut HashMap<MeshId, SavedGeometryRef>,
     assets: &'a AssetRegistry,
     net: &'a mut NetworkSession,
@@ -2782,6 +2784,40 @@ impl<'a> EngineScriptHost for AppScriptHost<'a> {
         self.entity_fluid_settings.remove(&eid);
         self.physics.remove_entity(eid);
         self.scene.despawn_entity(eid);
+    }
+
+    fn slice_mesh(&mut self, slot: usize) -> bool {
+        if slot >= self.scene.transforms.len() {
+            return false;
+        }
+        let entity = self.scene.transforms.entity_at_slot(slot);
+        let Some(settings) = self.destruction_meshes.get(&entity).cloned() else {
+            return false;
+        };
+        if !settings.enabled || self.physics.has_body(entity) {
+            return false;
+        }
+        let Some(instance) = self.scene.instances.iter()
+            .find(|instance| instance.entity == entity)
+            .copied()
+        else {
+            return false;
+        };
+        let Some(geometry) = self.mesh_buckets.get(&instance.mesh) else {
+            return false;
+        };
+
+        // VM and inspector slicing share the same runtime owner and Play cleanup path.
+        self.fracture_runtime.split_entity_by_plane(
+            self.scene,
+            self.renderer,
+            entity,
+            instance.mesh,
+            geometry,
+            Vec3::from_array(settings.slice_normal),
+            settings.slice_distance,
+            settings.separation,
+        ).is_ok()
     }
 
     fn fire_projectile(&mut self, slot: usize) -> bool {
@@ -4997,6 +5033,8 @@ impl VoodooEditorApp {
             imported_asset_cache: &mut self.imported_asset_cache,
             mesh_hull_points: &mut self.mesh_hull_points,
             mesh_buckets: &mut self.mesh_buckets,
+                destruction_meshes: &mut self.hierarchy.destruction_meshes,
+                fracture_runtime: &mut self.fracture_runtime,
             mesh_asset_refs: &mut self.mesh_asset_refs,
             assets: &self.assets,
             net: &mut self.net,
@@ -5064,6 +5102,8 @@ impl VoodooEditorApp {
             imported_asset_cache: &mut self.imported_asset_cache,
             mesh_hull_points: &mut self.mesh_hull_points,
             mesh_buckets: &mut self.mesh_buckets,
+                destruction_meshes: &mut self.hierarchy.destruction_meshes,
+                fracture_runtime: &mut self.fracture_runtime,
             mesh_asset_refs: &mut self.mesh_asset_refs,
             assets: &self.assets,
             net: &mut self.net,
@@ -6063,6 +6103,8 @@ impl VoodooEditorApp {
                 imported_asset_cache: &mut self.imported_asset_cache,
                 mesh_hull_points: &mut self.mesh_hull_points,
                 mesh_buckets: &mut self.mesh_buckets,
+                destruction_meshes: &mut self.hierarchy.destruction_meshes,
+                fracture_runtime: &mut self.fracture_runtime,
                 mesh_asset_refs: &mut self.mesh_asset_refs,
                 assets: &self.assets,
                 net: &mut self.net,
