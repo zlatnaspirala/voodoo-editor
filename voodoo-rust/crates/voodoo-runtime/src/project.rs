@@ -261,8 +261,8 @@ impl SubScriptData {
     }
 }
 
-/// Geometry used by a reusable projectile asset. Mesh geometry is referenced through
-/// the same project asset system as ordinary scene meshes; GPU resources are never serialized.
+/// Procedural shape used by a reusable projectile asset. Runtime geometry is generated
+/// by voodoo-gltf's Geometry Factory; no imported model is needed for projectile visuals.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum ProjectileGeometry {
     #[default]
@@ -270,6 +270,8 @@ pub enum ProjectileGeometry {
     Capsule,
     Box,
     Cone,
+    Bullet,
+    /// Legacy serialized value. New editor projects should use procedural shapes.
     Mesh,
 }
 
