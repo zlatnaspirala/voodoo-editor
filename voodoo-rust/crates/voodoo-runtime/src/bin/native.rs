@@ -18,7 +18,7 @@ use voodoo_runtime::orbit_camera::OrbitCameraController;
 use voodoo_runtime::softbody::SoftBodyRuntimeSystem;
 use voodoo_runtime::projectiles::ProjectileRuntime;
 use voodoo_runtime::FluidRuntimeSystem;
-use voodoo_runtime::project::{SavedCinematicPath,SavedGeometryRef,SavedMaterial,SavedMeshGeometry,SavedPrimitiveKind,SavedProjectFile};
+use voodoo_runtime::project::{SavedCinematicPath,SavedGeometryRef,SavedMaterial,SavedMeshGeometry,SavedPrimitiveKind,SavedProjectFile,SavedProjectileLauncher};
 use winit::{application::ApplicationHandler,dpi::{LogicalSize,PhysicalPosition},event::{ElementState,MouseButton,MouseScrollDelta,TouchPhase,WindowEvent},event_loop::{ActiveEventLoop,EventLoop},keyboard::{KeyCode,PhysicalKey},window::{Fullscreen,Window,WindowId}};
     static RUNTIME_ROOT: OnceLock<std::path::PathBuf> = OnceLock::new();
     fn runtime_root()->std::path::PathBuf{RUNTIME_ROOT.get().cloned().unwrap_or_else(||std::env::current_exe().ok().and_then(|p|p.parent().map(std::path::Path::to_path_buf)).unwrap_or_else(||std::env::current_dir().unwrap_or_default()))}
@@ -1128,6 +1128,22 @@ use winit::{application::ApplicationHandler,dpi::{LogicalSize,PhysicalPosition},
             let fired = self.projectiles.fire(entity, self.scene, self.physics, self.renderer, self.rhi);
             let _ = self.projectiles.take_pending_worker_registrations();
             fired
+        }
+
+        fn attach_projectile_launcher(&mut self, slot: usize, asset_id: u64, interval_sec: f32, muzzle_offset: Vec3) -> bool {
+            let entity = self.active_script_entity.or_else(|| self.slot_entity(slot));
+            let Some(entity) = entity else { return false; };
+            self.projectiles.attach_launcher(entity, SavedProjectileLauncher {
+                projectile_asset_id: asset_id,
+                muzzle_offset: muzzle_offset.to_array(),
+                fire_interval_sec: interval_sec,
+                ..SavedProjectileLauncher::default()
+            })
+        }
+
+        fn detach_projectile_launcher(&mut self, slot: usize) -> bool {
+            let entity = self.active_script_entity.or_else(|| self.slot_entity(slot));
+            entity.is_some_and(|entity| self.projectiles.detach_launcher(entity))
         }
 
         fn despawn_entity(&mut self, slot: usize) {
