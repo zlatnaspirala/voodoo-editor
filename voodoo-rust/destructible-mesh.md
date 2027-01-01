@@ -127,7 +127,7 @@ A cube sliced into two convex pieces is the first Jolt acceptance test. Each pie
 - Added `FractureDebrisSystem` and `FractureDebrisSettings` in `voodoo-runtime::fracture_debris`.
 - `attach_pair` activates both entities returned by `FractureRuntimeSystem::split_entity_by_plane`; it rolls back the first registration if the second fails.
 - Each piece owns independent linear velocity, gravity scale, age/lifetime, sleep state, and optional visual-only angular velocity.
-- The collider uses a conservative cube derived from the fragment's local bounding sphere and a Frobenius-norm world-scale bound, including nested non-uniform transforms. It collides with existing `StaticBlocker` AABBs and the configured custom floor; it does not collide dynamically with other debris.
+- The collider uses a conservative cube derived from the fragment's local bounding sphere and a matrix 1/∞-norm upper bound on world scale, including nested non-uniform transforms and shear. It collides with existing `StaticBlocker` AABBs and the configured custom floor; it does not collide dynamically with other debris.
 - `step` must be called by the host runtime/editor fixed-step loop. Stage 3 is therefore implemented as a reusable runtime adapter, but the fracture trigger and fixed-step call site are not yet wired into Play/VM.
 - Added tests for floor settling and independent fragment velocity. Cargo execution and visual runtime acceptance are still pending; do not mark the Stage 3 exit verified until those tests pass and a two-piece runtime smoke test succeeds.
 
@@ -195,4 +195,4 @@ A cube sliced into two convex pieces is the first Jolt acceptance test. Each pie
 
 ## Next session starting point
 
-Wire `FractureDebrisSystem::step` into the runtime/editor fixed-step loop and call `attach_pair` after a successful slice event. Then run `cargo test -p voodoo-runtime fracture` and verify two sliced cube halves fall and settle on a floor in native and Web runtimes. Stage 4 Jolt integration must remain separate.
+First compile and run `cargo run -p voodoo-editor --example 12_destructible_mesh` and verify Space slices the target and both chunks settle on the floor. Then wire `FractureDebrisSystem::step` into the production editor/native/Web Play fixed-step loops and expose a real runtime slice trigger before moving to Stage 4 Jolt integration. Run `cargo test -p voodoo-runtime fracture` as part of verification.
