@@ -44,6 +44,8 @@ struct DebrisBody {
     sleep_speed: f32,
     visual_angular_velocity: Vec3,
     sleeping: bool,
+    /// Dormant fragments keep their collider but do not fall until an effect activates them.
+    active: bool,
 }
 
 /// Owns the cheap movement state for independent fracture chunks.
@@ -63,6 +65,26 @@ impl FractureDebrisSystem {
         scene: &mut Scene,
         entity: EntityId,
         settings: FractureDebrisSettings,
+    ) -> bool {
+        self.attach_with_state(scene, entity, settings, true)
+    }
+
+    /// Register a fragment without simulating it until an explosion or other force activates it.
+    pub fn attach_dormant(
+        &mut self,
+        scene: &mut Scene,
+        entity: EntityId,
+        settings: FractureDebrisSettings,
+    ) -> bool {
+        self.attach_with_state(scene, entity, settings, false)
+    }
+
+    fn attach_with_state(
+        &mut self,
+        scene: &mut Scene,
+        entity: EntityId,
+        settings: FractureDebrisSettings,
+        active: bool,
     ) -> bool {
         if self.bodies.contains_key(&entity) || !scene.entities.contains_key(entity) {
             return false;
@@ -107,6 +129,7 @@ impl FractureDebrisSystem {
             sleep_speed: settings.sleep_speed.max(0.0),
             visual_angular_velocity: settings.visual_angular_velocity,
             sleeping: false,
+            active,
         });
         true
     }
@@ -130,6 +153,84 @@ impl FractureDebrisSystem {
             return false;
         }
         true
+    }
+
+    /// Register both sliced pieces as dormant debris. Registration is atomic: if
+    /// either fragment cannot be attached, the other one's collider is removed.
+    pub fn attach_pair_dormant(
+        &mut self,
+        scene: &mut Scene,
+        fragments: FractureFragments,
+        settings: FractureDebrisSettings,
+    ) -> bool {
+        if self.contains(fragments.positive) || self.contains(fragments.negative) {
+            return false;
+        }
+        if !self.attach_dormant(scene, fragments.positive, settings) {
+            return false;
+        }
+        if !self.attach_dormant(scene, fragments.negative, settings) {
+            self.detach(scene, fragments.positive);
+            return false;
+        }
+        true
+    }
+
+    /// Apply a spherical volumetric impulse to dormant fragments in range.
+    /// The quadratic falloff avoids a hard force discontinuity at the radius edge.
+    pub fn apply_explosion(
+        &mut self,
+        scene: &mut Scene,
+        origin: Vec3,
+        radius: f32,
+        strength: f32,
+        upward_bias: f32,
+    ) -> usize {
+        if !origin.is_finite() || !radius.is_finite() || radius <= 0.0
+            || !strength.is_finite() || strength <= 0.0 || !upward_bias.is_finite()
+        {
+            return 0;
+        }
+
+        scene.transforms.propagate();
+        let radius_sq = radius * radius;
+        let mut affected = 0;
+        for (&entity, body) in self.bodies.iter_mut() {
+            if body.active || !scene.entities.contains_key(entity) {
+                continue;
+            }
+            let Some(instance) = scene.instances.iter().find(|instance| instance.entity == entity) else {
+                continue;
+            };
+            let Some(world) = scene.transforms.world(entity) else {
+                continue;
+            };
+            let center = world.transform_point3(instance.local_bounds.center);
+            let offset = center - origin;
+            let distance_sq = offset.length_squared();
+            if !distance_sq.is_finite() || distance_sq > radius_sq {
+                continue;
+            }
+
+            let distance = distance_sq.sqrt();
+            let radial = if distance > 1.0e-5 { offset / distance } else { Vec3::Y };
+            let direction = (radial + Vec3::Y * upward_bias.max(0.0)).normalize_or_zero();
+            let falloff = (1.0 - distance / radius).clamp(0.0, 1.0).powi(2);
+            body.velocity += direction * (strength * falloff);
+            body.active = true;
+            body.sleeping = false;
+            body.age = 0.0;
+            affected += 1;
+        }
+        affected
+    }
+
+    /// Remove every debris collider and forget all transient fragment motion.
+    pub fn clear(&mut self, scene: &mut Scene) {
+        for (_, body) in self.bodies.drain() {
+            scene.kinematic.remove(body.collider);
+        }
+        self.scratch.clear();
     }
 
     /// Stop simulating a fragment and remove its collider.
@@ -163,6 +264,11 @@ impl FractureDebrisSystem {
                 continue;
             }
             let Some(mut body) = self.bodies.get(&entity).copied() else { continue; };
+            // Sliced pieces stay exactly where they were created until a force field
+            // activates them; dormant time does not consume their configured lifetime.
+            if !body.active {
+                continue;
+            }
             if body.lifetime_seconds > 0.0 && body.age >= body.lifetime_seconds {
                 scene.kinematic.remove(body.collider);
                 self.bodies.remove(&entity);
@@ -226,6 +332,37 @@ mod tests {
             BoundingSphere { center: Vec3::ZERO, radius: 0.5 });
         scene.transforms.propagate();
         (scene, entity)
+    }
+
+
+    #[test]
+    fn dormant_debris_waits_until_explosion_activates_it() {
+        let (mut scene, entity) = debris_scene(3.0);
+        let mut debris = FractureDebrisSystem::default();
+        assert!(debris.attach_dormant(&mut scene, entity, FractureDebrisSettings::default()));
+
+        for _ in 0..30 { debris.step(&mut scene, 1.0 / 60.0); }
+        let before = scene.transforms.world(entity).unwrap().w_axis.truncate();
+        assert!((before.y - 3.0).abs() < 0.001, "dormant fragment must not fall");
+
+        let affected = debris.apply_explosion(&mut scene, Vec3::ZERO, 5.0, 12.0, 0.25);
+        assert_eq!(affected, 1);
+        for _ in 0..6 { debris.step(&mut scene, 1.0 / 60.0); }
+        let after = scene.transforms.world(entity).unwrap().w_axis.truncate();
+        assert!(after.y > before.y, "upward-biased explosion should lift the fragment");
+    }
+
+    #[test]
+    fn explosion_only_activates_fragments_inside_its_radius() {
+        let (mut scene, inside) = debris_scene(1.0);
+        let outside = scene.spawn_entity("outside", Transform::from_position(Vec3::new(8.0, 0.0, 0.0)), None);
+        scene.attach_mesh(outside, voodoo_core::MeshId(0), voodoo_core::MaterialId(0),
+            BoundingSphere { center: Vec3::ZERO, radius: 0.5 });
+        scene.transforms.propagate();
+        let mut debris = FractureDebrisSystem::default();
+        assert!(debris.attach_dormant(&mut scene, inside, FractureDebrisSettings::default()));
+        assert!(debris.attach_dormant(&mut scene, outside, FractureDebrisSettings::default()));
+        assert_eq!(debris.apply_explosion(&mut scene, Vec3::ZERO, 3.0, 10.0, 0.0), 1);
     }
 
     #[test]
