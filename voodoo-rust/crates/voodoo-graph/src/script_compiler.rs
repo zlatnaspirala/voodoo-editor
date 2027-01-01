@@ -1365,7 +1365,7 @@ pub fn script_node_spec(kind: ScriptNodeKind) -> (&'static str, Vec<PinDef>, Vec
                 PinDef::input_exec("exec"),
                 PinDef::input("entity slot", PinType::Float, PinDefault::Float(0.0)),
             ],
-            vec![PinDef::output("exec", PinType::Exec)],
+            vec![PinDef::output("exec", PinType::Exec), PinDef::output("sliced", PinType::Bool)],
         ),
         ScriptNodeKind::FireProjectile => (
             "Fire Projectile",
@@ -3288,7 +3288,8 @@ fn emit_exec_node(
         }
         ScriptNodeKind::SliceMesh => {
             let slot_reg = resolve_in(node_id, 1);
-            ops.push(OpCode::SliceMesh { slot_reg });
+            let dst_sliced = reg_map.get(&(node_id, 1)).copied().unwrap_or(0);
+            ops.push(OpCode::SliceMesh { slot_reg, dst_sliced });
         }
         ScriptNodeKind::FireProjectile => {
             let slot_reg = resolve_in(node_id, 1);
