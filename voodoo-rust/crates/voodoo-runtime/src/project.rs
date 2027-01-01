@@ -291,6 +291,7 @@ pub struct SavedProjectileAsset {
     pub name: String,
     pub kind: ProjectileKind,
     pub geometry: ProjectileGeometry,
+    /// Legacy imported-mesh reference retained so older project JSON still deserializes.
     pub mesh_asset: Option<SavedGeometryRef>,
     pub speed: f32,
     pub lifetime_sec: f32,
