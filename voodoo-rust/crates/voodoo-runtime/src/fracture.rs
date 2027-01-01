@@ -111,12 +111,20 @@ impl FractureRuntimeSystem {
         let negative_local = recenter_fragment(negative);
         let mut positive_transform = fragment_transform(source_local, positive_local.centroid);
         let mut negative_transform = fragment_transform(source_local, negative_local.centroid);
-        // The slicer returns geometrically adjacent halves. Move each pivot in
-        // opposite local-space directions so the configured gap is visible at once.
-        let separation_axis = plane_normal.normalize_or_zero();
-        let half_gap = separation.max(0.0) * 0.5;
-        positive_transform.translation += separation_axis * half_gap;
-        negative_transform.translation -= separation_axis * half_gap;
+        // Fragment translations are expressed in the parent's coordinate space,
+        // while the slicing plane is expressed in mesh-local space. Transform the
+        // axis through the source basis before applying the gap.
+        let local_axis = plane_normal.normalize_or_zero();
+        let parent_axis = source_local.to_matrix()
+            .transform_vector3(local_axis)
+            .normalize_or_zero();
+        let source_width = (source_geometry.bounds_max - source_geometry.bounds_min)
+            .dot(local_axis.abs());
+        // Keep a clearly visible gap even when the authored separation is tiny.
+        let visible_gap = separation.max(source_width.abs() * 0.15).max(0.02);
+        let half_gap = visible_gap * 0.5;
+        positive_transform.translation += parent_axis * half_gap;
+        negative_transform.translation -= parent_axis * half_gap;
 
         // The MegaGeometryPool is append-only: every fragment receives its own mesh
         // allocation, preventing writes or later simulation from touching shared assets.
