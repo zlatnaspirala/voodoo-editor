@@ -699,8 +699,8 @@ impl HierarchyUiState {
                         ui.label("Max fragments:");
                         changed |= ui.add(egui::DragValue::new(&mut settings.max_fragments).range(2..=512)).changed();
                     });
-                    ui.small("Settings are saved with this entity. Stage 1 slices render geometry; physics rebuilding follows in Stage 2.");
-                    if ui.button("Slice Mesh").on_hover_text("Split this mesh using the configured local-space plane.").clicked() {
+                    ui.small("Settings are saved with this entity. Start Play, then slice; generated fragments are removed on Stop.");
+                    if ui.button("Slice Mesh (Play)").on_hover_text("Split this mesh during Play. Stop restores the original entity.").clicked() {
                         self.pending_destruction_slice = Some(eid);
                     }
                     remove_destruction_mesh = ui.small_button("Remove Destruction Mesh").clicked();
