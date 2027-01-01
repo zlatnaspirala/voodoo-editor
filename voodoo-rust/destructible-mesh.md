@@ -4,6 +4,33 @@ Status: **Stage 3 implementation authored — runtime integration and Cargo veri
 Working branch: `dev`  
 Scope: runtime mesh fragmentation, slice/explosion events, and optional physical simulation of resulting chunks.
 
+## 1.0.0 release gate — no deferred stages
+
+**1.0.0 is the final release target for this feature, not an early prototype milestone.**
+Every stage below is required before the feature can be called complete. Do not move
+Jolt support, explosion fragmentation, supported arbitrary-mesh topology, VM/runtime
+integration, persistence, or lifecycle cleanup into a post-1.0 follow-up.
+
+The release must provide:
+
+- A runtime-only example that builds without `voodoo-editor` and constructs its scene
+  entirely from Rust code.
+- A synthetic graph built in Rust, compiled by the production visual-script compiler,
+  and dispatched through the production `OnStart` lifecycle.
+- A production VM fracture operation that invokes the same runtime fracture services
+  used by native and Web runtime hosts and editor Play mode.
+- Fixed-step debris integration, safe Play/Stop and scene teardown, and resource cleanup.
+- Deterministic slicing for supported closed manifold meshes, with explicit safe
+  rejection of unsupported/open/non-manifold inputs.
+- Multi-fragment explosion support with deterministic budgets and safety limits.
+- KinematicCustom fallback on every supported runtime target and Jolt convex-body
+  simulation on supported native targets.
+- Tests plus a visual runtime acceptance demo covering rendering, collision, reset,
+  cleanup, and platform behavior.
+
+A stage is complete only when its implementation, tests, and relevant runtime acceptance
+checks pass. Authored code or a successful compile alone is not sufficient.
+
 ## Goal
 
 Allow an arbitrary renderable mesh to be fractured into smaller mesh fragments at runtime. A slice or explosion produces independent chunk instances. Each chunk can then be animated cheaply by the non-physics kinematic system or promoted to a real rigid body through `voodoo-physics` / Jolt when natural collisions and rotation are required.
