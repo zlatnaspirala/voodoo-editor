@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 
 use glam::{Mat4, Vec3};
-use voodoo_core::{EntityId, MaterialId, MeshId, Scene, Transform};
+use voodoo_core::{EntityId, MeshId, Scene, Transform};
 use voodoo_gltf::{MeshFragment, PlaneSliceResult, SliceError, slice_mesh_by_plane};
 use voodoo_render::VoodooRenderer;
 
@@ -21,6 +21,7 @@ pub struct FractureFragments {
 pub enum FractureRuntimeError {
     SourceEntityMissing,
     SourceMeshInstanceMissing,
+    SourceMeshMismatch,
     SourceTransformMissing,
     AlreadyFractured,
     Slice(SliceError),
@@ -31,6 +32,7 @@ impl std::fmt::Display for FractureRuntimeError {
         match self {
             Self::SourceEntityMissing => write!(f, "fracture source entity does not exist"),
             Self::SourceMeshInstanceMissing => write!(f, "fracture source has no render mesh instance"),
+            Self::SourceMeshMismatch => write!(f, "provided source mesh does not match the entity render instance"),
             Self::SourceTransformMissing => write!(f, "fracture source has no local transform"),
             Self::AlreadyFractured => write!(f, "fracture source has already been split"),
             Self::Slice(error) => write!(f, "{error}"),
@@ -90,6 +92,9 @@ impl FractureRuntimeSystem {
             .find(|instance| instance.entity == source_entity)
             .copied()
             .ok_or(FractureRuntimeError::SourceMeshInstanceMissing)?;
+        if source_instance.mesh != source_mesh {
+            return Err(FractureRuntimeError::SourceMeshMismatch);
+        }
         let source_local = scene.transforms.local(source_entity)
             .ok_or(FractureRuntimeError::SourceTransformMissing)?;
         let source_parent = scene.parent(source_entity);
