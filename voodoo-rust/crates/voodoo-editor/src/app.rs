@@ -5589,7 +5589,7 @@ impl VoodooEditorApp {
             net: NetworkSession::new(),
             imported_animations: Vec::new(),
             cinematic_paths: Vec::new(),
-            projectile_assets: Vec::new(),
+            projectile_assets: vec![SavedProjectileAsset::default()],
             active_cinematic_path_id: 0,
             next_cinematic_path_id: 1,
             hierarchy_hidden_entities: HashSet::new(),
@@ -11038,6 +11038,10 @@ impl VoodooEditorApp {
             _ => ControllerKind::Orbit,
         };
         self.projectile_assets = doc.projectile_assets.clone();
+        // Keep old projects attach-ready even when they predate projectile assets.
+        if self.projectile_assets.is_empty() {
+            self.projectile_assets.push(SavedProjectileAsset::default());
+        }
         self.cinematic_paths = doc.cinematic_paths.clone();
         self.hierarchy.projectile_launchers.clear();
         if self.cinematic_paths.is_empty() && !doc.cinematic_path.keyframes.is_empty() {
