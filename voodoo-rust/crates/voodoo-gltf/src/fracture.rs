@@ -255,8 +255,14 @@ fn append_cap(loop_points: &[Vec3], outward_normal: Vec3, vertices: &mut Vec<Pac
         });
     }
 
-    // The sorted loop winds around the source plane normal; each half needs its own outward face.
-    let loop_normal = (loop_points[1] - loop_points[0]).cross(loop_points[2] - loop_points[0]);
+    // Sum the polygon area vectors instead of inspecting the first three points:
+    // a valid cut loop can contain collinear points where it crosses source triangulation edges.
+    let mut loop_normal = Vec3::ZERO;
+    for i in 0..loop_points.len() {
+        let current = loop_points[i] - center;
+        let next = loop_points[(i + 1) % loop_points.len()] - center;
+        loop_normal += current.cross(next);
+    }
     let forward = loop_normal.dot(outward_normal) >= 0.0;
     for i in 0..loop_points.len() {
         let current = base + 1 + i as u32;
