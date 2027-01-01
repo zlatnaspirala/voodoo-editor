@@ -736,7 +736,8 @@ impl AssetsPanelState {
                     });
                 });
         }
-        // Projectiles are project-owned reusable gameplay assets, not imported files.
+        // Projectiles are project-owned reusable assets, shown by the Projectiles filter.
+        if matches!(self.category, AssetCategoryFilter::All | AssetCategoryFilter::Projectiles) {
         ui.horizontal(|ui| {
             ui.strong("Projectile Assets");
             ui.label(format!("{} definitions", projectile_assets.len()));
@@ -841,6 +842,7 @@ impl AssetsPanelState {
                     });
             }
             if projectile_changed { action = AssetsPanelAction::ProjectileAssetsChanged; }
+        }
         }
         ui.separator();
 
