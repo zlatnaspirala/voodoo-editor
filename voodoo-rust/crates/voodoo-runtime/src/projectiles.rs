@@ -46,6 +46,23 @@ impl ProjectileRuntime {
         self.launchers.contains_key(&entity)
     }
 
+    /// Attach a reusable projectile asset to an existing scene entity.
+    /// Replacing a launcher preserves already-fired projectiles as independent entities.
+    pub fn attach_launcher(&mut self, entity: EntityId, launcher: SavedProjectileLauncher) -> bool {
+        if !self.assets.iter().any(|asset| asset.id == launcher.projectile_asset_id) {
+            return false;
+        }
+        self.launchers.insert(entity, launcher);
+        self.last_fire_sec.remove(&entity);
+        true
+    }
+
+    /// Detach the launcher only; active shots and their physics bodies remain alive.
+    pub fn detach_launcher(&mut self, entity: EntityId) -> bool {
+        self.last_fire_sec.remove(&entity);
+        self.launchers.remove(&entity).is_some()
+    }
+
     /// Refresh editor-owned launcher settings without resetting active shots or cooldowns.
     pub fn sync_configuration(
         &mut self,
