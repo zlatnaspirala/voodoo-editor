@@ -122,7 +122,7 @@ impl FractureRuntimeSystem {
         // touching at the original center point.
         let scaled_axis_length = (source_local.scale * local_axis).length();
         let source_width = source_geometry.bounds.radius * 2.0 * scaled_axis_length;
-        let visible_gap = separation.max(source_width.abs() * 0.5).max(0.02);
+        let visible_gap = separation.max(source_width.abs() * 0.3).max(0.02);
         let half_gap = visible_gap * 0.5;
         positive_transform.translation += parent_axis * half_gap;
         negative_transform.translation -= parent_axis * half_gap;
