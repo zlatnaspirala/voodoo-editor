@@ -804,10 +804,7 @@ impl AssetsPanelState {
                         projectile_changed |= ui.checkbox(&mut projectile.attach_light, "Attach light to projectile").changed();
                         ui.separator();
                         ui.label("Projectile PBR Material");
-                        projectile_changed |= ui.color_edit_button_rgba_unmultiplied(&mut egui::Color32::WHITE).changed() && false;
-                        projectile_changed |= ui.color_edit_button_rgba_unmultiplied(&mut egui::Rgba::from_rgba_unmultiplied(
-                            projectile.base_color[0], projectile.base_color[1], projectile.base_color[2], projectile.base_color[3]
-                        )).changed();
+                        projectile_changed |= ui.color_edit_button_rgba_unmultiplied(&mut projectile.base_color).changed();
                         projectile_changed |= ui.add(egui::Slider::new(&mut projectile.metallic, 0.0..=1.0).text("Material metallic")).changed();
                         projectile_changed |= ui.add(egui::Slider::new(&mut projectile.roughness, 0.02..=1.0).text("Material roughness")).changed();
                         ui.horizontal(|ui| {
