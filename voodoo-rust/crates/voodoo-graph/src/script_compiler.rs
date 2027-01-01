@@ -274,6 +274,7 @@ pub enum ScriptNodeKind {
     ScaleEntity,
     AddScale,
     DespawnEntity,
+    SliceMesh,
     FireProjectile,
     AttachProjectileLauncher,
     DetachProjectileLauncher,
@@ -418,6 +419,7 @@ pub fn script_node_category(kind: ScriptNodeKind) -> ScriptNodeCategory {
         | ScriptNodeKind::AnimationControl
         | ScriptNodeKind::CinematicPathControl
         | ScriptNodeKind::DespawnEntity
+        | ScriptNodeKind::SliceMesh
         | ScriptNodeKind::FireProjectile
         | ScriptNodeKind::AttachProjectileLauncher
         | ScriptNodeKind::DetachProjectileLauncher
@@ -602,6 +604,7 @@ pub fn script_node_catalog() -> &'static [ScriptNodeKind] {
         ScriptNodeKind::AnimationControl,
         ScriptNodeKind::CinematicPathControl,
         ScriptNodeKind::DespawnEntity,
+        ScriptNodeKind::SliceMesh,
         ScriptNodeKind::FireProjectile,
         ScriptNodeKind::AttachProjectileLauncher,
         ScriptNodeKind::DetachProjectileLauncher,
@@ -1353,6 +1356,14 @@ pub fn script_node_spec(kind: ScriptNodeKind) -> (&'static str, Vec<PinDef>, Vec
             vec![
                 PinDef::input_exec("exec"),
                 PinDef::input("slot", PinType::Float, PinDefault::Float(0.0)),
+            ],
+            vec![PinDef::output("exec", PinType::Exec)],
+        ),
+        ScriptNodeKind::SliceMesh => (
+            "Slice Mesh",
+            vec![
+                PinDef::input_exec("exec"),
+                PinDef::input("entity slot", PinType::Float, PinDefault::Float(0.0)),
             ],
             vec![PinDef::output("exec", PinType::Exec)],
         ),
@@ -3274,6 +3285,10 @@ fn emit_exec_node(
         ScriptNodeKind::DespawnEntity => {
             let slot_reg = resolve_in(node_id, 1);
             ops.push(OpCode::DespawnEntity { slot_reg });
+        }
+        ScriptNodeKind::SliceMesh => {
+            let slot_reg = resolve_in(node_id, 1);
+            ops.push(OpCode::SliceMesh { slot_reg });
         }
         ScriptNodeKind::FireProjectile => {
             let slot_reg = resolve_in(node_id, 1);
