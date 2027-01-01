@@ -6113,7 +6113,7 @@ impl VoodooEditorApp {
         }
         self.scene.update_transforms(dt);
         if self.node_canvas.script_running {
-            self.projectile_runtime.update(
+            let _ = self.projectile_runtime.update(
                 dt,
                 &self.collision_events_scratch,
                 &mut self.scene,
