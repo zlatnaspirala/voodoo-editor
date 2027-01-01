@@ -29,6 +29,8 @@ pub struct ProjectileRuntime {
     instances: HashMap<EntityId, ProjectileInstance>,
     /// GPU geometry/material are shared by every shot using the same reusable asset.
     render_cache: HashMap<u64, (MeshId, MaterialId)>,
+    /// New shots are handed to the optional WebAssembly physics worker after VM execution.
+    pending_worker_registrations: Vec<EntityId>,
 }
 
 impl ProjectileRuntime {
@@ -192,12 +194,18 @@ impl ProjectileRuntime {
             if is_laser { asset.lifetime_sec.clamp(0.03, 2.0) } else { asset.lifetime_sec.clamp(0.05, 120.0) }
         } else if is_laser { 0.12 } else { 4.0 };
         self.instances.insert(projectile, ProjectileInstance { remaining_sec: lifetime, light_entity, has_body });
+        self.pending_worker_registrations.push(projectile);
         self.last_fire_sec.insert(launcher_entity, now);
         true
     }
 
+    /// Take newly spawned shots so the optional WebAssembly worker can mirror their bodies.
+    pub fn take_pending_worker_registrations(&mut self) -> Vec<EntityId> {
+        std::mem::take(&mut self.pending_worker_registrations)
+    }
+
     /// Impact or timeout removes the transient physics body, light and scene entity.
-    pub fn update(&mut self, dt: f32, collisions: &[voodoo_physics::CollisionEvent], scene: &mut Scene, physics: &mut PhysicsWorld) {
+    pub fn update(&mut self, dt: f32, collisions: &[voodoo_physics::CollisionEvent], scene: &mut Scene, physics: &mut PhysicsWorld) -> Vec<EntityId> {
         let impacted: std::collections::HashSet<EntityId> = collisions.iter()
             .flat_map(|collision| [collision.entity_a, collision.entity_b])
             .filter(|entity| self.instances.contains_key(entity))
@@ -220,13 +228,14 @@ impl ProjectileRuntime {
                 }
             }
         }
-        for entity in expired {
-            if let Some(instance) = self.instances.remove(&entity) {
-                if instance.has_body { physics.remove_entity(entity); }
+        for entity in &expired {
+            if let Some(instance) = self.instances.remove(entity) {
+                if instance.has_body { physics.remove_entity(*entity); }
                 if let Some(light) = instance.light_entity { scene.despawn_entity(light); }
-                scene.despawn_entity(entity);
+                scene.despawn_entity(*entity);
             }
         }
+        expired
     }
 
     /// Remove every transient shot when Play mode stops or the project is reset.
@@ -238,6 +247,7 @@ impl ProjectileRuntime {
             scene.despawn_entity(entity);
         }
         self.last_fire_sec.clear();
+        self.pending_worker_registrations.clear();
     }
 
     /// Used by automatic controller input only; ordinary launchers never auto-fire.
