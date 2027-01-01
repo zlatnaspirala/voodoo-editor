@@ -1125,7 +1125,9 @@ use winit::{application::ApplicationHandler,dpi::{LogicalSize,PhysicalPosition},
         fn fire_projectile(&mut self, slot: usize) -> bool {
             let entity = self.active_script_entity.or_else(|| self.slot_entity(slot));
             let Some(entity) = entity else { return false; };
-            self.projectiles.fire(entity, self.scene, self.physics, self.renderer, self.rhi)
+            let fired = self.projectiles.fire(entity, self.scene, self.physics, self.renderer, self.rhi);
+            let _ = self.projectiles.take_pending_worker_registrations();
+            fired
         }
 
         fn despawn_entity(&mut self, slot: usize) {
@@ -1535,8 +1537,8 @@ impl ApplicationHandler for RuntimeApp{
   if let(Some(s),Some(i))=(self.state.as_mut(),key_i(k)){s.keys[i]=event.state==ElementState::Pressed}
  },
  WindowEvent::CursorMoved{position,..}=>if let Some(s)=self.state.as_mut(){if let Some(p)=s.cursor{look(s,(position.x-p.x)as f32,(position.y-p.y)as f32)}s.cursor=Some(position)},
- WindowEvent::Touch(touch)=>if let Some(s)=self.state.as_mut(){let position=[touch.location.x as f32,touch.location.y as f32];match touch.phase{TouchPhase::Started=>{s.touch_controls.begin(touch.id,position,s.width as f32);if s.vm_running&&s.mode==1{s.projectiles.fire_controller(s.controller_entity,&mut s.scene,&mut s.physics,&mut s.renderer,&mut s.rhi);}},TouchPhase::Moved=>{let delta=s.touch_controls.moved(touch.id,position);if delta!=[0.0,0.0]{look(s,delta[0],delta[1]);}},TouchPhase::Ended|TouchPhase::Cancelled=>s.touch_controls.end(touch.id)}},
- WindowEvent::MouseInput{state,button,..}=>if let Some(s)=self.state.as_mut(){if matches!(button,MouseButton::Left|MouseButton::Right){s.drag=state==ElementState::Pressed}if button==MouseButton::Left&&state==ElementState::Pressed&&s.vm_running&&s.mode==1{s.projectiles.fire_controller(s.controller_entity,&mut s.scene,&mut s.physics,&mut s.renderer,&mut s.rhi);}},
+ WindowEvent::Touch(touch)=>if let Some(s)=self.state.as_mut(){let position=[touch.location.x as f32,touch.location.y as f32];match touch.phase{TouchPhase::Started=>{s.touch_controls.begin(touch.id,position,s.width as f32);if s.vm_running&&s.mode==1{s.projectiles.fire_controller(s.controller_entity,&mut s.scene,&mut s.physics,&mut s.renderer,&mut s.rhi);let _=s.projectiles.take_pending_worker_registrations();}},TouchPhase::Moved=>{let delta=s.touch_controls.moved(touch.id,position);if delta!=[0.0,0.0]{look(s,delta[0],delta[1]);}},TouchPhase::Ended|TouchPhase::Cancelled=>s.touch_controls.end(touch.id)}},
+ WindowEvent::MouseInput{state,button,..}=>if let Some(s)=self.state.as_mut(){if matches!(button,MouseButton::Left|MouseButton::Right){s.drag=state==ElementState::Pressed}if button==MouseButton::Left&&state==ElementState::Pressed&&s.vm_running&&s.mode==1{s.projectiles.fire_controller(s.controller_entity,&mut s.scene,&mut s.physics,&mut s.renderer,&mut s.rhi);let _=s.projectiles.take_pending_worker_registrations();}},
  WindowEvent::MouseWheel{delta,..}=>if let Some(s)=self.state.as_mut(){if s.mode==0{let d=match delta{MouseScrollDelta::LineDelta(_,y)=>y*0.8,MouseScrollDelta::PixelDelta(p)=>p.y as f32*0.01};s.orbit.zoom(d);s.scene.camera.position=s.orbit.position();s.scene.camera.forward=s.orbit.forward()}else if s.mode!=1{let d=match delta{MouseScrollDelta::LineDelta(_,y)=>y*0.8,MouseScrollDelta::PixelDelta(p)=>p.y as f32*0.01};s.scene.camera.position+=s.scene.camera.forward.normalize_or_zero()*d}},
  WindowEvent::RedrawRequested=>if let Some(s)=self.state.as_mut(){let n=Instant::now();let dt=n.duration_since(self.last).as_secs_f32().clamp(0.001,0.1);self.last=n;frame(s,dt)},_=>{}}}
  fn about_to_wait(&mut self,_:&ActiveEventLoop){if let Some(w)=self.window.as_ref(){w.request_redraw()}}
