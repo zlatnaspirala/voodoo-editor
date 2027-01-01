@@ -9806,6 +9806,7 @@ impl VoodooEditorApp {
         self.entity_fluid_settings.clear();
         self.entity_physics_desc.clear();
         self.hierarchy.soft_body_settings.clear();
+        self.hierarchy.destruction_meshes.clear();
         self.soft_bodies = SoftBodyRuntimeSystem::default();
         self.entity_sub_scripts.clear();
         self.entity_compiled_sub_scripts.clear();
@@ -11062,6 +11063,7 @@ impl VoodooEditorApp {
         }
         self.cinematic_paths = doc.cinematic_paths.clone();
         self.hierarchy.projectile_launchers.clear();
+        self.hierarchy.destruction_meshes.clear();
         if self.cinematic_paths.is_empty() && !doc.cinematic_path.keyframes.is_empty() {
             self.cinematic_paths.push(SavedCinematicPath::new(1, "Cinematic Path", doc.cinematic_path.clone()));
         }
