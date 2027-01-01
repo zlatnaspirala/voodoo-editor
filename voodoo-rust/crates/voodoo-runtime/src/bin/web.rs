@@ -28,7 +28,7 @@ mod web {
     use voodoo_runtime::projectiles::ProjectileRuntime;
     use voodoo_runtime::FluidRuntimeSystem;
     use voodoo_net::{NetEmitMask, NetTransport, NetworkEvent, NetworkSession, ReplicationPacket};
-    use voodoo_runtime::project::{SavedCinematicPath, SavedGeometryRef, SavedMaterial, SavedMeshGeometry, SavedPrimitiveKind, SavedProjectFile};
+    use voodoo_runtime::project::{SavedCinematicPath, SavedGeometryRef, SavedMaterial, SavedMeshGeometry, SavedPrimitiveKind, SavedProjectFile, SavedProjectileLauncher};
 
     unsafe extern "C" {
         fn emscripten_set_main_loop_arg(
@@ -1213,6 +1213,22 @@ mod web {
             let entity = self.active_script_entity.or_else(|| self.slot_entity(slot));
             let Some(entity) = entity else { return false; };
             self.projectiles.fire(entity, self.scene, self.physics, self.renderer, self.rhi)
+        }
+
+        fn attach_projectile_launcher(&mut self, slot: usize, asset_id: u64, interval_sec: f32, muzzle_offset: Vec3) -> bool {
+            let entity = self.active_script_entity.or_else(|| self.slot_entity(slot));
+            let Some(entity) = entity else { return false; };
+            self.projectiles.attach_launcher(entity, SavedProjectileLauncher {
+                projectile_asset_id: asset_id,
+                muzzle_offset: muzzle_offset.to_array(),
+                fire_interval_sec: interval_sec,
+                ..SavedProjectileLauncher::default()
+            })
+        }
+
+        fn detach_projectile_launcher(&mut self, slot: usize) -> bool {
+            let entity = self.active_script_entity.or_else(|| self.slot_entity(slot));
+            entity.is_some_and(|entity| self.projectiles.detach_launcher(entity))
         }
 
         fn despawn_entity(&mut self, slot: usize) {
