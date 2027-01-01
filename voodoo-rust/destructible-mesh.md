@@ -1,6 +1,6 @@
 # Destructible Mesh — Development Plan
 
-Status: **planned / foundation first**  
+Status: **in progress — Stage 1 geometry foundation**  
 Working branch: `dev`  
 Scope: runtime mesh fragmentation, slice/explosion events, and optional physical simulation of resulting chunks.
 
@@ -70,6 +70,14 @@ A cube sliced into two convex pieces is the first Jolt acceptance test. Each pie
 - [ ] Write down coordinate-space, winding, normal, and transform conventions before cutting meshes.
 
 **Exit:** a short API map identifies exact reusable functions and the smallest missing extension points. No behavior changes yet.
+
+### Stage 0 inspection notes (dev)
+
+- `PackedVertex` contains position, normal, tangent, and UV; `GeometryBucket` owns CPU vertices plus four LOD index buffers and meshlet data.
+- `voodoo-gltf` is a suitable backend-neutral home for the first fracture geometry module: it already owns imported/procedural mesh formats and has no Jolt dependency.
+- `KinematicCustomSystem` exposes `register`, `set_center`, `move_and_slide_fast`, and `sync_to_transforms`; its existing `Mover` role is the cheap AABB movement path, not a rigid-body solver.
+- `PhysicsWorld` already supports `BodyShape::ConvexHull` and `add_body`; its entity lifecycle includes `remove_entity`. The Jolt FFI already has convex-hull creation, so no new physics backend is needed.
+- The soft-body runtime demonstrates the existing render pattern for private fragment meshes: upload geometry once through `renderer.geometry.push_geometry` and then update transforms independently.
 
 ### Stage 1 — Deterministic plane slicing of a cube (first implementation)
 
