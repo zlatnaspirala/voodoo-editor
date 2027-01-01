@@ -1745,6 +1745,42 @@ mod web {
         video_sequence: u64,
     }
 
+    #[cfg(feature = "web-physics-worker")]
+    fn register_projectile_worker_body(state: &mut RuntimeState, entity: EntityId) {
+        if !state.worker_mode || state.worker_body_keys.contains_key(&entity) {
+            return;
+        }
+        let Some(desc) = state.physics.body_desc(entity).cloned() else { return; };
+        let Some(world) = state.scene.transforms.world(entity) else { return; };
+        let (scale, rotation, position) = world.to_scale_rotation_translation();
+        let scaled_shape = voodoo_runtime::physics::scaled_body_shape(&desc.shape, scale);
+        let motion = state.physics.motion_type(entity).unwrap_or(desc.motion);
+        let entity_key = format!("projectile-{:?}", entity);
+        let payload = serde_json::json!({
+            "entityKey": entity_key,
+            "shape": worker_shape_payload(&scaled_shape),
+            "motionType": motion as u8,
+            "mass": desc.mass,
+            "transform": {
+                "position": position.to_array(),
+                "rotation": rotation.normalize().to_array()
+            }
+        });
+        state.worker_body_keys.insert(entity, entity_key.clone());
+        state.worker_body_order.push(entity);
+        state.worker_entity_keys.insert(entity_key, entity);
+        physics_worker_enqueue("create_body", &payload);
+    }
+
+    #[cfg(feature = "web-physics-worker")]
+    fn remove_projectile_worker_body(state: &mut RuntimeState, entity: EntityId) {
+        if let Some(entity_key) = state.worker_body_keys.remove(&entity) {
+            physics_worker_enqueue("remove_body", &serde_json::json!({ "entityKey": entity_key }));
+            state.worker_entity_keys.remove(&entity_key);
+        }
+        state.worker_body_order.retain(|candidate| *candidate != entity);
+    }
+
     /// # Safety
     /// arg must be the live pointer created by Box::into_raw in run().
     /// Emscripten serializes this callback on the browser main thread.
@@ -2188,7 +2224,30 @@ mod web {
 
 
 
-        state.projectiles.update(dt, &state.physics_collisions, &mut state.scene, &mut state.physics);
+        let new_projectiles = state.projectiles.take_pending_worker_registrations();
+        #[cfg(feature = "web-physics-worker")]
+        if state.worker_mode {
+            for entity in new_projectiles {
+                register_projectile_worker_body(state, entity);
+            }
+        }
+        #[cfg(not(feature = "web-physics-worker"))]
+        let _ = new_projectiles;
+
+        let expired_projectiles = state.projectiles.update(
+            dt,
+            &state.physics_collisions,
+            &mut state.scene,
+            &mut state.physics,
+        );
+        #[cfg(feature = "web-physics-worker")]
+        if state.worker_mode {
+            for entity in expired_projectiles {
+                remove_projectile_worker_body(state, entity);
+            }
+        }
+        #[cfg(not(feature = "web-physics-worker"))]
+        let _ = expired_projectiles;
 
         for (slot_u32, _) in state.net.tracked_slots() {
             if !state.net.owns_entity(slot_u32) { continue; }
