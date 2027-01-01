@@ -7501,7 +7501,9 @@ impl VoodooEditorApp {
                                         &self.projectile_assets,
                                     );
                                     if let Some(entity) = self.hierarchy.pending_destruction_slice.take() {
-                                        let result = if self.physics.has_body(entity) {
+                                        let result = if !self.node_canvas.script_running {
+                                            Err("Start Play before slicing. Fragments are temporary and are removed when you press Stop.".to_string())
+                                        } else if self.physics.has_body(entity) {
                                             Err("Stage 1 currently slices render-only meshes. Physics body rebuilding is Stage 2; this object's collider was left untouched.".to_string())
                                         } else if let Some(instance) = self.scene.instances.iter().find(|item| item.entity == entity).copied() {
                                             if let (Some(settings), Some(geometry)) = (
@@ -7519,6 +7521,7 @@ impl VoodooEditorApp {
                                                         geometry,
                                                         Vec3::from_array(settings.slice_normal),
                                                         settings.slice_distance,
+                                                        settings.separation,
                                                     ).map(|_| ()).map_err(|error| error.to_string())
                                                 }
                                             } else {
@@ -8927,6 +8930,9 @@ impl VoodooEditorApp {
             }
         }
         if self.node_canvas.stop_requested {
+            // Restore original render instances before the Play-baseline cleanup
+            // despawns every generated fracture fragment entity.
+            self.fracture_runtime.restore_all(&mut self.scene);
             self.projectile_runtime.clear(&mut self.scene, &mut self.physics);
             self.fluid_runtime.clear(rhi, &mut self.renderer);
             self.node_canvas.stop_requested = false;
