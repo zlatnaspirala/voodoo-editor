@@ -364,6 +364,32 @@ impl Default for SavedProjectileLauncher {
     }
 }
 
+/// Authored settings for the optional Destruction Mesh component.
+/// Generated fragment meshes and simulation state are transient and rebuilt during Play.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SavedDestructionMesh {
+    pub enabled: bool,
+    pub slice_normal: [f32; 3],
+    pub slice_distance: f32,
+    pub separation: f32,
+    pub impulse: f32,
+    pub max_fragments: u32,
+}
+
+impl Default for SavedDestructionMesh {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            slice_normal: [1.0, 0.0, 0.0],
+            slice_distance: 0.0,
+            separation: 0.08,
+            impulse: 4.0,
+            max_fragments: 32,
+        }
+    }
+}
+
 /// Small per-entity networking configuration. Runtime counters and ownership leases are transient.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[serde(default)]
@@ -408,6 +434,9 @@ pub struct SavedEntity {
     /// Optional reusable projectile launcher attached to this scene entity.
     #[serde(default)]
     pub projectile_launcher: Option<SavedProjectileLauncher>,
+    /// Optional editor-authored destruction settings; generated fragments are never serialized.
+    #[serde(default)]
+    pub destruction_mesh: Option<SavedDestructionMesh>,
     /// Optional XPBD cloth / volumetric soft-body simulation attached to a mesh slot.
     #[serde(default)]
     pub soft_body: Option<SoftBodySettings>,
