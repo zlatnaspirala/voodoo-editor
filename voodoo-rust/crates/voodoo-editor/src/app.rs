@@ -42,6 +42,7 @@ use voodoo_render::{CullModeKind, VoodooRenderer};
 use voodoo_rhi::RhiDevice;
 use voodoo_runtime::softbody::SoftBodyRuntimeSystem;
 use voodoo_runtime::projectiles::ProjectileRuntime;
+use voodoo_runtime::FractureRuntimeSystem;
 use std::collections::{HashMap, HashSet};
 #[cfg(target_os = "emscripten")]
 use std::ffi::{c_char, CStr};
@@ -4525,6 +4526,8 @@ pub struct VoodooEditorApp {
     pub soft_bodies: SoftBodyRuntimeSystem,
     pub entity_fluid_settings: HashMap<EntityId, voodoo_runtime::fluid::FluidSettings>,
     pub fluid_runtime: voodoo_runtime::FluidRuntimeSystem,
+    /// Owns generated fragment entities and private GPU meshes during editor Play.
+    pub fracture_runtime: FractureRuntimeSystem,
     /// Shared transient projectile state used by editor Play mode and the VM.
     pub projectile_runtime: ProjectileRuntime,
     pub net: NetworkSession,
@@ -5586,6 +5589,7 @@ impl VoodooEditorApp {
             soft_bodies: SoftBodyRuntimeSystem::default(),
             entity_fluid_settings: HashMap::new(),
             fluid_runtime: voodoo_runtime::FluidRuntimeSystem::default(),
+            fracture_runtime: FractureRuntimeSystem::default(),
             projectile_runtime: ProjectileRuntime::default(),
             net: NetworkSession::new(),
             imported_animations: Vec::new(),
@@ -7496,6 +7500,44 @@ impl VoodooEditorApp {
                                         &mut self.entity_fluid_settings,
                                         &self.projectile_assets,
                                     );
+                                    if let Some(entity) = self.hierarchy.pending_destruction_slice.take() {
+                                        let result = if self.physics.has_body(entity) {
+                                            Err("Stage 1 currently slices render-only meshes. Physics body rebuilding is Stage 2; this object's collider was left untouched.".to_string())
+                                        } else if let Some(instance) = self.scene.instances.iter().find(|item| item.entity == entity).copied() {
+                                            if let (Some(settings), Some(geometry)) = (
+                                                self.hierarchy.destruction_meshes.get(&entity),
+                                                self.mesh_buckets.get(&instance.mesh),
+                                            ) {
+                                                if !settings.enabled {
+                                                    Err("Destruction Mesh component is disabled.".to_string())
+                                                } else {
+                                                    self.fracture_runtime.split_entity_by_plane(
+                                                        &mut self.scene,
+                                                        &mut self.renderer,
+                                                        entity,
+                                                        instance.mesh,
+                                                        geometry,
+                                                        Vec3::from_array(settings.slice_normal),
+                                                        settings.slice_distance,
+                                                    ).map(|_| ()).map_err(|error| error.to_string())
+                                                }
+                                            } else {
+                                                Err("Source mesh geometry is not available in the editor mesh cache.".to_string())
+                                            }
+                                        } else {
+                                            Err("Select an entity with a render mesh before slicing.".to_string())
+                                        };
+                                        match result {
+                                            Ok(()) => {
+                                                self.project.status_message = format!("Destruction Mesh: sliced entity {:?} into two fragments.", entity);
+                                                self.project.dirty = true;
+                                                self.has_uncommitted_edit = true;
+                                            }
+                                            Err(message) => {
+                                                self.project.status_message = format!("Destruction Mesh: {message}");
+                                            }
+                                        }
+                                    }
                                     for entity in std::mem::take(&mut self.hierarchy.pending_text_3d_updates) {
                                         if let Some(data) = self.scene.text_3d(entity).cloned() {
                                             let bucket = create_text_3d(&data.text, data.cell_size, data.depth, data.spacing);
