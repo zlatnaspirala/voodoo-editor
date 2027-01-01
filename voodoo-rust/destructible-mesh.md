@@ -220,6 +220,22 @@ A cube sliced into two convex pieces is the first Jolt acceptance test. Each pie
 - No editor UI before the geometry/runtime vertical slice is proven.
 - No promise that every malformed or open mesh can be physically sliced.
 
-## Next session starting point
+## Next implementation sequence
 
-First compile and run `cargo run -p voodoo-editor --example 12_destructible_mesh` and verify Space slices the target and both chunks settle on the floor. Then wire `FractureDebrisSystem::step` into the production editor/native/Web Play fixed-step loops and expose a real runtime slice trigger before moving to Stage 4 Jolt integration. Run `cargo test -p voodoo-runtime fracture` as part of verification.
+1. Replace the current editor-backed example with a runtime-owned example target. It must
+   not import or link `voodoo-editor`; create the window, renderer, scene, floor, target,
+   and camera through runtime APIs.
+2. Build the example's synthetic `OnStart` graph with `NodeGraph` /
+   `ScriptNodeKind`, compile it using `compile_visual_script`, and execute it through
+   `execute_main_script_frame`. Do not hand-call fracture from the example callback.
+3. Add the production fracture request to the graph node, bytecode, VM host contract, and
+   native/Web/editor runtime hosts. Keep geometry work in the shared runtime service.
+4. Move debris advancement into the production fixed-step lifecycle and implement
+   fracture-group reset, scene unload, Play/Stop cleanup, and renderer resource reclamation.
+5. Complete Jolt convex-body creation/synchronization/removal, deterministic multi-piece
+   explosion generation, and robust closed-manifold mesh handling.
+6. Run `cargo test -p voodoo-gltf fracture`, `cargo test -p voodoo-runtime fracture`,
+   graph compiler/VM tests, native runtime example smoke tests, and Web/native acceptance
+   checks. Record actual results here; do not mark verification complete before they pass.
+
+All six items are required for 1.0.0. The editor package must not own runtime examples.
