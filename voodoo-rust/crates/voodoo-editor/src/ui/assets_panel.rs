@@ -1,5 +1,5 @@
 use crate::assets::{AssetEntry, AssetKind, AssetRegistry, PbrMaterialDocument};
-use crate::project::{ProjectileGeometry, ProjectileKind, SavedCinematicPath, SavedGeometryRef, SavedProjectileAsset};
+use crate::project::{ProjectileGeometry, ProjectileKind, SavedCinematicPath, SavedProjectileAsset};
 use egui::{Color32, FontId, Pos2, Rect, RichText, Shape, Stroke, Vec2};
 use std::collections::HashMap;
 use std::path::Path;
