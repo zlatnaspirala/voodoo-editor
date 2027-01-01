@@ -266,6 +266,64 @@ pub fn create_cone(radius: f32, height: f32, sectors: u32) -> GeometryBucket {
     create_cylinder(0.0, radius, height, sectors)
 }
 
+/// Creates a classic pointed projectile along local +Z. The rear is slightly tapered,
+/// the central body stays cylindrical, and the nose narrows to a clean tip.
+pub fn create_bullet(radius: f32, length: f32, sectors: u32) -> GeometryBucket {
+    let radius = radius.max(0.005);
+    let length = length.max(radius * 2.0);
+    let sectors = sectors.max(8);
+    let body_back = -length * 0.5;
+    let nose_tip = length * 0.5;
+    let profile = [
+        (body_back, radius * 0.72),
+        (body_back + length * 0.12, radius),
+        (body_back + length * 0.58, radius),
+        (nose_tip - length * 0.025, radius * 0.08),
+    ];
+    let mut vertices = Vec::with_capacity(profile.len() * (sectors as usize + 1) + 1);
+    let mut indices = Vec::with_capacity(profile.len() * sectors as usize * 6);
+    for (ring, (z, ring_radius)) in profile.iter().copied().enumerate() {
+        let (prev_z, prev_r) = if ring == 0 { profile[0] } else { profile[ring - 1] };
+        let (next_z, next_r) = if ring + 1 == profile.len() { profile[ring] } else { profile[ring + 1] };
+        let slope = (prev_r - next_r) / (next_z - prev_z).abs().max(1.0e-4);
+        for sector in 0..=sectors {
+            let u = sector as f32 / sectors as f32;
+            let theta = u * std::f32::consts::TAU;
+            let radial = Vec3::new(theta.cos(), theta.sin(), 0.0);
+            let normal = (radial + Vec3::Z * slope).normalize_or_zero();
+            let tangent = Vec3::new(-theta.sin(), theta.cos(), 0.0);
+            vertices.push(PackedVertex {
+                position: [theta.cos() * ring_radius, theta.sin() * ring_radius, z],
+                normal: normal.to_array(),
+                tangent: [tangent.x, tangent.y, tangent.z, 1.0],
+                uv: [u, ring as f32 / (profile.len() - 1) as f32],
+            });
+        }
+    }
+    let stride = sectors + 1;
+    for ring in 0..profile.len() as u32 - 1 {
+        for sector in 0..sectors {
+            let a = ring * stride + sector;
+            let b = a + 1;
+            let c = (ring + 1) * stride + sector;
+            let d = c + 1;
+            indices.extend_from_slice(&[a, b, c, b, d, c]);
+        }
+    }
+    // Close the rear face; the nose profile finishes close enough to the axis to read as a tip.
+    let center = vertices.len() as u32;
+    vertices.push(PackedVertex {
+        position: [0.0, 0.0, body_back],
+        normal: [0.0, 0.0, -1.0],
+        tangent: [1.0, 0.0, 0.0, 1.0],
+        uv: [0.5, 0.5],
+    });
+    for sector in 0..sectors {
+        indices.extend_from_slice(&[center, sector + 1, sector]);
+    }
+    finalize_bucket(vertices, indices)
+}
+
 pub fn create_capsule(radius: f32, half_height: f32, rings: u32, sectors: u32) -> GeometryBucket {
     let mut vertices = Vec::new();
     let mut indices = Vec::new();
