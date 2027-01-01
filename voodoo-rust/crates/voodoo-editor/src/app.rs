@@ -4953,6 +4953,7 @@ impl VoodooEditorApp {
         self.hierarchy_hidden_entities.remove(&eid);
         self.entity_physics_desc.remove(&eid);
         self.hierarchy.soft_body_settings.remove(&eid);
+        self.hierarchy.destruction_meshes.remove(&eid);
         self.entity_primitives.remove(&eid);
         self.entity_fluid_settings.remove(&eid);
         self.entity_sub_scripts.remove(&eid);
@@ -6558,6 +6559,19 @@ impl VoodooEditorApp {
                             "Create a GPU SPH simulation component. Particle buffers are runtime-only; settings are saved with the entity."
                         ).clicked() {
                             self.hierarchy.pending_spawn_object = Some(PendingSpawnKind::FluidSimulation);
+                            ui.close_menu();
+                        }
+                        if ui.button("Destruction Mesh Component").on_hover_text(
+                            "Attach Destruction Mesh settings to the selected scene entity without replacing its mesh."
+                        ).clicked() {
+                            if let Some(entity) = self.hierarchy.selected_entity {
+                                self.hierarchy.destruction_meshes.entry(entity).or_default();
+                                self.hierarchy.scene_modified = true;
+                                self.project.dirty = true;
+                                self.project.status_message = "Destruction Mesh component attached.".into();
+                            } else {
+                                self.project.status_message = "Select a scene entity before adding Destruction Mesh.".into();
+                            }
                             ui.close_menu();
                         }
                         ui.menu_button("Material", |ui| {
@@ -10273,6 +10287,7 @@ impl VoodooEditorApp {
                 mesh_slots,
                 physics,
                 projectile_launcher: self.hierarchy.projectile_launchers.get(&eid).cloned(),
+                destruction_mesh: self.hierarchy.destruction_meshes.get(&eid).cloned(),
                 soft_body: self.hierarchy.soft_body_settings.get(&eid).cloned(),
                 fluid: self.entity_fluid_settings.get(&eid).cloned(),
                 network,
@@ -10964,6 +10979,9 @@ impl VoodooEditorApp {
         for (saved_entity, &entity) in doc.entities.iter().zip(restored_entity_ids.iter()) {
             if let Some(launcher) = saved_entity.projectile_launcher.clone() {
                 self.hierarchy.projectile_launchers.insert(entity, launcher);
+            }
+            if let Some(settings) = saved_entity.destruction_mesh.clone() {
+                self.hierarchy.destruction_meshes.insert(entity, settings);
             }
             if saved_entity.network.mask != 0 {
                 if let Some(slot) = self.scene.transforms.slot_of(entity) {
