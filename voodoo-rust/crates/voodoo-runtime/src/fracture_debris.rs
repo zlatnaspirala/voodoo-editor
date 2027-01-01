@@ -89,6 +89,11 @@ impl FractureDebrisSystem {
             half,
             Some(entity),
         );
+        // Debris should collide and slide, not inherit the player controller's
+        // automatic stair/curb step-up behavior.
+        if let Some(collider_data) = scene.kinematic.get_mut(collider) {
+            collider_data.step_height = 0.0;
+        }
         self.bodies.insert(entity, DebrisBody {
             collider,
             velocity: settings.initial_velocity,
