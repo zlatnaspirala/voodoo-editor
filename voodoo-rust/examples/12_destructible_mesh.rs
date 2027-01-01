@@ -1,3 +1,5 @@
+use std::{cell::RefCell, rc::Rc};
+
 use glam::Vec3;
 use voodoo_core::Transform;
 use voodoo_editor::app::VoodooEditorApp;
@@ -61,7 +63,8 @@ fn main() {
         let mut fracture = FractureRuntimeSystem::default();
         let mut debris = FractureDebrisSystem::default();
         let mut has_been_sliced = false;
-        let mut status = String::from("Press SPACE to slice the cube into two runtime mesh fragments.");
+        let status = Rc::new(RefCell::new(String::from("Press SPACE to slice the cube into two runtime mesh fragments.")));
+        let tick_status = Rc::clone(&status);
 
         app.tick_hook = Some(Box::new(move |ed, dt| {
             if !has_been_sliced && ed.keys.just_space {
@@ -84,13 +87,13 @@ fn main() {
                         };
                         if debris.attach_pair(&mut ed.scene, fragments, settings) {
                             has_been_sliced = true;
-                            status = String::from("Slice complete: two independent chunks are falling and settling.");
+                            *tick_status.borrow_mut() = String::from("Slice complete: two independent chunks are falling and settling.");
                         } else {
-                            status = String::from("Slice created, but debris activation failed.");
+                            *tick_status.borrow_mut() = String::from("Slice created, but debris activation failed.");
                         }
                     }
                     Err(error) => {
-                        status = format!("Slice failed: {error}");
+                        *tick_status.borrow_mut() = format!("Slice failed: {error}");
                     }
                 }
             }
@@ -102,6 +105,7 @@ fn main() {
             }
         }));
 
+        let hud_status = Rc::clone(&status);
         app.hud_hook = Some(Box::new(move |_ed, ctx| {
             egui::Window::new("Destructible Mesh Demo")
                 .default_pos([14.0, 42.0])
@@ -112,7 +116,7 @@ fn main() {
                     ui.label("Stage 3: cheap KinematicCustom debris movement");
                     ui.separator();
                     ui.label("SPACE — slice target");
-                    ui.label(&status);
+                    ui.label(hud_status.borrow().as_str());
                     ui.label("This demo uses the no-Jolt fallback; debris collision is AABB-based.");
                 });
         }));
