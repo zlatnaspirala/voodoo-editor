@@ -8,6 +8,7 @@ use std::collections::HashMap;
 
 use glam::{Quat, Vec3};
 use voodoo_core::{EntityId, KinematicId, Scene};
+use crate::fracture::FractureFragments;
 use voodoo_core::Transform;
 
 #[derive(Debug, Clone, Copy)]
@@ -93,6 +94,27 @@ impl FractureDebrisSystem {
             visual_angular_velocity: settings.visual_angular_velocity,
             sleeping: false,
         });
+        true
+    }
+
+    /// Register both pieces produced by one plane-slice event. If either
+    /// registration fails, any registration made by this call is rolled back.
+    pub fn attach_pair(
+        &mut self,
+        scene: &mut Scene,
+        fragments: FractureFragments,
+        settings: FractureDebrisSettings,
+    ) -> bool {
+        if self.contains(fragments.positive) || self.contains(fragments.negative) {
+            return false;
+        }
+        if !self.attach(scene, fragments.positive, settings) {
+            return false;
+        }
+        if !self.attach(scene, fragments.negative, settings) {
+            self.detach(scene, fragments.positive);
+            return false;
+        }
         true
     }
 
