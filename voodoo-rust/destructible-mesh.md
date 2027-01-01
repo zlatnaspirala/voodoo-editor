@@ -98,6 +98,7 @@ A cube sliced into two convex pieces is the first Jolt acceptance test. Each pie
 - [x] Upload each fragment geometry once through the existing MegaGeometryPool path; transforms remain normal scene transforms.
 - [x] Keep the source object intact until both fragment geometries have been generated and uploaded, then hide the source instance.
 - [ ] Add full cleanup for fragment mesh allocations, render instances, and fracture groups. MegaGeometryPool currently has no mesh free-list API; restore_source currently hides the fragments and restores source visibility without reclaiming GPU mesh allocations.
+- [x] Add a nested-parent transform regression test that compares multiple points on the recentered fragment against the original source-local geometry transformed through the parent hierarchy.
 
 **Stage 2 implementation notes (dev)**
 
@@ -106,7 +107,7 @@ A cube sliced into two convex pieces is the first Jolt acceptance test. Each pie
 - Positive and negative fragments receive private MeshIds, sibling entities under the same parent, the source material and shadow flag, and centroid-compensated transforms.
 - The original source mesh/asset is not modified or despawned. It is hidden only after both fragment entities are attached.
 - `restore_source` restores source visibility and hides the generated fragment instances. GPU mesh reclamation is deferred because the current renderer pool is append-only.
-- Added a transform unit test covering rotated, non-uniformly scaled source transforms. Runtime render verification and Cargo/CI test results are still pending.
+- Added transform unit tests covering rotated, non-uniformly scaled source transforms and point preservation under a nested parent transform. The user has confirmed the existing Stage 1/2 test suite passes; the newly added nested-parent regression test still needs to be run. Runtime render verification remains pending.
 
 **Exit:** pending runtime smoke test: slicing a cube must visibly replace it with two independently transformable chunks without a one-frame gap or visual pop.
 
@@ -184,4 +185,4 @@ A cube sliced into two convex pieces is the first Jolt acceptance test. Each pie
 
 ## Next session starting point
 
-Run the geometry and runtime fracture tests on the current `dev` branch, then add a small runtime smoke test proving two recentered fragments preserve the source world-space surface. Do not start debris physics until this render/pivot stage is verified.
+Run the newly added nested-parent transform regression test, then perform a runtime render smoke test proving two recentered fragments preserve the source world-space surface and can be transformed independently. Do not start debris physics until this render/pivot stage is verified.
