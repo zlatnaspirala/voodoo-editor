@@ -275,6 +275,7 @@ pub enum ScriptNodeKind {
     AddScale,
     DespawnEntity,
     SliceMesh,
+    ExplodeDebris,
     FireProjectile,
     AttachProjectileLauncher,
     DetachProjectileLauncher,
@@ -420,6 +421,7 @@ pub fn script_node_category(kind: ScriptNodeKind) -> ScriptNodeCategory {
         | ScriptNodeKind::CinematicPathControl
         | ScriptNodeKind::DespawnEntity
         | ScriptNodeKind::SliceMesh
+        | ScriptNodeKind::ExplodeDebris
         | ScriptNodeKind::FireProjectile
         | ScriptNodeKind::AttachProjectileLauncher
         | ScriptNodeKind::DetachProjectileLauncher
@@ -605,6 +607,7 @@ pub fn script_node_catalog() -> &'static [ScriptNodeKind] {
         ScriptNodeKind::CinematicPathControl,
         ScriptNodeKind::DespawnEntity,
         ScriptNodeKind::SliceMesh,
+        ScriptNodeKind::ExplodeDebris,
         ScriptNodeKind::FireProjectile,
         ScriptNodeKind::AttachProjectileLauncher,
         ScriptNodeKind::DetachProjectileLauncher,
@@ -1366,6 +1369,17 @@ pub fn script_node_spec(kind: ScriptNodeKind) -> (&'static str, Vec<PinDef>, Vec
                 PinDef::input("entity slot", PinType::Float, PinDefault::Float(0.0)),
             ],
             vec![PinDef::output("exec", PinType::Exec), PinDef::output("sliced", PinType::Bool)],
+        ),
+        ScriptNodeKind::ExplodeDebris => (
+            "Volumetric Explosion",
+            vec![
+                PinDef::input_exec("exec"),
+                PinDef::input("origin", PinType::Vec3, PinDefault::Vec3([0.0, 1.0, 0.0])),
+                PinDef::input("radius", PinType::Float, PinDefault::Float(5.0)),
+                PinDef::input("strength", PinType::Float, PinDefault::Float(12.0)),
+                PinDef::input("upward bias", PinType::Float, PinDefault::Float(0.25)),
+            ],
+            vec![PinDef::output("exec", PinType::Exec), PinDef::output("affected", PinType::Float)],
         ),
         ScriptNodeKind::FireProjectile => (
             "Fire Projectile",
@@ -3290,6 +3304,14 @@ fn emit_exec_node(
             let slot_reg = resolve_in(node_id, 1);
             let dst_sliced = reg_map.get(&(node_id, 1)).copied().unwrap_or(0);
             ops.push(OpCode::SliceMesh { slot_reg, dst_sliced });
+        }
+        ScriptNodeKind::ExplodeDebris => {
+            let origin_reg = resolve_in(node_id, 1);
+            let radius_reg = resolve_in(node_id, 2);
+            let strength_reg = resolve_in(node_id, 3);
+            let upward_bias_reg = resolve_in(node_id, 4);
+            let dst_affected = reg_map.get(&(node_id, 1)).copied().unwrap_or(0);
+            ops.push(OpCode::ExplodeDebris { origin_reg, radius_reg, strength_reg, upward_bias_reg, dst_affected });
         }
         ScriptNodeKind::FireProjectile => {
             let slot_reg = resolve_in(node_id, 1);
