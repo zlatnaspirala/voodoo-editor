@@ -445,9 +445,12 @@ impl PhysicsWorld {
         if !self.capabilities().convex_hull_collision {
             return false;
         }
-        let Some(source_desc) = self.entity_body_descs.get(&source).cloned() else {
+        let Some(mut source_desc) = self.entity_body_descs.get(&source).cloned() else {
             return false;
         };
+        // Use the backend's effective motion type; triangle-mesh bodies are forced static.
+        source_desc.motion = self.motion_type(source).unwrap_or(source_desc.motion);
+        let source_motion = source_desc.motion;
         if fragments.iter().any(|(_, _, points)| {
             points.len() < 4 || points.iter().flatten().any(|value| !value.is_finite())
         }) || !source_world_position.is_finite() || !max_convex_radius.is_finite() {
@@ -465,7 +468,7 @@ impl PhysicsWorld {
             let Some(&body_id) = self.entity_to_body.get(&source) else { return false; };
             let mut linear = [0.0_f32; 3];
             let mut angular = [0.0_f32; 3];
-            if source_desc.motion == MotionType::Dynamic {
+            if source_motion == MotionType::Dynamic {
                 unsafe {
                     crate::ffi::voodoo_jolt_get_body_velocities(
                         self.jolt_ptr, body_id, linear.as_mut_ptr(), angular.as_mut_ptr(),
