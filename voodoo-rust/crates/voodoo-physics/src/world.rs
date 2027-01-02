@@ -1067,7 +1067,10 @@ mod force_field_integration_tests {
     #[test]
     fn unsupported_backend_keeps_source_body_when_convex_replacement_is_requested() {
         let mut physics = PhysicsWorld::new(Vec3::ZERO);
-        let source = EntityId::default();
+        let mut scene = voodoo_core::Scene::new();
+        let source = scene.spawn_entity("source", Transform::from_position(Vec3::ZERO), None);
+        let fragment_a = scene.spawn_entity("fragment-a", Transform::from_position(Vec3::ZERO), None);
+        let fragment_b = scene.spawn_entity("fragment-b", Transform::from_position(Vec3::ZERO), None);
         let transform = Transform::from_position(Vec3::ZERO);
         physics.add_body(source, transform, BodyDesc {
             shape: BodyShape::Box { half_extents: Vec3::ONE },
@@ -1085,8 +1088,8 @@ mod force_field_integration_tests {
             let result = physics.replace_body_with_convex_fragments(
                 source,
                 [
-                    (EntityId::default(), transform, points.clone()),
-                    (EntityId::default(), transform, points),
+                    (fragment_a, transform, points.clone()),
+                    (fragment_b, transform, points),
                 ],
                 Vec3::ZERO,
                 0.02,
