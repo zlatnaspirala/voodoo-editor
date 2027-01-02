@@ -12,7 +12,7 @@ pub use animation::{AnimationChannel, AnimationClip, AnimationValues, parse_bvh_
 pub use fracture::{MeshFragment, PlaneSliceResult, SliceError, slice_mesh_by_plane, slice_mesh_by_plane_with_epsilon};
 pub use geometry::{GeometryBucket, LodRange, Meshlet64, PackedVertex, PbrMapChannel, PbrMaterialAsset, PbrMaterialTextureSet, NormalMapType, VideoMaterialAsset, VideoMaterialFit, VideoMaterialSource};
 pub use loader::{
-    GltfError, ImportedMesh, ImportedNode, ImportedSplatCloud, SceneImport, load_glb_async,
+    GltfError, ImportedMesh, ImportedNode, ImportedSkin, ImportedSplatCloud, SceneImport, load_glb_async,
     load_glb_bytes, load_obj_async, load_obj_bytes,
 };
 pub use lod_builder::{build_lod_chain, build_lod_chain_with_optimization, build_meshlets};
