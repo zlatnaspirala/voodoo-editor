@@ -437,6 +437,15 @@ pub struct SavedEntity {
     /// Optional editor-authored destruction settings; generated fragments are never serialized.
     #[serde(default)]
     pub destruction_mesh: Option<SavedDestructionMesh>,
+    /// Small reference to the root character's internal rig profile asset.
+    #[serde(default)]
+    pub character_rig_asset: Option<String>,
+    /// Original GLB node index for rebuilding the character workspace after project load.
+    #[serde(default)]
+    pub character_node_index: Option<usize>,
+    /// Saved entity index of this character's root node.
+    #[serde(default)]
+    pub character_root_index: Option<usize>,
     /// Optional XPBD cloth / volumetric soft-body simulation attached to a mesh slot.
     #[serde(default)]
     pub soft_body: Option<SoftBodySettings>,
