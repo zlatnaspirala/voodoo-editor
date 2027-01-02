@@ -2788,6 +2788,33 @@ impl<'a> EngineScriptHost for AppScriptHost<'a> {
         self.scene.despawn_entity(eid);
     }
 
+    /// Convert both rendered slice fragments into convex physics bodies before
+    /// allowing the fracture runtime to retire the source body.
+    fn replace_sliced_physics_body(
+        &mut self,
+        source: EntityId,
+        fragments: &voodoo_runtime::FractureFragments,
+    ) -> bool {
+        self.scene.transforms.propagate();
+        let Some(source_world) = self.scene.transforms.world(source) else { return false; };
+        let source_position = source_world.w_axis.truncate();
+        let Some(positive_world) = self.scene.transforms.world(fragments.positive) else { return false; };
+        let Some(negative_world) = self.scene.transforms.world(fragments.negative) else { return false; };
+        let to_transform = |matrix: glam::Mat4| {
+            let (scale, rotation, translation) = matrix.to_scale_rotation_translation();
+            Transform { translation, rotation, scale }
+        };
+        self.physics.replace_body_with_convex_fragments(
+            source,
+            [
+                (fragments.positive, to_transform(positive_world), fragments.positive_convex_points.clone()),
+                (fragments.negative, to_transform(negative_world), fragments.negative_convex_points.clone()),
+            ],
+            source_position,
+            0.02,
+        )
+    }
+
     fn slice_mesh(&mut self, slot: usize) -> bool {
         if slot >= self.scene.transforms.len() {
             return false;
@@ -2796,7 +2823,7 @@ impl<'a> EngineScriptHost for AppScriptHost<'a> {
         let Some(settings) = self.destruction_meshes.get(&entity).cloned() else {
             return false;
         };
-        if !settings.enabled || self.physics.has_body(entity) {
+        if !settings.enabled {
             return false;
         }
         let Some(instance) = self.scene.instances.iter()
@@ -2823,7 +2850,15 @@ impl<'a> EngineScriptHost for AppScriptHost<'a> {
             return false;
         };
 
-        // Remove the hidden source's custom collider before registering its pieces.
+        if self.physics.has_body(entity) {
+            let replaced = self.replace_sliced_physics_body(entity, &fragments);
+            if !replaced {
+                self.fracture_runtime.restore_source(self.scene, entity);
+            }
+            return replaced;
+        }
+
+        // KinematicCustom uses the same sliced geometry but its lightweight mover adapter.
         self.scene.kinematic.remove_by_entity(entity);
         self.fracture_debris.attach_pair_dormant(
             self.scene,
