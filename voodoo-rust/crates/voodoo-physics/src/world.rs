@@ -1022,3 +1022,41 @@ impl Drop for PhysicsWorld {
         unsafe { crate::ffi::voodoo_jolt_destroy(self.jolt_ptr) };
     }
 }
+
+#[cfg(test)]
+mod force_field_integration_tests {
+    use super::*;
+    use crate::force_field::{ForceFieldFalloff, ForceFieldKind, ForceFieldSettings};
+
+    #[test]
+    fn shared_force_field_impulses_dynamic_bodies_in_world_space() {
+        let mut scene = voodoo_core::Scene::new();
+        let entity = scene.spawn_entity(
+            "force-field-target",
+            Transform::from_position(Vec3::X),
+            None,
+        );
+        scene.transforms.propagate();
+
+        let mut physics = PhysicsWorld::new(Vec3::ZERO);
+        physics.add_body(entity, Transform::from_position(Vec3::X), BodyDesc {
+            shape: BodyShape::Sphere { radius: 0.25 },
+            motion: MotionType::Dynamic,
+            mass: 1.0,
+            restitution: 0.0,
+        });
+        let affected = physics.apply_force_field(ForceFieldSettings {
+            kind: ForceFieldKind::Radial,
+            radius: 5.0,
+            strength: 10.0,
+            upward_bias: 0.0,
+            falloff: ForceFieldFalloff::Constant,
+            direction: Vec3::Y,
+        }, Vec3::ZERO, &scene.transforms);
+
+        assert_eq!(affected, 1);
+        physics.step_and_sync(1.0 / 60.0, &mut scene.transforms);
+        let position = scene.transforms.world(entity).unwrap().w_axis.truncate();
+        assert!(position.x > 1.0, "radial force field should push the body outward");
+    }
+}
