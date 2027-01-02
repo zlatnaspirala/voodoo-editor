@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use glam::{Quat, Vec3};
 use voodoo_core::{EntityId, KinematicId, Scene};
 use crate::fracture::FractureFragments;
+use voodoo_physics::ForceFieldSettings;
 
 #[derive(Debug, Clone, Copy)]
 pub struct FractureDebrisSettings {
@@ -176,24 +177,18 @@ impl FractureDebrisSystem {
         true
     }
 
-    /// Apply a spherical volumetric impulse to dormant fragments in range.
-    /// The quadratic falloff avoids a hard force discontinuity at the radius edge.
-    pub fn apply_explosion(
+    /// Apply the shared force-field evaluation to dormant KinematicCustom debris.
+    /// Existing active debris is left alone; this lets a field activate prepared chunks.
+    pub fn apply_force_field(
         &mut self,
         scene: &mut Scene,
         origin: Vec3,
-        radius: f32,
-        strength: f32,
-        upward_bias: f32,
+        field: ForceFieldSettings,
     ) -> usize {
-        if !origin.is_finite() || !radius.is_finite() || radius <= 0.0
-            || !strength.is_finite() || strength <= 0.0 || !upward_bias.is_finite()
-        {
+        if !origin.is_finite() {
             return 0;
         }
-
         scene.transforms.propagate();
-        let radius_sq = radius * radius;
         let mut affected = 0;
         for (&entity, body) in self.bodies.iter_mut() {
             if body.active || !scene.entities.contains_key(entity) {
@@ -206,23 +201,34 @@ impl FractureDebrisSystem {
                 continue;
             };
             let center = world.transform_point3(instance.local_bounds.center);
-            let offset = center - origin;
-            let distance_sq = offset.length_squared();
-            if !distance_sq.is_finite() || distance_sq > radius_sq {
+            let impulse = field.impulse_at(origin, center);
+            if impulse.length_squared() <= 1.0e-12 {
                 continue;
             }
-
-            let distance = distance_sq.sqrt();
-            let radial = if distance > 1.0e-5 { offset / distance } else { Vec3::Y };
-            let direction = (radial + Vec3::Y * upward_bias.max(0.0)).normalize_or_zero();
-            let falloff = (1.0 - distance / radius).clamp(0.0, 1.0).powi(2);
-            body.velocity += direction * (strength * falloff);
+            body.velocity += impulse;
             body.active = true;
             body.sleeping = false;
             body.age = 0.0;
             affected += 1;
         }
         affected
+    }
+
+    /// Backwards-compatible explosion helper using the shared quadratic radial field.
+    pub fn apply_explosion(
+        &mut self,
+        scene: &mut Scene,
+        origin: Vec3,
+        radius: f32,
+        strength: f32,
+        upward_bias: f32,
+    ) -> usize {
+        self.apply_force_field(scene, origin, ForceFieldSettings {
+            radius,
+            strength,
+            upward_bias,
+            ..ForceFieldSettings::default()
+        })
     }
 
     /// Remove every debris collider and forget all transient fragment motion.
