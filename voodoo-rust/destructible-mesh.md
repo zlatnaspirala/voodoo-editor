@@ -342,6 +342,26 @@ milestone is rigid-part node hierarchies because current GLB import does not yet
 skinning weights or inverse-bind matrices. Do not confuse this with mesh-fragment
 debris or claim general skinned-character support until that importer work is complete.
 
+## Skinned GLB character fracture extension
+
+Skeletal character cutting is tracked in
+[partial-controlled-ragdoll.md](partial-controlled-ragdoll.md). A humanoid cut must
+produce two independently valid character objects, each with a remapped skeleton,
+skin/joint bindings, inverse-bind matrices, and its own animation/physics ownership.
+A mesh-only split that leaves both halves bound to the original skeleton is not a
+complete character cut.
+
+Use the Voodoo Standard Humanoid semantic profile with a Mixamo-compatible default
+mapping, while dynamically discovering and allowing remapping of actual source bones.
+After a cut or impact, expose per-part animation policies: preserve full animation,
+reduce influence, fade influence over time, or release immediately to physics. Physics
+must own transforms for dynamic ragdoll parts so animation cannot overwrite them.
+
+This is a staged extension beyond ordinary rigid-mesh fracture. The current GLB importer
+does not yet load skin weights/joint indices/inverse-bind matrices, so skinned character
+cutting is not implemented or accepted as working until the importer, two-skeleton
+partition, animation playback, and physics handoff all pass dedicated tests.
+
 ## Verification gate
 
 Run `cargo test -p voodoo-gltf fracture`, `cargo test -p voodoo-runtime fracture`,
