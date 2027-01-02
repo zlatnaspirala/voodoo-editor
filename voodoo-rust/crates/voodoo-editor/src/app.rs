@@ -9960,6 +9960,9 @@ impl VoodooEditorApp {
     fn reset_to_new_project(&mut self, rhi: &mut dyn RhiDevice) {
         self.fluid_runtime.clear(rhi, &mut self.renderer);
         self.scene = Scene::new();
+        // Clear component maps before rebuilding entities; restored attachments are inserted below.
+        self.hierarchy.projectile_launchers.clear();
+        self.hierarchy.destruction_meshes.clear();
         self.physics.clear();
         self.imported_animations.clear();
         self.character_rigs.clear();
@@ -11305,8 +11308,6 @@ impl VoodooEditorApp {
             self.projectile_assets.push(SavedProjectileAsset::default());
         }
         self.cinematic_paths = doc.cinematic_paths.clone();
-        self.hierarchy.projectile_launchers.clear();
-        self.hierarchy.destruction_meshes.clear();
         if self.cinematic_paths.is_empty() && !doc.cinematic_path.keyframes.is_empty() {
             self.cinematic_paths.push(SavedCinematicPath::new(1, "Cinematic Path", doc.cinematic_path.clone()));
         }
