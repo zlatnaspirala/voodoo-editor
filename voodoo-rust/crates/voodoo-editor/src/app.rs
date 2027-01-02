@@ -2841,10 +2841,6 @@ impl<'a> EngineScriptHost for AppScriptHost<'a> {
         )
     }
 
-    fn explode_debris(&mut self, origin: Vec3, radius: f32, strength: f32, upward_bias: f32) -> usize {
-        self.fracture_debris.apply_explosion(self.scene, origin, radius, strength, upward_bias)
-    }
-
     fn fire_projectile(&mut self, slot: usize) -> bool {
         // Entity-attached scripts fire from their own launcher; the main graph uses its slot input.
         let entity = self.active_script_entity.or_else(|| {
