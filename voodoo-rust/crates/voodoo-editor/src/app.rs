@@ -7564,7 +7564,7 @@ impl VoodooEditorApp {
                                         let result = if !self.node_canvas.script_running {
                                             Err("Start Play before slicing. Fragments are temporary and are removed when you press Stop.".to_string())
                                         } else if self.physics.has_body(entity) {
-                                            Err("Stage 1 currently slices render-only meshes. Physics body rebuilding is Stage 2; this object's collider was left untouched.".to_string())
+                                            Err("Jolt/rigid-body slicing is not enabled yet. KinematicCustom and render-only meshes are supported.".to_string())
                                         } else if let Some(instance) = self.scene.instances.iter().find(|item| item.entity == entity).copied() {
                                             if let (Some(settings), Some(geometry)) = (
                                                 self.hierarchy.destruction_meshes.get(&entity),
@@ -7582,7 +7582,20 @@ impl VoodooEditorApp {
                                                         Vec3::from_array(settings.slice_normal),
                                                         settings.slice_distance,
                                                         settings.separation,
-                                                    ).map(|_| ()).map_err(|error| error.to_string())
+                                                    ).map_err(|error| error.to_string()).and_then(|fragments| {
+                                                        // The source is hidden now; replace its custom collider with
+                                                        // dormant colliders on the two visible fragment entities.
+                                                        self.scene.kinematic.remove_by_entity(entity);
+                                                        if self.fracture_debris.attach_pair_dormant(
+                                                            &mut self.scene,
+                                                            fragments,
+                                                            FractureDebrisSettings::default(),
+                                                        ) {
+                                                            Ok(())
+                                                        } else {
+                                                            Err("Could not register both sliced pieces as KinematicCustom debris.".to_string())
+                                                        }
+                                                    })
                                                 }
                                             } else {
                                                 Err("Source mesh geometry is not available in the editor mesh cache.".to_string())
