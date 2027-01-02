@@ -191,7 +191,7 @@ impl FractureDebrisSystem {
         scene.transforms.propagate();
         let mut affected = 0;
         for (&entity, body) in self.bodies.iter_mut() {
-            if body.active || !scene.entities.contains_key(entity) {
+            if !scene.entities.contains_key(entity) {
                 continue;
             }
             let Some(instance) = scene.instances.iter().find(|instance| instance.entity == entity) else {
@@ -205,10 +205,12 @@ impl FractureDebrisSystem {
             if impulse.length_squared() <= 1.0e-12 {
                 continue;
             }
+            if !body.active {
+                body.age = 0.0;
+            }
             body.velocity += impulse;
             body.active = true;
             body.sleeping = false;
-            body.age = 0.0;
             affected += 1;
         }
         affected
