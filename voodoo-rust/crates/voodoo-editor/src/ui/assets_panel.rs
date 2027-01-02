@@ -44,6 +44,10 @@ pub enum AssetCategoryFilter {
 
 impl AssetCategoryFilter {
     pub fn matches(self, entry: &AssetEntry) -> bool {
+        // Internal generated data is packaged and resolved by reference, never shown as user content.
+        if entry.rel_path.starts_with("internal/") {
+            return false;
+        }
         match self {
             Self::All => true,
             Self::Models => {
