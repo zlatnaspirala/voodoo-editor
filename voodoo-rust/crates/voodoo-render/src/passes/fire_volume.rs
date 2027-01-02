@@ -74,7 +74,7 @@ pub struct FireVolumePass {
 }
 
 impl FireVolumePass {
-    pub fn new(rhi: &mut dyn RhiDevice, _camera_buffer: BufferHandle) -> Result<Self, RhiError> {
+    pub fn new(rhi: &mut dyn RhiDevice) -> Result<Self, RhiError> {
         let bgl = rhi.create_bind_group_layout(
             "FireVolumeBGL",
             &[
