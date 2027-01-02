@@ -174,6 +174,59 @@ A cube sliced into two convex pieces is the first Jolt acceptance test. Each pie
 
 **Exit:** pending Cargo verification and runtime integration/smoke test: two sliced cube pieces fall/slide onto a floor and stop or slide using cheap AABB collision, on targets without Jolt.
 
+### Stage 4 — Physics-aware cutting for every source body type
+
+This stage begins with the existing two-fragment plane slice. It is not limited to
+objects that were originally created as dynamic rigid bodies. The fracture service
+must classify the source physics representation, detach/rebuild it safely, and assign
+an explicit simulation policy to each generated segment.
+
+#### Source body support
+
+- [ ] **Static physics body:** remove the source collider after successful geometry
+  generation; create static convex colliders for segments that remain anchored, or
+  dynamic convex bodies for segments selected to detach.
+- [ ] **KinematicCustom:** remove the source AABB collider and register the resulting
+  segment colliders with the lightweight custom debris adapter or static-blocker path.
+  Keep this separate from real rigid-body physics.
+- [ ] **Jolt Kinematic body:** remove the original Jolt body and rebuild each segment
+  using convex hull colliders, with the selected Static/Kinematic/Dynamic result policy.
+- [ ] **Dynamic Jolt rigid body:** capture source linear/angular velocity before removal;
+  create convex segment bodies and transfer the source motion. Include the rotational
+  velocity contribution at each segment center so the pieces do not all inherit an
+  identical linear velocity.
+- [ ] **No physics body:** preserve the existing visual-only slicing path unchanged.
+
+#### Segment result policies
+
+- [ ] **Anchored base + detached pieces:** allow a designated segment (for example,
+  the tree stump/root) to remain static at its original world placement while the
+  detached segment(s) become dynamic convex rigid bodies.
+- [ ] **All segments dynamic:** create a dynamic convex rigid body for every generated
+  segment.
+- [ ] **Explicit per-segment motion:** keep the policy independent from the source
+  motion type; a static source may produce dynamic debris, and a dynamic source may
+  produce a selected anchored segment.
+- [ ] Preserve source material, visibility, parent-space placement, mass/restitution
+  settings where meaningful, and deterministic segment identity.
+
+#### Safety and transaction rules
+
+- [ ] Generate and validate all fragment meshes and convex hull inputs before removing
+  the original collider/body.
+- [ ] If any segment collider cannot be created, roll back newly created bodies and
+  leave the original source body and visible mesh intact.
+- [ ] Never use a concave triangle mesh as a dynamic debris collider. Use a convex hull
+  per segment; compound convex decomposition can be considered later.
+- [ ] Ensure every source and fragment body is removed exactly once during fracture
+  rollback, Play Stop, source deletion, and scene teardown.
+- [ ] Keep Jolt feature-gated; the no-Jolt build must retain visual slicing and the
+  KinematicCustom lightweight path without pretending to provide rigid-body dynamics.
+
+**Exit:** the existing two-piece cut works for Static, KinematicCustom, Jolt Kinematic,
+and Dynamic Jolt sources, with both anchored-base/detached and all-dynamic policies.
+The original body is never lost on a failed conversion.
+
 ### Stage 4 — Jolt convex fragment bodies
 
 - [ ] Convert each closed fragment mesh into a convex collision shape using existing Jolt integration.
