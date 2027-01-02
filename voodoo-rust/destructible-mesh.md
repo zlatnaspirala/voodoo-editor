@@ -332,6 +332,16 @@ the Jolt path. Geometry generation, physics conversion, and debris motion remain
 separate layers. The editor-owned scene and visual-script workflow is the primary
 authoring and acceptance path.
 
+## Partial controlled ragdoll extension
+
+Character ragdolls triggered by the same Volumetric Explosion field are tracked in
+[partial-controlled-ragdoll.md](partial-controlled-ragdoll.md). This is a separate
+character-body workflow: only configured body parts whose bounds overlap the field
+become physics-driven; unaffected parts remain animated/controlled. The first GLB
+milestone is rigid-part node hierarchies because current GLB import does not yet load
+skinning weights or inverse-bind matrices. Do not confuse this with mesh-fragment
+debris or claim general skinned-character support until that importer work is complete.
+
 ## Verification gate
 
 Run `cargo test -p voodoo-gltf fracture`, `cargo test -p voodoo-runtime fracture`,
