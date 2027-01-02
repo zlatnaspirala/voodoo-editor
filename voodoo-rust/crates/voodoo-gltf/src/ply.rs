@@ -826,7 +826,9 @@ pub fn load_ply_bytes(bytes: &[u8]) -> Result<SceneImport, GltfError> {
                 parent: None,
                 mesh_indices: vec![0],
                 splat_indices: Vec::new(),
+                skin_index: None,
             }],
+            skins: Vec::new(),
             lights: Vec::new(),
             animations: Vec::new(),
         });
@@ -924,7 +926,9 @@ pub fn load_ply_bytes(bytes: &[u8]) -> Result<SceneImport, GltfError> {
             parent: None,
             mesh_indices: Vec::new(),
             splat_indices: vec![0],
+            skin_index: None,
         }],
+        skins: Vec::new(),
         lights: Vec::new(),
         animations: Vec::new(),
     })
