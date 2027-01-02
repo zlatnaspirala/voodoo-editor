@@ -9960,9 +9960,6 @@ impl VoodooEditorApp {
     fn reset_to_new_project(&mut self, rhi: &mut dyn RhiDevice) {
         self.fluid_runtime.clear(rhi, &mut self.renderer);
         self.scene = Scene::new();
-        // Clear component maps before rebuilding entities; restored attachments are inserted below.
-        self.hierarchy.projectile_launchers.clear();
-        self.hierarchy.destruction_meshes.clear();
         self.physics.clear();
         self.imported_animations.clear();
         self.character_rigs.clear();
@@ -10854,6 +10851,9 @@ impl VoodooEditorApp {
         for (slot, _) in self.net.tracked_slots() {
             self.net.set_entity_sync(slot, NetEmitMask::NONE, 20.0);
         }
+        // Clear component maps before rebuilding entities; restored attachments are inserted below.
+        self.hierarchy.projectile_launchers.clear();
+        self.hierarchy.destruction_meshes.clear();
         self.scene = Scene::new();
         self.mesh_hull_points.clear();
         self.mesh_buckets.clear();
