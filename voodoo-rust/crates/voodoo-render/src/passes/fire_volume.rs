@@ -224,4 +224,19 @@ mod tests {
         assert_eq!(settings.turbulence, 1.0);
         assert_eq!(settings.wind, [0.0, 1.0, 0.0]);
     }
+
+    #[test]
+    fn fire_volume_shader_parses_and_validates() {
+        let source = include_str!("../shaders/fire_volume.wgsl");
+        let module = naga::front::wgsl::parse_str(source)
+            .unwrap_or_else(|error| panic!("fire WGSL parse failed: {}", error.emit_to_string(source)));
+        naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::all(),
+        )
+        .validate(&module)
+        .expect("fire WGSL must validate");
+        assert!(module.entry_points.iter().any(|entry| entry.name == "vs_main"));
+        assert!(module.entry_points.iter().any(|entry| entry.name == "fs_main"));
+    }
 }
