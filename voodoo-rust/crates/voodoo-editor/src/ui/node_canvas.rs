@@ -18,6 +18,12 @@ fn node_width(title: &str, inputs: &[voodoo_graph::PinDef], outputs: &[voodoo_gr
         return 300.0;
     }
 
+    // The explosion node has a Vec3 editor plus several numeric inputs and two outputs.
+    // Give it a little extra room so the last input editor cannot collide with output pins.
+    if lower.contains("volumetric explosion") {
+        return 340.0;
+    }
+
     let title_width = title.chars().count() as f32 * 6.6 + 28.0;
     let input_label_width = inputs
         .iter()
