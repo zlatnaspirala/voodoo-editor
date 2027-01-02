@@ -2509,20 +2509,9 @@ impl<'a> AppScriptHost<'a> {
             }
         }
         let resolved_entities: Vec<EntityId> = node_entities
-            .iter()
+            .into_iter()
             .map(|e| e.unwrap_or_default())
             .collect();
-        if !imported.skins.is_empty() {
-            let root_index = imported.nodes.iter().position(|node| node.parent.is_none()).unwrap_or(0);
-            if let Some(root_entity) = node_entities.get(root_index).copied().flatten() {
-                self.character_rigs.push(CharacterRigData::new(
-                    root_entity,
-                    resolved_entities.clone(),
-                    imported.nodes.clone(),
-                    imported.skins.clone(),
-                ));
-            }
-        }
         for l in &cached.imported.lights {
             self.scene.lights.insert(*l);
         }
@@ -6023,9 +6012,20 @@ impl VoodooEditorApp {
             }
         }
         let resolved_entities: Vec<EntityId> = node_entities
-            .into_iter()
+            .iter()
             .map(|e| e.unwrap_or_default())
             .collect();
+        if !imported.skins.is_empty() {
+            let root_index = imported.nodes.iter().position(|node| node.parent.is_none()).unwrap_or(0);
+            if let Some(root_entity) = node_entities.get(root_index).copied().flatten() {
+                self.character_rigs.push(CharacterRigData::new(
+                    root_entity,
+                    resolved_entities.clone(),
+                    imported.nodes.clone(),
+                    imported.skins.clone(),
+                ));
+            }
+        }
         for (idx, l) in imported.lights.into_iter().enumerate() {
             let eid = self.scene.spawn_light(format!("Light_{idx}"), l);
             self.entity_primitives
