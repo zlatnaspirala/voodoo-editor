@@ -1063,3 +1063,35 @@ mod force_field_integration_tests {
         assert!(position.x > 1.0, "radial force field should push the body outward");
     }
 }
+
+    #[test]
+    fn unsupported_backend_keeps_source_body_when_convex_replacement_is_requested() {
+        let mut physics = PhysicsWorld::new(Vec3::ZERO);
+        let source = EntityId::default();
+        let transform = Transform::from_position(Vec3::ZERO);
+        physics.add_body(source, transform, BodyDesc {
+            shape: BodyShape::Box { half_extents: Vec3::ONE },
+            motion: MotionType::Static,
+            mass: 1.0,
+            restitution: 0.0,
+        });
+        if !physics.capabilities().convex_hull_collision {
+            let points = vec![
+                [-1.0, -1.0, -1.0],
+                [1.0, -1.0, -1.0],
+                [0.0, 1.0, -1.0],
+                [0.0, 0.0, 1.0],
+            ];
+            let result = physics.replace_body_with_convex_fragments(
+                source,
+                [
+                    (EntityId::default(), transform, points.clone()),
+                    (EntityId::default(), transform, points),
+                ],
+                Vec3::ZERO,
+                0.02,
+            );
+            assert!(!result);
+            assert!(physics.has_body(source), "failed replacement must retain source body");
+        }
+    }
