@@ -6,6 +6,7 @@ use crate::project::{
     SavedRenderSettings, SavedMeshGeometry, SavedMeshMaterial, SavedMeshSlot, SavedGeometryRef, SavedCinematicPath, SavedProjectileAsset, SavedProjectileLauncher, SavedNetworkSettings, SubScriptData,
 };
 use crate::ui::ai_node_window::AiNodeWindowState;
+use crate::ui::character_editor::{CharacterEditorState, CharacterRigData};
 use crate::ui::assets_panel::{AssetsPanelAction, AssetsPanelState};
 use crate::ui::game_ui::UiCanvasEditorExt;
 use voodoo_runtime::ui::{UiCanvas, UiElementKind, UiInteractionEvent};
@@ -27,7 +28,7 @@ use voodoo_core::{
     Text3DData, VertexAnimMode, WaterPlaneData,
 };
 use voodoo_gltf::{
-    AnimationClip, BlockingVolumesDocument, GeometryBucket, GltfError, PbrMaterialAsset,
+    AnimationClip, BlockingVolumesDocument, GeometryBucket, GltfError, ImportedSkin, PbrMaterialAsset,
     RgbColorJson, SceneImport, VolumeJson, VolumePhysicsJson, build_blocking_volumes_document,
     build_morph_to_target, create_box, create_capsule, create_cone, create_cylinder,
     create_icosphere, create_named_geometry, create_pbr_sphere, create_plane, create_subdivided_box, create_sprite_quad,
@@ -2508,9 +2509,20 @@ impl<'a> AppScriptHost<'a> {
             }
         }
         let resolved_entities: Vec<EntityId> = node_entities
-            .into_iter()
+            .iter()
             .map(|e| e.unwrap_or_default())
             .collect();
+        if !imported.skins.is_empty() {
+            let root_index = imported.nodes.iter().position(|node| node.parent.is_none()).unwrap_or(0);
+            if let Some(root_entity) = node_entities.get(root_index).copied().flatten() {
+                self.character_rigs.push(CharacterRigData::new(
+                    root_entity,
+                    resolved_entities.clone(),
+                    imported.nodes.clone(),
+                    imported.skins.clone(),
+                ));
+            }
+        }
         for l in &cached.imported.lights {
             self.scene.lights.insert(*l);
         }
@@ -4591,6 +4603,9 @@ pub struct VoodooEditorApp {
     pub projectile_runtime: ProjectileRuntime,
     pub net: NetworkSession,
     pub imported_animations: Vec<(AnimationClip, Vec<EntityId>, bool, f32, f32, f32, bool)>,
+    /// Imported GLB skeleton metadata used by the dedicated Character Editor workspace.
+    pub character_rigs: Vec<CharacterRigData>,
+    character_editor: CharacterEditorState,
     pub cinematic_paths: Vec<SavedCinematicPath>,
     /// Reusable projectile definitions shown in the Assets panel and referenced by launchers.
     pub projectile_assets: Vec<SavedProjectileAsset>,
@@ -5659,6 +5674,8 @@ impl VoodooEditorApp {
             projectile_runtime: ProjectileRuntime::default(),
             net: NetworkSession::new(),
             imported_animations: Vec::new(),
+            character_rigs: Vec::new(),
+            character_editor: CharacterEditorState::default(),
             cinematic_paths: Vec::new(),
             projectile_assets: vec![SavedProjectileAsset::default()],
             active_cinematic_path_id: 0,
@@ -6960,6 +6977,21 @@ impl VoodooEditorApp {
                     });
 
                     ui.menu_button("Tools", |ui| {
+                        let selected_character_root = self.hierarchy.selected_entity.and_then(|selected| {
+                            self.character_rigs.iter().find(|rig| {
+                                rig.root_entity == selected || rig.node_entities.contains(&selected)
+                            }).map(|rig| rig.root_entity)
+                        });
+                        if ui.add_enabled(selected_character_root.is_some(), egui::Button::new("Character Editor…"))
+                            .on_hover_text("Inspect a GLB character skeleton and map humanoid bones")
+                            .clicked()
+                        {
+                            if let Some(root) = selected_character_root {
+                                self.character_editor.open_for(root);
+                            }
+                            ui.close_menu();
+                        }
+                        ui.separator();
                         if ui.button("Voodoo AI Node…").clicked() {
                             self.ai_node_window.open = true;
                             ui.close_menu();
@@ -7533,6 +7565,11 @@ impl VoodooEditorApp {
             }
 
             self.ai_node_window.show(ctx, &self.assets);
+
+            if self.character_editor.draw(ctx, &mut self.character_rigs, self.hierarchy.selected_entity) {
+                self.project.dirty = true;
+                self.has_uncommitted_edit = true;
+            }
 
             let mut node_viewport_rect = None;
             if self.show_panels && !self.node_canvas_fullscreen {
