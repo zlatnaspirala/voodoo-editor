@@ -14,7 +14,7 @@ pub use compat_forward::CompatForwardPass;
 pub use cull::{CullModeKind, CullPass};
 pub use hiz::HiZPass;
 pub use fluid_particles::FluidParticlePass;
-pub use fire_volume::FireVolumePass;
+pub use fire_volume::{FireVolumePass, FireVolumeSettings};
 pub use lighting::LightingPass;
 pub use postfx::PostFxPass;
 pub use prepass::PrePass;
