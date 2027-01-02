@@ -217,6 +217,8 @@ pub enum OpCode {
     DespawnEntity { slot_reg: u16 },
     /// Slice an entity using its editor-authored Destruction Mesh component.
     SliceMesh { slot_reg: u16, dst_sliced: u16 },
+    /// Trigger a spherical force field on dormant KinematicCustom fracture debris.
+    ExplodeDebris { origin_reg: u16, radius_reg: u16, strength_reg: u16, upward_bias_reg: u16, dst_affected: u16 },
     FireProjectile { slot_reg: u16, dst_fired: u16 },
     AttachProjectileLauncher {
         slot_reg: u16,
