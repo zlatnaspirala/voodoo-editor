@@ -1067,6 +1067,7 @@ mod force_field_integration_tests {
 
         assert_eq!(affected, 1);
         physics.step_and_sync(1.0 / 60.0, &mut scene.transforms);
+        scene.transforms.propagate();
         let position = scene.transforms.world(entity).unwrap().w_axis.truncate();
         assert!(position.x > 1.0, "radial force field should push the body outward");
     }
