@@ -374,7 +374,6 @@ struct GpuDrivenPipeline {
     fluid_passes: HashMap<u64, FluidParticlePass>,
     fluid_draws: HashMap<u64, FluidParticleDraw>,
     fire_pass: Option<FireVolumePass>,
-    fire_draws: HashMap<u64, FireVolumeSettings>,
     postfx_pass: PostFxPass,
     gpu_instances_scratch: Vec<GpuInstance>,
     gpu_lights_scratch: Vec<GpuLight>,
@@ -606,7 +605,6 @@ impl VoodooRenderer {
                 fluid_passes: HashMap::new(),
                 fluid_draws: HashMap::new(),
                 fire_pass: None,
-                fire_draws: HashMap::new(),
                 postfx_pass: PostFxPass::new(rhi),
                 gpu_instances_scratch: Vec::with_capacity(256),
                 gpu_lights_scratch: Vec::with_capacity(32),
@@ -734,9 +732,11 @@ impl VoodooRenderer {
     ) -> Result<(), RhiError> {
         if let ActiveBackendPath::GpuDriven(gpu) = &mut self.backend_path {
             if gpu.fire_pass.is_none() {
-                gpu.fire_pass = Some(FireVolumePass::new(rhi, gpu.cam_buf)?);
+                gpu.fire_pass = Some(FireVolumePass::new(rhi)?);
             }
-            gpu.fire_draws.insert(key, settings.validated());
+            if let Some(pass) = gpu.fire_pass.as_mut() {
+                pass.set_volume(rhi, gpu.cam_buf, key, settings.validated());
+            }
         }
         Ok(())
     }
@@ -744,10 +744,12 @@ impl VoodooRenderer {
     /// Remove a fire volume and release the shared pass when no instances remain.
     pub fn clear_fire_volume(&mut self, rhi: &mut dyn RhiDevice, key: u64) {
         if let ActiveBackendPath::GpuDriven(gpu) = &mut self.backend_path {
-            gpu.fire_draws.remove(&key);
-            if gpu.fire_draws.is_empty() {
-                if let Some(pass) = gpu.fire_pass.take() {
-                    pass.destroy(rhi);
+            if let Some(pass) = gpu.fire_pass.as_mut() {
+                pass.remove_volume(rhi, key);
+                if pass.is_empty() {
+                    if let Some(pass) = gpu.fire_pass.take() {
+                        pass.destroy(rhi);
+                    }
                 }
             }
         }
@@ -1612,11 +1614,9 @@ impl VoodooRenderer {
                 }
 
                 if let Some(pass) = gpu.fire_pass.as_ref() {
-                    for settings in gpu.fire_draws.values().copied() {
-                        self.graph.record("VolumetricFire", encoder, |enc| {
-                            pass.execute(rhi, enc, settings, final_hdr_view, targets.depth_view);
-                        });
-                    }
+                    self.graph.record("VolumetricFire", encoder, |enc| {
+                        pass.execute(enc, final_hdr_view, targets.depth_view);
+                    });
                 }
 
                 self.graph.record("PostFxPipeline", encoder, |enc| {
