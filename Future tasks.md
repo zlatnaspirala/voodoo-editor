@@ -102,6 +102,38 @@ These are responsibility boundaries, not a mandate to create one crate per folde
 
 **Exit condition:** a controllable fire effect works in a scene and through VM nodes, using the shared effects infrastructure.
 
+### Fire implementation breakdown
+
+#### Fire Stage 1 — renderer and runtime foundation
+
+- [x] Inspect the existing renderer pass sequence, HDR/depth targets, post-processing boundary, and RHI resource APIs.
+- [x] Inspect the existing GPU particle pass and runtime-owned fluid lifecycle as examples of persistent GPU resources and scene-driven runtime ownership.
+- [x] Identify the initial integration boundary: fire is a dedicated volumetric render pass, not a surface-text/SDF glyph pass.
+- [ ] Define a compact, validated `FireSettings` model for heat, density, emission, turbulence, wind, quality, and local bounds.
+- [ ] Define stable create/update/remove ownership for fire instances, with GPU pipelines and bind groups allocated on creation or capacity changes—not per frame.
+- [ ] Specify depth-aware HDR compositing and the pass position before tone mapping/post-processing.
+- [ ] Define conservative bounds and a raymarch step budget so cost is limited to visible fire volumes.
+
+**Inspection findings (dev):**
+
+- `voodoo-render::RenderGraph` currently records named pass execution; the actual pass order is authored in `VoodooRenderer`.
+- The renderer already owns HDR and scene-depth targets. Fluid particles are drawn into the active HDR target with the scene depth target, after the reflection/splat work and before the post-processing pipeline.
+- `FluidParticlePass` is a useful resource-lifetime reference: it creates its shader, pipeline, parameter buffer, and persistent bind groups once, then updates only small draw parameters and selects the active GPU state while rendering.
+- `FluidRuntimeSystem` demonstrates the intended ownership split: runtime owns per-scene-instance settings and transient GPU simulation resources, while the renderer owns render-pass resources. Attach/remove paths explicitly create and release those resources.
+- The RHI exposes render and compute passes, storage/uniform buffers, textures, and shader/pipeline creation. Backend capability checks will be needed before choosing storage-buffer or compute-dependent techniques.
+- Fire should use a dedicated bounded volumetric pass with depth-aware HDR compositing. It must not be forced into the surface-text renderer or implemented as a large collection of ordinary particle meshes.
+
+**Exit condition:** the fire settings/instance contract, render-pass placement, resource ownership, bounds strategy, and backend fallback are agreed before adding fire shaders or scene/VM APIs.
+
+#### Fire Stage 2 — first visible volumetric prototype
+
+- [ ] Render one bounded fire volume with a deterministic procedural density field and emission.
+- [ ] Integrate scene depth and HDR compositing; verify correct occlusion with ordinary meshes.
+- [ ] Add time-driven motion without per-frame GPU resource creation.
+- [ ] Add a minimal editor-owned test scene and profile desktop GPU cost.
+
+**Exit condition:** one stable, visible fire volume renders alongside normal scene geometry and respects scene depth.
+
 ## Stage 7 — Further effects and advanced composition
 
 - [ ] Investigate smoke, fog, and other volumetric effects.
