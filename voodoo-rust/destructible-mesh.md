@@ -37,10 +37,16 @@ The first milestone is deliberately small: prove the complete pipeline in the ed
 
 ## Explosion authoring and execution contract
 
-Explosion creation and execution are owned by the visual-script VM. The existing
-**Volumetric Explosion** node remains the single trigger and keeps its Manual inputs:
-Origin, Radius, Strength, and Upward Bias. Reaching this node during VM execution is
-what applies the explosion to eligible fragments.
+Explosion creation and execution are owned by the visual-script VM.
+
+- **Volumetric Explosion** remains a force-field action. Its Manual inputs are Origin,
+  Radius, Strength, and Upward Bias; it pushes eligible fragments that already exist.
+- **Explode Mesh** is a separate fracture action. It targets a mesh entity, generates
+  multiple segments, converts them to the selected simulation mode, and applies radial
+  launch impulses to the new pieces.
+
+Do not merge these two meanings: one pushes existing debris; the other creates debris
+by fracturing the target object. Both actions are triggered by VM execution.
 
 Any scene-hierarchy entry, volume outline, or gizmo added to help authors position and
 size an explosion is editor-side visualization/configuration only. It must not create
@@ -287,20 +293,50 @@ The original body is never lost on a failed conversion.
 - No editor UI before the geometry/runtime vertical slice is proven.
 - No promise that every malformed or open mesh can be physically sliced.
 
-## Next implementation sequence
+## Agreed implementation scope — physics cutting and object explosion
 
-1. Keep the editor-owned scene and visual-script workflow as the primary authoring and
-   acceptance path.
-2. Add/maintain production fracture requests in the graph node, bytecode, VM host
-   contract, and the editor Play lifecycle. Keep geometry work in the shared fracture
-   service rather than inside UI code.
-3. Move debris advancement into the production fixed-step lifecycle and implement
-   fracture-group reset, scene unload, Play/Stop cleanup, and renderer resource reclamation.
-4. Complete Jolt convex-body creation/synchronization/removal, deterministic multi-piece
-   explosion generation, and robust closed-manifold mesh handling.
-5. Run `cargo test -p voodoo-gltf fracture`, `cargo test -p voodoo-runtime fracture`,
-   graph compiler/VM tests, and editor Play-mode acceptance checks. Record actual results
-   here; do not mark verification complete before they pass.
+The following six implementation tasks are the active scope for the 1.0.0
+destruction milestone. Tasks 1–3 establish physics-aware cutting; tasks 4–6 complete
+multi-piece object explosion and its selectable debris simulation.
 
-All five items are required for 1.0.0. The editor owns the authoring workflow and
-acceptance examples; VM nodes remain the gameplay trigger for fracture actions.
+1. **Physics-body replacement:** extend the existing fracture pipeline so geometry is
+   fully generated and validated before the original physics body is removed. Body
+   creation must be transactional: on failure, remove partial replacements and keep
+   the original source intact.
+2. **All source body types:** support Static, KinematicCustom, Jolt Kinematic, and
+   Dynamic Jolt sources. Preserve source motion where meaningful, including angular
+   velocity contribution at each fragment center for dynamic sources.
+3. **Three result policies, independent of source type:**
+   - **Anchored + detached:** keep a selected segment (such as a tree stump) static
+     while detached segments become dynamic convex rigid bodies.
+   - **All dynamic:** every resulting segment receives its own convex rigid body.
+   - **KinematicCustom:** use the lightweight AABB debris adapter instead of full
+     rigid-body simulation. This is an explicit simulation choice, not a claim of
+     Jolt-equivalent physics.
+4. **Deterministic multi-piece geometry:** extend the two-piece plane slicer into
+   repeatable multi-segment fracture patterns with a seed, fragment budget, minimum
+   volume, and bounded vertex/work limits. Preserve watertightness for supported
+   closed meshes and reject unsupported results safely.
+5. **VM-owned Explode Mesh action:** add a distinct graph node/bytecode/VM host action
+   that targets an entity, fractures its mesh into multiple segments, chooses one of
+   the result policies above, and launches the pieces radially. Return the number of
+   generated fragments. Keep **Volumetric Explosion** as the separate force field
+   that affects already-existing debris.
+6. **Lightweight debris mode:** complete KinematicCustom simulation for generated
+   explosion pieces, including collision against existing blockers, sleep/lifetime,
+   deterministic impulse setup, and Play/Stop/scene teardown cleanup. Native Jolt
+   convex simulation remains available when full rigid-body behavior is selected.
+
+All three result policies must be supported; KinematicCustom is not a replacement for
+the Jolt path. Geometry generation, physics conversion, and debris motion remain
+separate layers. The editor-owned scene and visual-script workflow is the primary
+authoring and acceptance path.
+
+## Verification gate
+
+Run `cargo test -p voodoo-gltf fracture`, `cargo test -p voodoo-runtime fracture`,
+graph compiler/VM tests, and editor Play-mode acceptance checks. Verify Static,
+KinematicCustom, Jolt Kinematic, and Dynamic Jolt sources; anchored + detached and
+all-dynamic outcomes; multi-piece Explode Mesh; and KinematicCustom/Jolt simulation.
+Record actual results here. Do not mark a task complete until its tests and runtime
+acceptance checks pass.
