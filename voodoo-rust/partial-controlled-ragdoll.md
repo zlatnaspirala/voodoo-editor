@@ -48,6 +48,86 @@ A ragdoll profile maps GLB hierarchy nodes to body parts and links:
 Do not infer a complete anatomical rig from arbitrary mesh names. The editor must allow
 the user to map/configure the relevant nodes, with sensible presets only as a helper.
 
+## Voodoo Standard Humanoid rig profile
+
+Provide a built-in **Voodoo Standard Humanoid** semantic rig profile with a
+Mixamo-compatible mapping preset. Mixamo is the reference naming convention for the
+default preset, not a hard dependency and not the only accepted skeleton.
+
+The importer/editor must keep dynamic access to the actual GLB skeleton:
+
+- Enumerate skin joints, hierarchy paths, parent indices, inverse-bind matrices, and
+  animation channels from the asset at import time.
+- Resolve semantic roles through configurable aliases and hierarchy relationships;
+  never assume a fixed bone index or rely only on exact Mixamo names.
+- Allow users to map a non-Mixamo rig to the same semantic roles and save that mapping
+  with the character asset/profile.
+- Preserve unknown/additional bones. A humanoid profile is a useful standard layer over
+  the source skeleton, not a destructive skeleton conversion.
+- Keep source node/joint identity stable across import, reimport, and runtime instances.
+
+Suggested semantic groups include root/hips, spine chain, chest, neck, head, left/right
+clavicle, upper arm, forearm, hand, upper leg, lower leg, and foot/toes. Fingers and
+facial bones can be optional groups.
+
+## Skeletal character cutting — two independent characters
+
+A future GLB character cut must split the **skinned surface and its skeleton together**.
+The result is not just two mesh fragments attached to the original skeleton. Each side
+must become an independently valid character object with its own mesh/skin binding,
+skeleton subset, animation binding, and physics ownership.
+
+The planned pipeline is:
+
+1. Evaluate the cut plane in character-local or world space using a stable pose snapshot.
+2. Clip the skinned triangles against the plane, interpolate positions, normals, UVs,
+   and skin weights at new intersection vertices, and create a closed cut surface.
+3. Partition the joint graph according to vertex influence and the cut-side ownership.
+   Preserve required ancestor chains; duplicate boundary/bridge joints when both
+   resulting characters need them. Never leave a vertex referencing a missing joint.
+4. Build two independent skin definitions with remapped JOINTS indices, normalized
+   WEIGHTS, their own inverse-bind matrices, and consistent bind-space transforms.
+5. Produce two independent GLB-derived character entities, each with its own skeleton
+   and animation channels. Retain the original character only if the operation fails;
+   replace it only after both outputs validate.
+6. Assign physics/ragdoll profiles independently to both outputs. Each can remain
+   animated, become partially ragdolled, or become fully dynamic according to policy.
+
+Cut-cap vertices need an explicit skinning policy (for example, bind to a selected
+boundary joint or a generated cut-root joint). This must be configurable and tested;
+simply copying arbitrary neighboring weights can cause twisting or visible gaps.
+
+The first version should support a controlled set of humanoid cuts (for example, a
+torso/waist separation or limb detachment) with validated cut planes and a clear
+minimum-separation rule. Arbitrary cuts through any joint chain are a later extension.
+Do not advertise generic skeletal slicing until both generated skins and their
+animation playback pass validation.
+
+## Animation influence policy after a cut or impact
+
+Animation should be a per-character/per-body-part policy, not a single global on/off
+switch. Expose these modes:
+
+- **Preserve animation:** continue the source animation at full influence on the part.
+- **Reduced influence:** blend animation toward physics/procedural pose using a strength
+  from 0.0 to 1.0. The strength represents animation influence, not physical impulse.
+- **Fade over time:** reduce animation influence from its current value to a target over
+  a configured interval.
+- **Immediate release:** set animation influence to zero at the event and transfer
+  transform ownership to physics immediately.
+- **Timed release/recovery:** schedule a transition after a delay or over a duration,
+  with explicit start/end influence values.
+
+For a body part currently owned by a dynamic physics body, the animation sampler must
+not overwrite the physics transform. Blend animation as a kinematic target or pose
+constraint only while the selected mode permits it. Define deterministic ownership
+priority for animation, controller, and physics to avoid transform fighting.
+
+The cut event and explosion event may select different policies. For example, a cut can
+preserve animation on both separated characters, while an explosion can fade animation
+strength on nearby limbs and release them into ragdoll. These settings belong to the
+character/ragdoll profile and can be overridden by the VM action.
+
 ## First implementation scope
 
 - Native Jolt path first: use real dynamic bodies and a constrained multi-body rig.
@@ -67,14 +147,10 @@ the user to map/configure the relevant nodes, with sensible presets only as a he
 ## GLB compatibility gate
 
 The current GLB importer creates node hierarchy and animation channels, but does not
-import skin joint indices, vertex weights, inverse-bind matrices, or skin associations.
-Therefore the first usable character path is a **rigid-part GLB** whose body-part meshes
-are separate nodes in the hierarchy. A conventional single skinned mesh cannot yet be
-split into independently simulated body parts.
-
-A later skinned-character stage must import JOINTS/WEIGHTS and inverse-bind matrices,
-then provide a controlled way to blend or transfer skinned vertices to physics-driven
-bones. Do not claim arbitrary skinned GLB ragdolls work before this is implemented.
+yet import skin joint indices, vertex weights, inverse-bind matrices, or skin
+associations. Therefore the first physical-ragdoll path remains a **rigid-part GLB**.
+Full skinned-character ragdoll and skeletal cutting require the importer work described
+above. Do not claim arbitrary skinned GLB ragdolls or cuts work before this is implemented.
 
 ## Safety and simulation rules
 
