@@ -2868,13 +2868,25 @@ impl<'a> EngineScriptHost for AppScriptHost<'a> {
     }
 
     fn explode_debris(&mut self, origin: Vec3, radius: f32, strength: f32, upward_bias: f32) -> usize {
-        self.fracture_debris.apply_explosion(
-            self.scene,
-            origin,
+        let field = voodoo_physics::ForceFieldSettings {
             radius,
             strength,
             upward_bias,
-        )
+            ..voodoo_physics::ForceFieldSettings::default()
+        };
+        // One evaluation/settings object drives both full rigid bodies and cheap
+        // KinematicCustom debris, keeping explosion behavior consistent.
+        let rigid_affected = self.physics.apply_force_field(
+            field,
+            origin,
+            &self.scene.transforms,
+        );
+        let custom_affected = self.fracture_debris.apply_force_field(
+            self.scene,
+            origin,
+            field,
+        );
+        rigid_affected + custom_affected
     }
 
     fn fire_projectile(&mut self, slot: usize) -> bool {
