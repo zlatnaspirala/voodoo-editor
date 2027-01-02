@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use bytemuck::{bytes_of, Pod, Zeroable};
 use voodoo_rhi::*;
 
@@ -56,19 +58,23 @@ struct FireDrawParams {
     wind_pad: [f32; 4],
 }
 
-/// Draws a bounded procedural fire volume into scene HDR. The fullscreen
-/// triangle is intentionally a first-stage prototype; the shader rejects
-/// pixels outside the sphere before entering its bounded raymarch loop.
-pub struct FireVolumePass {
-    bgl: BindGroupLayoutHandle,
-    shader: ShaderHandle,
-    pipeline: RenderPipelineHandle,
+struct FireVolumeInstance {
     params: BufferHandle,
     bind_group: BindGroupHandle,
 }
 
+/// Shared fire shader/pipeline with persistent per-volume uniforms and bind
+/// groups. Updating one volume cannot overwrite another volume's parameters
+/// before the GPU consumes the frame command buffer.
+pub struct FireVolumePass {
+    bgl: BindGroupLayoutHandle,
+    shader: ShaderHandle,
+    pipeline: RenderPipelineHandle,
+    instances: HashMap<u64, FireVolumeInstance>,
+}
+
 impl FireVolumePass {
-    pub fn new(rhi: &mut dyn RhiDevice, camera_buffer: BufferHandle) -> Result<Self, RhiError> {
+    pub fn new(rhi: &mut dyn RhiDevice, _camera_buffer: BufferHandle) -> Result<Self, RhiError> {
         let bgl = rhi.create_bind_group_layout(
             "FireVolumeBGL",
             &[
@@ -120,17 +126,42 @@ impl FireVolumePass {
                 return Err(error);
             }
         };
-        let params = rhi.create_buffer(
+        Ok(Self { bgl, shader, pipeline, instances: HashMap::new() })
+    }
+
+    pub fn set_volume(
+        &mut self,
+        rhi: &mut dyn RhiDevice,
+        camera_buffer: BufferHandle,
+        key: u64,
+        settings: FireVolumeSettings,
+    ) {
+        let settings = settings.validated();
+        let params = FireDrawParams {
+            center_radius: [
+                settings.center[0], settings.center[1], settings.center[2], settings.radius,
+            ],
+            heat_density_emission_turbulence: [
+                settings.heat, settings.density, settings.emission, settings.turbulence,
+            ],
+            wind_pad: [settings.wind[0], settings.wind[1], settings.wind[2], 0.0],
+        };
+        if let Some(instance) = self.instances.get(&key) {
+            rhi.write_buffer(instance.params, 0, bytes_of(&params));
+            return;
+        }
+
+        let params_buffer = rhi.create_buffer(
             &BufferDescriptor {
                 label: "FireVolumeParams",
                 size: std::mem::size_of::<FireDrawParams>() as u64,
                 usage: BufferUsage::UNIFORM | BufferUsage::COPY_DST,
             },
-            Some(bytes_of(&FireDrawParams::zeroed())),
+            Some(bytes_of(&params)),
         );
         let bind_group = rhi.create_bind_group(
             "FireVolumeBindGroup",
-            bgl,
+            self.bgl,
             &[
                 BindGroupEntry {
                     binding: 0,
@@ -143,35 +174,39 @@ impl FireVolumePass {
                 BindGroupEntry {
                     binding: 1,
                     resource: BindingResource::Buffer {
-                        buffer: params,
+                        buffer: params_buffer,
                         offset: 0,
                         size: None,
                     },
                 },
             ],
         );
-        Ok(Self { bgl, shader, pipeline, params, bind_group })
+        self.instances.insert(key, FireVolumeInstance {
+            params: params_buffer,
+            bind_group,
+        });
+    }
+
+    pub fn remove_volume(&mut self, rhi: &mut dyn RhiDevice, key: u64) {
+        if let Some(instance) = self.instances.remove(&key) {
+            rhi.destroy_bind_group(instance.bind_group);
+            rhi.destroy_buffer(instance.params);
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.instances.is_empty()
     }
 
     pub fn execute(
         &self,
-        rhi: &mut dyn RhiDevice,
         encoder: &mut dyn RhiCommandEncoder,
-        settings: FireVolumeSettings,
         color_view: TextureViewHandle,
         depth_view: TextureViewHandle,
     ) {
-        let settings = settings.validated();
-        let params = FireDrawParams {
-            center_radius: [
-                settings.center[0], settings.center[1], settings.center[2], settings.radius,
-            ],
-            heat_density_emission_turbulence: [
-                settings.heat, settings.density, settings.emission, settings.turbulence,
-            ],
-            wind_pad: [settings.wind[0], settings.wind[1], settings.wind[2], 0.0],
-        };
-        rhi.write_buffer(self.params, 0, bytes_of(&params));
+        if self.instances.is_empty() {
+            return;
+        }
         let color_attachments = [ColorAttachment {
             view: color_view,
             load: LoadOp::Load,
@@ -187,13 +222,17 @@ impl FireVolumePass {
             }),
         });
         pass.set_pipeline(self.pipeline);
-        pass.set_bind_group(0, self.bind_group);
-        pass.draw(3, 1, 0, 0);
+        for instance in self.instances.values() {
+            pass.set_bind_group(0, instance.bind_group);
+            pass.draw(3, 1, 0, 0);
+        }
     }
 
     pub fn destroy(self, rhi: &mut dyn RhiDevice) {
-        rhi.destroy_bind_group(self.bind_group);
-        rhi.destroy_buffer(self.params);
+        for instance in self.instances.into_values() {
+            rhi.destroy_bind_group(instance.bind_group);
+            rhi.destroy_buffer(instance.params);
+        }
         rhi.destroy_render_pipeline(self.pipeline);
         rhi.destroy_bind_group_layout(self.bgl);
         rhi.destroy_shader(self.shader);
