@@ -5,7 +5,8 @@ use voodoo_gltf::{ImportedNode, ImportedSkin};
 
 /// Semantic humanoid roles are independent of source-rig bone indices.
 /// Mixamo names are recognized as a preset, but custom rigs remain editable.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum HumanoidBoneRole {
     Hips,
     Spine,
@@ -86,12 +87,30 @@ impl HumanoidBoneRole {
     }
 }
 
+/// Compact, versioned character profile stored as an internal project asset.
+/// Bone paths are used instead of transient node indices so harmless importer ordering
+/// changes do not silently remap a humanoid role to a different joint.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct CharacterRigProfile {
+    pub schema_version: u32,
+    pub source_model_asset: String,
+    pub bindings: Vec<CharacterBoneBinding>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct CharacterBoneBinding {
+    pub role: HumanoidBoneRole,
+    pub node_path: String,
+}
+
 #[derive(Debug, Clone)]
 pub struct CharacterRigData {
     pub root_entity: EntityId,
     pub node_entities: Vec<EntityId>,
     pub nodes: Vec<ImportedNode>,
     pub skins: Vec<ImportedSkin>,
+    pub source_model_asset: String,
+    pub profile_asset: Option<String>,
     pub role_mapping: BTreeMap<HumanoidBoneRole, Option<usize>>,
 }
 
@@ -101,6 +120,7 @@ impl CharacterRigData {
         node_entities: Vec<EntityId>,
         nodes: Vec<ImportedNode>,
         skins: Vec<ImportedSkin>,
+        source_model_asset: String,
     ) -> Self {
         let joint_nodes: Vec<usize> = skins.iter()
             .flat_map(|skin| skin.joints.iter().copied())
@@ -115,7 +135,42 @@ impl CharacterRigData {
             });
             role_mapping.insert(role, found);
         }
-        Self { root_entity, node_entities, nodes, skins, role_mapping }
+        Self { root_entity, node_entities, nodes, skins, source_model_asset, profile_asset: None, role_mapping }
+    }
+
+
+    pub fn to_profile(&self) -> CharacterRigProfile {
+        let bindings = self.role_mapping.iter().filter_map(|(role, node_index)| {
+            let node_index = (*node_index)?;
+            Some(CharacterBoneBinding { role: *role, node_path: self.node_path(node_index)? })
+        }).collect();
+        CharacterRigProfile { schema_version: 1, source_model_asset: self.source_model_asset.clone(), bindings }
+    }
+
+    pub fn apply_profile(&mut self, profile: &CharacterRigProfile) {
+        for role in HumanoidBoneRole::ALL {
+            self.role_mapping.insert(role, None);
+        }
+        for binding in &profile.bindings {
+            if let Some((index, _)) = self.nodes.iter().enumerate()
+                .find(|(index, _)| self.node_path(*index).as_deref() == Some(binding.node_path.as_str()))
+            {
+                self.role_mapping.insert(binding.role, Some(index));
+            }
+        }
+    }
+
+    fn node_path(&self, node_index: usize) -> Option<String> {
+        let mut chain = Vec::new();
+        let mut current = Some(node_index);
+        while let Some(index) = current {
+            let node = self.nodes.get(index)?;
+            chain.push(node.name.clone());
+            current = node.parent;
+            if chain.len() > self.nodes.len() { return None; }
+        }
+        chain.reverse();
+        Some(chain.join("/"))
     }
 
     pub fn joint_nodes(&self) -> Vec<usize> {
