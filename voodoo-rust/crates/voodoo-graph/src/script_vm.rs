@@ -85,6 +85,8 @@ pub trait EngineScriptHost {
     fn despawn_entity(&mut self, _slot: usize) {}
     /// Slice a scene entity using its attached Destruction Mesh settings.
     fn slice_mesh(&mut self, _slot: usize) -> bool { false }
+    /// Activate dormant fracture fragments inside a spherical volumetric impulse.
+    fn explode_debris(&mut self, _origin: Vec3, _radius: f32, _strength: f32, _upward_bias: f32) -> usize { 0 }
     /// Fire the reusable projectile configured on the selected scene entity.
     /// Hosts return false when the slot has no launcher or its cooldown is active.
     fn fire_projectile(&mut self, _slot: usize) -> bool { false }
@@ -748,6 +750,14 @@ impl ScriptVm {
                     let slot = self.registers[*slot_reg as usize].as_usize();
                     let sliced = host.slice_mesh(slot);
                     self.registers[*dst_sliced as usize] = Value::Bool(sliced);
+                }
+                OpCode::ExplodeDebris { origin_reg, radius_reg, strength_reg, upward_bias_reg, dst_affected } => {
+                    let origin = self.registers[*origin_reg as usize].as_vec3();
+                    let radius = self.registers[*radius_reg as usize].as_f32();
+                    let strength = self.registers[*strength_reg as usize].as_f32();
+                    let upward_bias = self.registers[*upward_bias_reg as usize].as_f32();
+                    let affected = host.explode_debris(origin, radius, strength, upward_bias);
+                    self.registers[*dst_affected as usize] = Value::Float(affected as f32);
                 }
                 OpCode::FireProjectile { slot_reg, dst_fired } => {
                     let slot = self.registers[*slot_reg as usize].as_usize();
