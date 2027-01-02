@@ -227,7 +227,7 @@ an explicit simulation policy to each generated segment.
 and Dynamic Jolt sources, with both anchored-base/detached and all-dynamic policies.
 The original body is never lost on a failed conversion.
 
-### Stage 4 — Jolt convex fragment bodies
+### Jolt convex-body implementation details
 
 - [ ] Convert each closed fragment mesh into a convex collision shape using existing Jolt integration.
 - [ ] Create dynamic bodies using fragment centroid/pivot and a reasonable mass estimate.
