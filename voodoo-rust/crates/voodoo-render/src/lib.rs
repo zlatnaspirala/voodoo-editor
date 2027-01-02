@@ -12,6 +12,7 @@ pub mod video_texture;
 pub use gpu_types::*;
 pub use mega_buffer::MegaGeometryPool;
 pub use passes::CullModeKind;
+pub use passes::{FireVolumePass, FireVolumeSettings};
 pub use renderer::{RenderSettings, VoodooRenderer};
 pub use render_target::{RenderTargetDescriptor, RenderTargetId, RenderTargetManager, RenderTargetSnapshot};
 #[cfg(feature = "debug-stats")]
