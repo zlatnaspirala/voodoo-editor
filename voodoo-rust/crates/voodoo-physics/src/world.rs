@@ -441,6 +441,7 @@ impl PhysicsWorld {
         fragments: [(EntityId, Transform, Vec<[f32; 3]>); 2],
         source_world_position: Vec3,
         max_convex_radius: f32,
+        mass_fractions: [f32; 2],
     ) -> bool {
         if !self.capabilities().convex_hull_collision {
             return false;
@@ -453,7 +454,10 @@ impl PhysicsWorld {
         let source_motion = source_desc.motion;
         if fragments.iter().any(|(_, _, points)| {
             points.len() < 4 || points.iter().flatten().any(|value| !value.is_finite())
-        }) || !source_world_position.is_finite() || !max_convex_radius.is_finite() {
+        }) || !source_world_position.is_finite() || !max_convex_radius.is_finite()
+            || mass_fractions.iter().any(|fraction| !fraction.is_finite() || *fraction < 0.0)
+            || mass_fractions.iter().sum::<f32>() <= 1.0e-8
+        {
             return false;
         }
         if fragments.iter().any(|(entity, _, _)| {
@@ -486,8 +490,12 @@ impl PhysicsWorld {
         };
 
         let mut created = Vec::with_capacity(2);
-        for (entity, transform, points) in fragments {
+        for (index, (entity, transform, points)) in fragments.into_iter().enumerate() {
             let mut desc = source_desc.clone();
+            if source_motion == MotionType::Dynamic {
+                let fraction_total = mass_fractions[0] + mass_fractions[1];
+                desc.mass = (source_desc.mass * mass_fractions[index] / fraction_total).max(0.001);
+            }
             desc.shape = BodyShape::ConvexHull {
                 points,
                 max_convex_radius: max_convex_radius.max(0.0),
@@ -1093,6 +1101,7 @@ mod force_field_integration_tests {
                 ],
                 Vec3::ZERO,
                 0.02,
+                [0.5, 0.5],
             );
             assert!(!result);
             assert!(physics.has_body(source), "failed replacement must retain source body");
