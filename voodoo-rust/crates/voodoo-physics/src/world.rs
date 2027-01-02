@@ -1,4 +1,5 @@
 use glam::{Quat, Vec2, Vec3};
+use crate::force_field::ForceFieldSettings;
 use voodoo_core::{EntityId, Transform, TransformPool};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -427,6 +428,118 @@ impl PhysicsWorld {
         self.entity_physics_scales.insert(entity, physics_scale);
         self.entity_applied_scales.insert(entity, transform.scale);
         bid
+    }
+
+    /// Replace one existing body with two convex fragment bodies.
+    ///
+    /// Both replacements are created before the source is removed. If either
+    /// backend allocation fails, any partial replacement is removed and the
+    /// original body remains registered.
+    pub fn replace_body_with_convex_fragments(
+        &mut self,
+        source: EntityId,
+        fragments: [(EntityId, Transform, Vec<[f32; 3]>); 2],
+        source_world_position: Vec3,
+        max_convex_radius: f32,
+    ) -> bool {
+        let Some(source_desc) = self.entity_body_descs.get(&source).cloned() else {
+            return false;
+        };
+        if fragments.iter().any(|(_, _, points)| {
+            points.len() < 4 || points.iter().flatten().any(|value| !value.is_finite())
+        }) || !source_world_position.is_finite() || !max_convex_radius.is_finite() {
+            return false;
+        }
+        if fragments.iter().any(|(entity, _, _)| {
+            *entity == source || self.has_body(*entity)
+        }) {
+            return false;
+        }
+
+        let physics_scale = self.physics_scale(source).unwrap_or(Vec3::ONE);
+        #[cfg(feature = "jolt-cpp")]
+        let source_velocities = {
+            let Some(&body_id) = self.entity_to_body.get(&source) else { return false; };
+            let mut linear = [0.0_f32; 3];
+            let mut angular = [0.0_f32; 3];
+            if source_desc.motion == MotionType::Dynamic {
+                unsafe {
+                    crate::ffi::voodoo_jolt_get_body_velocities(
+                        self.jolt_ptr, body_id, linear.as_mut_ptr(), angular.as_mut_ptr(),
+                    );
+                }
+            }
+            (Vec3::from_array(linear), Vec3::from_array(angular))
+        };
+        #[cfg(not(feature = "jolt-cpp"))]
+        let source_velocities = {
+            let Some(&body_id) = self.entity_to_body.get(&source) else { return false; };
+            let linear = self.fallback_bodies.get(body_id.saturating_sub(1) as usize)
+                .map(|body| body.vel).unwrap_or(Vec3::ZERO);
+            (linear, Vec3::ZERO)
+        };
+
+        let mut created = Vec::with_capacity(2);
+        for (entity, transform, points) in fragments {
+            let mut desc = source_desc.clone();
+            desc.shape = BodyShape::ConvexHull {
+                points,
+                max_convex_radius: max_convex_radius.max(0.0),
+            };
+            let body_id = self.add_body_with_scale(entity, transform, desc, physics_scale);
+            if body_id == 0 {
+                for created_entity in created {
+                    self.remove_entity(created_entity);
+                }
+                self.remove_entity(entity);
+                return false;
+            }
+
+            if source_desc.motion == MotionType::Dynamic {
+                let offset = transform.translation - source_world_position;
+                let linear = source_velocities.0 + source_velocities.1.cross(offset);
+                #[cfg(feature = "jolt-cpp")]
+                unsafe {
+                    crate::ffi::voodoo_jolt_set_body_velocities(
+                        self.jolt_ptr, body_id, linear.to_array().as_ptr(),
+                        source_velocities.1.to_array().as_ptr(),
+                    );
+                }
+                #[cfg(not(feature = "jolt-cpp"))]
+                if let Some(body) = self.fallback_bodies.get_mut(body_id.saturating_sub(1) as usize) {
+                    body.vel = linear;
+                }
+            }
+            created.push(entity);
+        }
+
+        // Commit only after both convex bodies exist and have inherited motion.
+        self.remove_entity(source);
+        true
+    }
+
+    /// Apply one shared force field to every dynamic body using world-space centers.
+    /// The same settings/evaluation are also available to KinematicCustom movers.
+    pub fn apply_force_field(
+        &mut self,
+        field: ForceFieldSettings,
+        origin: Vec3,
+        transforms: &TransformPool,
+    ) -> usize {
+        let entities: Vec<EntityId> = self.entity_to_body.keys().copied()
+            .filter(|entity| self.entity_motions.get(entity) == Some(&MotionType::Dynamic))
+            .collect();
+        let mut affected = 0;
+        for entity in entities {
+            let Some(world) = transforms.world(entity) else { continue; };
+            let impulse = field.impulse_at(origin, world.w_axis.truncate());
+            if impulse.length_squared() <= 1.0e-12 {
+                continue;
+            }
+            self.apply_impulse(entity, impulse);
+            affected += 1;
+        }
+        affected
     }
 
     pub fn remove_entity(&mut self, entity: EntityId) {
