@@ -273,3 +273,20 @@ impl CharacterEditorState {
         changed
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::normalize_bone_name;
+
+    #[test]
+    fn normalizes_mixamo_namespace_and_prefix() {
+        assert_eq!(normalize_bone_name("mixamorig:Hips"), "hips");
+        assert_eq!(normalize_bone_name("mixamorigLeftForeArm"), "leftforearm");
+    }
+
+    #[test]
+    fn normalizes_common_custom_rig_names() {
+        assert_eq!(normalize_bone_name("Left_Upper_Arm"), "leftupperarm");
+        assert_eq!(normalize_bone_name("RightFoot"), "rightfoot");
+    }
+}
