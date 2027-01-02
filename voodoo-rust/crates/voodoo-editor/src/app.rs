@@ -2804,7 +2804,7 @@ impl<'a> EngineScriptHost for AppScriptHost<'a> {
             let (scale, rotation, translation) = matrix.to_scale_rotation_translation();
             Transform { translation, rotation, scale }
         };
-        self.physics.replace_body_with_convex_fragments(
+        let replaced = self.physics.replace_body_with_convex_fragments(
             source,
             [
                 (fragments.positive, to_transform(positive_world), fragments.positive_convex_points.clone()),
@@ -2813,7 +2813,11 @@ impl<'a> EngineScriptHost for AppScriptHost<'a> {
             source_position,
             0.02,
             [fragments.positive_volume, fragments.negative_volume],
-        )
+        );
+        if replaced {
+            self.scene.kinematic.remove_by_entity(source);
+        }
+        replaced
     }
 
     fn slice_mesh(&mut self, slot: usize) -> bool {
@@ -7692,6 +7696,7 @@ impl VoodooEditorApp {
                                                                     [fragments.positive_volume, fragments.negative_volume],
                                                                 );
                                                                 if replaced {
+                                                                    self.scene.kinematic.remove_by_entity(entity);
                                                                     Ok(())
                                                                 } else {
                                                                     self.fracture_runtime.restore_source(&mut self.scene, entity);
