@@ -189,7 +189,7 @@ impl FractureRuntimeSystem {
             positive_convex_points,
             negative_convex_points,
         };
-        self.fractured_sources.insert(source_entity, fragments);
+        self.fractured_sources.insert(source_entity, fragments.clone());
         scene.instances_dirty = true;
         Ok(fragments)
     }
