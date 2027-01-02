@@ -18,6 +18,9 @@ pub struct FractureFragments {
     /// Local-space vertices used to build convex physics colliders.
     pub positive_convex_points: Vec<[f32; 3]>,
     pub negative_convex_points: Vec<[f32; 3]>,
+    /// Volume estimates let dynamic fragment masses preserve the source total.
+    pub positive_volume: f32,
+    pub negative_volume: f32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -116,6 +119,8 @@ impl FractureRuntimeSystem {
         // to the fragment bounds. Jolt builds a convex hull from these points.
         let positive_convex_points = convex_points(&positive_local);
         let negative_convex_points = convex_points(&negative_local);
+        let positive_volume = positive_local.volume_estimate;
+        let negative_volume = negative_local.volume_estimate;
         let mut positive_transform = fragment_transform(source_local, positive_local.centroid);
         let mut negative_transform = fragment_transform(source_local, negative_local.centroid);
         // Fragment translations are in parent space. Rotate the local cut normal
@@ -188,6 +193,8 @@ impl FractureRuntimeSystem {
             negative: negative_entity,
             positive_convex_points,
             negative_convex_points,
+            positive_volume,
+            negative_volume,
         };
         self.fractured_sources.insert(source_entity, fragments.clone());
         scene.instances_dirty = true;
