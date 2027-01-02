@@ -28,7 +28,7 @@ use voodoo_core::{
     Text3DData, VertexAnimMode, WaterPlaneData,
 };
 use voodoo_gltf::{
-    AnimationClip, BlockingVolumesDocument, GeometryBucket, GltfError, ImportedSkin, PbrMaterialAsset,
+    AnimationClip, BlockingVolumesDocument, GeometryBucket, GltfError, PbrMaterialAsset,
     RgbColorJson, SceneImport, VolumeJson, VolumePhysicsJson, build_blocking_volumes_document,
     build_morph_to_target, create_box, create_capsule, create_cone, create_cylinder,
     create_icosphere, create_named_geometry, create_pbr_sphere, create_plane, create_subdivided_box, create_sprite_quad,
@@ -7566,10 +7566,11 @@ impl VoodooEditorApp {
 
             self.ai_node_window.show(ctx, &self.assets);
 
-            if self.character_editor.draw(ctx, &mut self.character_rigs, self.hierarchy.selected_entity) {
-                self.project.dirty = true;
-                self.has_uncommitted_edit = true;
-            }
+            let _character_profile_changed = self.character_editor.draw(
+                ctx,
+                &mut self.character_rigs,
+                self.hierarchy.selected_entity,
+            );
 
             let mut node_viewport_rect = None;
             if self.show_panels && !self.node_canvas_fullscreen {
