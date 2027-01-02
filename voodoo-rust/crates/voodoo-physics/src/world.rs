@@ -442,6 +442,9 @@ impl PhysicsWorld {
         source_world_position: Vec3,
         max_convex_radius: f32,
     ) -> bool {
+        if !self.capabilities().convex_hull_collision {
+            return false;
+        }
         let Some(source_desc) = self.entity_body_descs.get(&source).cloned() else {
             return false;
         };
