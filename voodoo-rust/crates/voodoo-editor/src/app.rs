@@ -2812,6 +2812,7 @@ impl<'a> EngineScriptHost for AppScriptHost<'a> {
             ],
             source_position,
             0.02,
+            [fragments.positive_volume, fragments.negative_volume],
         )
     }
 
@@ -7688,6 +7689,7 @@ impl VoodooEditorApp {
                                                                     ],
                                                                     source_world.w_axis.truncate(),
                                                                     0.02,
+                                                                    [fragments.positive_volume, fragments.negative_volume],
                                                                 );
                                                                 if replaced {
                                                                     Ok(())
