@@ -11,10 +11,13 @@ use voodoo_core::{EntityId, MeshId, Scene, Transform};
 use voodoo_gltf::{MeshFragment, PlaneSliceResult, SliceError, slice_mesh_by_plane};
 use voodoo_render::VoodooRenderer;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct FractureFragments {
     pub positive: EntityId,
     pub negative: EntityId,
+    /// Local-space vertices used to build convex physics colliders.
+    pub positive_convex_points: Vec<[f32; 3]>,
+    pub negative_convex_points: Vec<[f32; 3]>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -109,6 +112,10 @@ impl FractureRuntimeSystem {
 
         let positive_local = recenter_fragment(positive);
         let negative_local = recenter_fragment(negative);
+        // The collider uses the exact sliced surface vertices, not a box fitted
+        // to the fragment bounds. Jolt builds a convex hull from these points.
+        let positive_convex_points = convex_points(&positive_local);
+        let negative_convex_points = convex_points(&negative_local);
         let mut positive_transform = fragment_transform(source_local, positive_local.centroid);
         let mut negative_transform = fragment_transform(source_local, negative_local.centroid);
         // Fragment translations are in parent space. Rotate the local cut normal
@@ -179,6 +186,8 @@ impl FractureRuntimeSystem {
         let fragments = FractureFragments {
             positive: positive_entity,
             negative: negative_entity,
+            positive_convex_points,
+            negative_convex_points,
         };
         self.fractured_sources.insert(source_entity, fragments);
         scene.instances_dirty = true;
@@ -187,7 +196,7 @@ impl FractureRuntimeSystem {
 
     /// Return the two runtime entities created for a source object, if it was split.
     pub fn fragments_of(&self, source: EntityId) -> Option<FractureFragments> {
-        self.fractured_sources.get(&source).copied()
+        self.fractured_sources.get(&source).cloned()
     }
 
     /// Restore one source before the editor removes its Play-session fragment entities.
@@ -219,6 +228,25 @@ impl FractureRuntimeSystem {
         }
         restored
     }
+}
+
+/// Keep a bounded, finite point cloud for a convex physics collider.
+fn convex_points(fragment: &MeshFragment) -> Vec<[f32; 3]> {
+    let mut points = Vec::with_capacity(fragment.geometry.vertices.len());
+    for vertex in &fragment.geometry.vertices {
+        let point = vertex.position;
+        if point.iter().all(|value| value.is_finite())
+            && points.iter().all(|existing: &[f32; 3]| {
+                let dx = existing[0] - point[0];
+                let dy = existing[1] - point[1];
+                let dz = existing[2] - point[2];
+                dx * dx + dy * dy + dz * dz > 1.0e-10
+            })
+        {
+            points.push(point);
+        }
+    }
+    points
 }
 
 /// Shift vertices around their volume centroid and recompute local bounds. This
