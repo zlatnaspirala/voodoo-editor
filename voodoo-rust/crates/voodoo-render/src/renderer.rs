@@ -730,13 +730,16 @@ impl VoodooRenderer {
         key: u64,
         settings: FireVolumeSettings,
     ) -> Result<(), RhiError> {
-        if let ActiveBackendPath::GpuDriven(gpu) = &mut self.backend_path {
-            if gpu.fire_pass.is_none() {
-                gpu.fire_pass = Some(FireVolumePass::new(rhi)?);
-            }
-            if let Some(pass) = gpu.fire_pass.as_mut() {
-                pass.set_volume(rhi, gpu.cam_buf, key, settings.validated());
-            }
+        let ActiveBackendPath::GpuDriven(gpu) = &mut self.backend_path else {
+            return Err(RhiError::PipelineCreate(
+                "Volumetric fire currently requires the GPU-driven renderer; the Tier 3 compatibility path is not supported yet.".into(),
+            ));
+        };
+        if gpu.fire_pass.is_none() {
+            gpu.fire_pass = Some(FireVolumePass::new(rhi)?);
+        }
+        if let Some(pass) = gpu.fire_pass.as_mut() {
+            pass.set_volume(rhi, gpu.cam_buf, key, settings.validated());
         }
         Ok(())
     }
