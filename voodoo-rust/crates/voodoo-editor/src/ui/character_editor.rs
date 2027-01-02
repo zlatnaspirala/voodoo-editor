@@ -328,7 +328,7 @@ impl CharacterEditorState {
                     ui.label("Select a bone or node to inspect it.");
                 }
                 ui.weak("Rig metadata only: skinned vertex deformation and ragdoll simulation are not enabled by this editor stage.");
-                ui.weak("Bone assignments are currently held for this editor session; project profile persistence is the next step.");
+                ui.weak("Rig mappings are saved in an internal character profile asset.");
             });
         changed
     }
@@ -336,7 +336,27 @@ impl CharacterEditorState {
 
 #[cfg(test)]
 mod tests {
-    use super::normalize_bone_name;
+    use super::{normalize_bone_name, CharacterBoneBinding, CharacterRigProfile, HumanoidBoneRole};
+
+
+    #[test]
+    fn character_profile_round_trips_compact_asset_references_and_bone_paths() {
+        let profile = CharacterRigProfile {
+            schema_version: 1,
+            source_model_asset: "characters/hero.glb".into(),
+            bindings: vec![CharacterBoneBinding {
+                role: HumanoidBoneRole::LeftUpperArm,
+                node_path: "Armature/Hips/Spine/LeftArm".into(),
+            }],
+        };
+        let json = serde_json::to_string(&profile).unwrap();
+        let decoded: CharacterRigProfile = serde_json::from_str(&json).unwrap();
+        assert_eq!(decoded.schema_version, 1);
+        assert_eq!(decoded.source_model_asset, "characters/hero.glb");
+        assert_eq!(decoded.bindings.len(), 1);
+        assert_eq!(decoded.bindings[0].role, HumanoidBoneRole::LeftUpperArm);
+        assert_eq!(decoded.bindings[0].node_path, "Armature/Hips/Spine/LeftArm");
+    }
 
     #[test]
     fn normalizes_mixamo_namespace_and_prefix() {
@@ -350,3 +370,4 @@ mod tests {
         assert_eq!(normalize_bone_name("RightFoot"), "rightfoot");
     }
 }
+
