@@ -42,6 +42,20 @@ pub struct ImportedNode {
     pub parent: Option<usize>,
     pub mesh_indices: Vec<usize>,
     pub splat_indices: Vec<usize>,
+    /// Index into SceneImport::skins when this node is bound to a glTF skin.
+    pub skin_index: Option<usize>,
+}
+
+/// Skeleton metadata retained from glTF so editor tools can inspect rigs without
+/// changing the renderer's existing vertex format or claiming skinning is active.
+#[derive(Debug, Clone)]
+pub struct ImportedSkin {
+    pub name: String,
+    /// Node indices remapped into SceneImport::nodes order.
+    pub joints: Vec<usize>,
+    pub skeleton_root: Option<usize>,
+    /// Empty when glTF omits inverse bind matrices (which means identity matrices).
+    pub inverse_bind_matrices: Vec<[[f32; 4]; 4]>,
 }
 
 #[derive(Debug, Clone)]
@@ -50,6 +64,7 @@ pub struct SceneImport {
     pub splats: Vec<ImportedSplatCloud>,
     pub materials: Vec<PbrMaterialAsset>,
     pub nodes: Vec<ImportedNode>,
+    pub skins: Vec<ImportedSkin>,
     pub lights: Vec<LightData>,
     pub animations: Vec<AnimationClip>,
 }
@@ -247,8 +262,25 @@ pub fn load_glb_bytes(bytes: &[u8]) -> Result<SceneImport, GltfError> {
             parent: parent_lookup[old_idx].and_then(|p| old_to_new[p]),
             mesh_indices,
             splat_indices: Vec::new(),
+            skin_index: node.skin().map(|skin| skin.index()),
         });
     }
+
+    // Keep joint references in the same breadth-first node order used by animation channels.
+    let skins: Vec<ImportedSkin> = doc.skins().map(|skin| {
+        let reader = skin.reader(|buffer| Some(&buffers[buffer.index()].0));
+        let joints = skin.joints().filter_map(|joint| old_to_new[joint.index()]).collect();
+        let inverse_bind_matrices = reader
+            .read_inverse_bind_matrices()
+            .map(|matrices| matrices.collect())
+            .unwrap_or_default();
+        ImportedSkin {
+            name: skin.name().unwrap_or("Skin").to_string(),
+            joints,
+            skeleton_root: skin.skeleton().and_then(|root| old_to_new[root.index()]),
+            inverse_bind_matrices,
+        }
+    }).collect();
 
     let mut animations = Vec::new();
     for anim in doc.animations() {
@@ -302,6 +334,7 @@ pub fn load_glb_bytes(bytes: &[u8]) -> Result<SceneImport, GltfError> {
         splats: Vec::new(),
         materials,
         nodes,
+        skins,
         lights,
         animations,
     })
@@ -569,6 +602,7 @@ pub fn load_obj_bytes(bytes: &[u8]) -> Result<SceneImport, GltfError> {
             parent: None,
             mesh_indices: vec![idx],
             splat_indices: Vec::new(),
+            skin_index: None,
         });
     }
 
@@ -577,6 +611,7 @@ pub fn load_obj_bytes(bytes: &[u8]) -> Result<SceneImport, GltfError> {
         splats: Vec::new(),
         materials: vec![PbrMaterialAsset::default()],
         nodes,
+        skins: Vec::new(),
         lights: Vec::new(),
         animations: Vec::new(),
     })
