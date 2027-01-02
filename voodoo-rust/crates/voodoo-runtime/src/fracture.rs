@@ -232,19 +232,36 @@ impl FractureRuntimeSystem {
 
 /// Keep a bounded, finite point cloud for a convex physics collider.
 fn convex_points(fragment: &MeshFragment) -> Vec<[f32; 3]> {
-    let mut points = Vec::with_capacity(fragment.geometry.vertices.len());
+    use std::collections::HashSet;
+
+    // Geometry streams duplicate vertices at triangle/material seams. Quantized
+    // keys make deduplication linear-time instead of comparing every point pair.
+    let mut seen = HashSet::new();
+    let mut points = Vec::new();
     for vertex in &fragment.geometry.vertices {
         let point = vertex.position;
-        if point.iter().all(|value| value.is_finite())
-            && points.iter().all(|existing: &[f32; 3]| {
-                let dx = existing[0] - point[0];
-                let dy = existing[1] - point[1];
-                let dz = existing[2] - point[2];
-                dx * dx + dy * dy + dz * dz > 1.0e-10
-            })
-        {
+        if !point.iter().all(|value| value.is_finite()) {
+            continue;
+        }
+        let key = (
+            (point[0] * 100_000.0).round() as i64,
+            (point[1] * 100_000.0).round() as i64,
+            (point[2] * 100_000.0).round() as i64,
+        );
+        if seen.insert(key) {
             points.push(point);
         }
+    }
+
+    // Keep native convex-hull creation bounded for dense imported meshes. Even
+    // deterministic sampling retains points across the whole generated surface.
+    const MAX_CONVEX_POINTS: usize = 256;
+    if points.len() > MAX_CONVEX_POINTS {
+        let source = points;
+        let last = source.len() - 1;
+        return (0..MAX_CONVEX_POINTS)
+            .map(|index| source[index * last / (MAX_CONVEX_POINTS - 1)])
+            .collect();
     }
     points
 }
