@@ -392,6 +392,23 @@ pub struct EntityMeta {
     pub active: bool,
 }
 
+
+/// Editable source settings for a generated 3D text mesh.
+/// The mesh itself remains in the regular geometry/asset pipeline.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Text3DData {
+    pub text: String,
+    pub cell_size: f32,
+    pub depth: f32,
+    pub spacing: f32,
+}
+impl Default for Text3DData {
+    fn default() -> Self {
+        Self { text: "VOODOO RUST".into(), cell_size: 0.08, depth: 0.16, spacing: 0.18 }
+    }
+}
+
 /// Flat Scene container holding entities, SoA transforms, lightweight non-physics AABB
 /// kinematic colliders (`kinematic`), render instances, lights, and probes.
 pub struct Scene {
@@ -409,6 +426,8 @@ pub struct Scene {
     pub light_stashed_intensity: SecondaryMap<EntityId, f32>,
     /// Audio sources keyed by their owning scene entity. Editor preview stays editor-only.
     pub audio_sources: SecondaryMap<EntityId, AudioSourceData>,
+    /// Source settings for editable 3D text entities.
+    pub text_3d: SecondaryMap<EntityId, Text3DData>,
     pub camera: CameraState,
     /// Additional scene cameras, keyed by their owning entity.
     pub scene_cameras: SecondaryMap<EntityId, SceneCameraData>,
@@ -448,6 +467,7 @@ impl Scene {
             light_entities: SecondaryMap::new(),
             light_stashed_intensity: SecondaryMap::new(),
             audio_sources: SecondaryMap::new(),
+            text_3d: SecondaryMap::new(),
             camera: CameraState::default(),
             scene_cameras: SecondaryMap::new(),
             time_sec: 0.0,
@@ -531,6 +551,16 @@ impl Scene {
         }
         self.scene_cameras.insert(entity, camera);
         true
+    }
+
+    pub fn attach_text_3d(&mut self, entity: EntityId, text: Text3DData) -> bool {
+        if !self.entities.contains_key(entity) { return false; }
+        self.text_3d.insert(entity, text);
+        true
+    }
+
+    pub fn text_3d(&self, entity: EntityId) -> Option<&Text3DData> {
+        self.text_3d.get(entity)
     }
 
     pub fn scene_camera(&self, entity: EntityId) -> Option<&SceneCameraData> {
@@ -658,6 +688,7 @@ impl Scene {
         self.light_stashed_intensity.remove(id);
         self.audio_sources.remove(id);
         self.scene_cameras.remove(id);
+        self.text_3d.remove(id);
         self.instances_dirty = true;
     }
 

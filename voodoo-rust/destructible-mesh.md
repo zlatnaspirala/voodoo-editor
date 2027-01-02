@@ -1,14 +1,61 @@
 # Destructible Mesh — Development Plan
 
-Status: **planned / foundation first**  
+Status: **Stage 3 implementation authored — runtime integration and Cargo verification pending**  
 Working branch: `dev`  
 Scope: runtime mesh fragmentation, slice/explosion events, and optional physical simulation of resulting chunks.
+
+## 1.0.0 release gate — no deferred stages
+
+**1.0.0 is the final release target for this feature, not an early prototype milestone.**
+Every stage below is required before the feature can be called complete. Do not move
+Jolt support, explosion fragmentation, supported arbitrary-mesh topology, VM/runtime
+integration, persistence, or lifecycle cleanup into a post-1.0 follow-up.
+
+The release must provide:
+
+- An editor-owned acceptance scene and visual-script graph that exercise the production
+  fracture VM nodes through the normal editor Play lifecycle.
+- A production VM fracture operation that invokes the same runtime fracture services
+  used by native and Web runtime hosts and editor Play mode.
+- Fixed-step debris integration, safe Play/Stop and scene teardown, and resource cleanup.
+- Deterministic slicing for supported closed manifold meshes, with explicit safe
+  rejection of unsupported/open/non-manifold inputs.
+- Multi-fragment explosion support with deterministic budgets and safety limits.
+- KinematicCustom fallback on every supported runtime target and Jolt convex-body
+  simulation on supported native targets.
+- Tests plus a visual runtime acceptance demo covering rendering, collision, reset,
+  cleanup, and platform behavior.
+
+A stage is complete only when its implementation, tests, and relevant runtime acceptance
+checks pass. Authored code or a successful compile alone is not sufficient.
 
 ## Goal
 
 Allow an arbitrary renderable mesh to be fractured into smaller mesh fragments at runtime. A slice or explosion produces independent chunk instances. Each chunk can then be animated cheaply by the non-physics kinematic system or promoted to a real rigid body through `voodoo-physics` / Jolt when natural collisions and rotation are required.
 
-The first milestone is deliberately small: prove the complete pipeline with a cube, one plane cut, two renderable pieces, and a reliable fallback movement mode. Do not attempt arbitrary production meshes, complex fracture patterns, or a large editor UI in the first implementation.
+The first milestone is deliberately small: prove the complete pipeline in the editor with a cube, one plane cut, two renderable pieces, and a reliable fallback movement mode. Do not attempt arbitrary production meshes or complex fracture patterns in the first implementation.
+
+## Explosion authoring and execution contract
+
+Explosion creation and execution are owned by the visual-script VM.
+
+- **Volumetric Explosion** remains a force-field action. Its Manual inputs are Origin,
+  Radius, Strength, and Upward Bias; it pushes eligible fragments that already exist.
+- **Explode Mesh** is a separate fracture action. It targets a mesh entity, generates
+  multiple segments, converts them to the selected simulation mode, and applies radial
+  launch impulses to the new pieces.
+
+Do not merge these two meanings: one pushes existing debris; the other creates debris
+by fracturing the target object. Both actions are triggered by VM execution.
+
+Any scene-hierarchy entry, volume outline, or gizmo added to help authors position and
+size an explosion is editor-side visualization/configuration only. It must not create
+an independently executing gameplay object, apply forces, or trigger an explosion when
+selected, moved, resized, or loaded. The visualization supplies or previews parameters
+for the VM node; the VM node remains responsible for triggering the action.
+
+Do not add a second scene-triggered explosion node or an automatic scene explosion
+component. Preserve the principle: **explosions are created and triggered from VM**.
 
 ## Existing foundation discovered
 
@@ -71,41 +118,122 @@ A cube sliced into two convex pieces is the first Jolt acceptance test. Each pie
 
 **Exit:** a short API map identifies exact reusable functions and the smallest missing extension points. No behavior changes yet.
 
+### Stage 0 inspection notes (dev)
+
+- `PackedVertex` contains position, normal, tangent, and UV; `GeometryBucket` owns CPU vertices plus four LOD index buffers and meshlet data.
+- `voodoo-gltf` is a suitable backend-neutral home for the first fracture geometry module: it already owns imported/procedural mesh formats and has no Jolt dependency.
+- `KinematicCustomSystem` exposes `register`, `set_center`, `move_and_slide_fast`, and `sync_to_transforms`; its existing `Mover` role is the cheap AABB movement path, not a rigid-body solver.
+- `PhysicsWorld` already supports `BodyShape::ConvexHull` and `add_body`; its entity lifecycle includes `remove_entity`. The Jolt FFI already has convex-hull creation, so no new physics backend is needed.
+- The soft-body runtime demonstrates the existing render pattern for private fragment meshes: upload geometry once through `renderer.geometry.push_geometry` and then update transforms independently.
+
 ### Stage 1 — Deterministic plane slicing of a cube (first implementation)
 
-- [ ] Add a pure geometry operation that clips triangles against a plane into positive and negative sides.
-- [ ] Interpolate position and supported vertex attributes at edge intersections (at minimum normals/UVs when present).
-- [ ] Collect cut-boundary segments, build a closed cap polygon, triangulate it, and assign consistent winding/normals.
-- [ ] Return two independent mesh buffers and metadata (local centroid, AABB, approximate volume).
-- [ ] Validate the input: reject or report degenerate planes, empty sides, open/non-manifold boundaries, and unsupported topology instead of emitting corrupt geometry.
-- [ ] Add unit tests for axis-aligned and oblique cuts, watertight caps, winding, bounds, and deterministic output.
+- [x] Add a pure geometry operation that clips triangles against a plane into positive and negative sides.
+- [x] Interpolate position and supported vertex attributes at edge intersections (at minimum normals/UVs when present).
+- [x] Collect cut-boundary points, build a closed cap polygon, triangulate it, and assign consistent winding/normals.
+- [x] Return two independent mesh buffers and metadata (local centroid, AABB, approximate volume).
+- [x] Validate the input: reject or report degenerate planes, empty sides, open/non-manifold boundaries, and unsupported topology instead of emitting corrupt geometry.
+- [x] Add unit tests for axis-aligned and oblique cuts, watertight caps, winding, bounds, and deterministic output.
 
-**Exit:** a cube can be sliced through its center into two closed, renderable pieces. Geometry tests pass without requiring Jolt or a graphics device.
+**Exit:** geometry implementation and cube/oblique/watertight tests are authored. Test execution is still pending CI/local Cargo verification; do not treat the exit as verified until the tests pass.
 
 ### Stage 2 — Runtime fragment creation and rendering
 
-- [ ] Create two runtime fragment instances from Stage 1 output.
-- [ ] Preserve the original object's world transform by converting generated local-space geometry/centroids correctly.
-- [ ] Offset each fragment's pivot to its centroid and compensate its transform so the visible result does not jump at creation.
-- [ ] Upload fragment geometry once; update only transforms during movement.
-- [ ] Keep the source object intact until the fracture transaction succeeds, then hide/replace it atomically.
-- [ ] Add cleanup for fragment meshes, render instances, and fracture groups.
+- [x] Create two runtime fragment scene instances from Stage 1 output.
+- [x] Preserve the source object's local/world placement, including nested parents, by composing the centroid offset with its local transform.
+- [x] Recenter each fragment's local vertices around its volume centroid and compensate its entity transform.
+- [x] Upload each fragment geometry once through the existing MegaGeometryPool path; transforms remain normal scene transforms.
+- [x] Keep the source object intact until both fragment geometries have been generated and uploaded, then hide the source instance.
+- [ ] Add full cleanup for fragment mesh allocations, render instances, and fracture groups. MegaGeometryPool currently has no mesh free-list API; restore_source currently hides the fragments and restores source visibility without reclaiming GPU mesh allocations.
+- [x] Add a nested-parent transform regression test that compares multiple points on the recentered fragment against the original source-local geometry transformed through the parent hierarchy.
 
-**Exit:** slicing a cube visibly replaces the source with two independently transformable chunks, with no one-frame gap or visual pop.
+**Stage 2 implementation notes (dev)**
+
+- Added `voodoo-runtime::FractureRuntimeSystem::split_entity_by_plane` and exported its public result/error types.
+- The API validates source entity, render instance, and MeshId before slicing; failed slice requests leave the scene unchanged.
+- Positive and negative fragments receive private MeshIds, sibling entities under the same parent, the source material and shadow flag, and centroid-compensated transforms.
+- The original source mesh/asset is not modified or despawned. It is hidden only after both fragment entities are attached.
+- `restore_source` restores source visibility and hides the generated fragment instances. GPU mesh reclamation is deferred because the current renderer pool is append-only.
+- Added transform unit tests covering rotated, non-uniformly scaled source transforms and point preservation under a nested parent transform. The user has confirmed the existing Stage 1/2 test suite passes; the newly added nested-parent regression test still needs to be run. Runtime render verification remains pending.
+
+**Exit:** pending runtime smoke test: slicing a cube must visibly replace it with two independently transformable chunks without a one-frame gap or visual pop.
 
 ### Stage 3 — Cheap custom debris motion (no Jolt)
 
-- [ ] Add a small debris-motion state: linear velocity, gravity scale, lifetime/sleep threshold, and optional visual angular motion.
-- [ ] Derive a conservative world AABB from each fragment's geometry and register/update a kinematic collider.
-- [ ] Add a dynamic/debris role or a separate debris collection without breaking current Mover/StaticBlocker/TriggerZone semantics.
-- [ ] Resolve movement against static AABB blockers using the fixed timestep; use broadphase acceleration if profiling shows the current linear scan is too expensive.
-- [ ] Support an explicit replacement-position/teleport operation that updates both collider and owning transform consistently.
-- [ ] Keep simulation deterministic and allocation-free in the steady-state loop.
-- [ ] Document limitations: no true angular inertia, no realistic chunk-to-chunk rigid-body response, and approximate collision for non-box geometry.
+- [x] Add a small debris-motion state: linear velocity, gravity scale, lifetime/sleep threshold, and optional visual angular motion.
+- [x] Derive a conservative world AABB from each fragment's render bounds and register a kinematic mover collider.
+- [x] Keep debris in a separate runtime collection without changing Mover/StaticBlocker/TriggerZone semantics.
+- [x] Resolve movement against static AABB blockers through the existing `move_and_slide_fast` solver; the caller supplies the fixed-step delta.
+- [x] Convert resolved world displacement through the parent world matrix before updating the fragment's local transform.
+- [x] Remove expired fragment colliders and despawn their scene entities; remove colliders when debris is detached.
+- [x] Reuse the entity-key scratch buffer so the steady-state tick does not allocate while enumerating debris.
+- [x] Document limitations: no true angular inertia, no realistic chunk-to-chunk rigid-body response, and conservative sphere-derived AABB collision for non-box geometry.
 
-**Exit:** two sliced cube pieces fall/slide onto a floor and stop or slide using cheap AABB collision, on targets without Jolt.
+**Stage 3 implementation notes (dev)**
 
-### Stage 4 — Jolt convex fragment bodies
+- Added `FractureDebrisSystem` and `FractureDebrisSettings` in `voodoo-runtime::fracture_debris`.
+- `attach_pair` activates both entities returned by `FractureRuntimeSystem::split_entity_by_plane`; it rolls back the first registration if the second fails.
+- Each piece owns independent linear velocity, gravity scale, age/lifetime, sleep state, and optional visual-only angular velocity.
+- The collider uses a conservative cube derived from the fragment's local bounding sphere and a matrix 1/∞-norm upper bound on world scale, including nested non-uniform transforms and shear. It collides with existing `StaticBlocker` AABBs and the configured custom floor; it does not collide dynamically with other debris.
+- `step` must be called by the host runtime/editor fixed-step loop. Stage 3 is therefore implemented as a reusable runtime adapter, but the fracture trigger and fixed-step call site are not yet wired into Play/VM.
+- Added tests for floor settling and independent fragment velocity. Cargo execution and visual runtime acceptance are still pending; do not mark the Stage 3 exit verified until those tests pass and a two-piece runtime smoke test succeeds.
+
+**Exit:** pending Cargo verification and runtime integration/smoke test: two sliced cube pieces fall/slide onto a floor and stop or slide using cheap AABB collision, on targets without Jolt.
+
+### Stage 4 — Physics-aware cutting for every source body type
+
+This stage begins with the existing two-fragment plane slice. It is not limited to
+objects that were originally created as dynamic rigid bodies. The fracture service
+must classify the source physics representation, detach/rebuild it safely, and assign
+an explicit simulation policy to each generated segment.
+
+#### Source body support
+
+- [ ] **Static physics body:** remove the source collider after successful geometry
+  generation; create static convex colliders for segments that remain anchored, or
+  dynamic convex bodies for segments selected to detach.
+- [ ] **KinematicCustom:** remove the source AABB collider and register the resulting
+  segment colliders with the lightweight custom debris adapter or static-blocker path.
+  Keep this separate from real rigid-body physics.
+- [ ] **Jolt Kinematic body:** remove the original Jolt body and rebuild each segment
+  using convex hull colliders, with the selected Static/Kinematic/Dynamic result policy.
+- [ ] **Dynamic Jolt rigid body:** capture source linear/angular velocity before removal;
+  create convex segment bodies and transfer the source motion. Include the rotational
+  velocity contribution at each segment center so the pieces do not all inherit an
+  identical linear velocity.
+- [ ] **No physics body:** preserve the existing visual-only slicing path unchanged.
+
+#### Segment result policies
+
+- [ ] **Anchored base + detached pieces:** allow a designated segment (for example,
+  the tree stump/root) to remain static at its original world placement while the
+  detached segment(s) become dynamic convex rigid bodies.
+- [ ] **All segments dynamic:** create a dynamic convex rigid body for every generated
+  segment.
+- [ ] **Explicit per-segment motion:** keep the policy independent from the source
+  motion type; a static source may produce dynamic debris, and a dynamic source may
+  produce a selected anchored segment.
+- [ ] Preserve source material, visibility, parent-space placement, mass/restitution
+  settings where meaningful, and deterministic segment identity.
+
+#### Safety and transaction rules
+
+- [ ] Generate and validate all fragment meshes and convex hull inputs before removing
+  the original collider/body.
+- [ ] If any segment collider cannot be created, roll back newly created bodies and
+  leave the original source body and visible mesh intact.
+- [ ] Never use a concave triangle mesh as a dynamic debris collider. Use a convex hull
+  per segment; compound convex decomposition can be considered later.
+- [ ] Ensure every source and fragment body is removed exactly once during fracture
+  rollback, Play Stop, source deletion, and scene teardown.
+- [ ] Keep Jolt feature-gated; the no-Jolt build must retain visual slicing and the
+  KinematicCustom lightweight path without pretending to provide rigid-body dynamics.
+
+**Exit:** the existing two-piece cut works for Static, KinematicCustom, Jolt Kinematic,
+and Dynamic Jolt sources, with both anchored-base/detached and all-dynamic policies.
+The original body is never lost on a failed conversion.
+
+### Jolt convex-body implementation details
 
 - [ ] Convert each closed fragment mesh into a convex collision shape using existing Jolt integration.
 - [ ] Create dynamic bodies using fragment centroid/pivot and a reasonable mass estimate.
@@ -165,6 +293,80 @@ A cube sliced into two convex pieces is the first Jolt acceptance test. Each pie
 - No editor UI before the geometry/runtime vertical slice is proven.
 - No promise that every malformed or open mesh can be physically sliced.
 
-## Next session starting point
+## Agreed implementation scope — physics cutting and object explosion
 
-Begin with **Stage 0 inspection**, then implement only the **Stage 1 cube plane-slice geometry tests**. Before coding, inspect the actual mesh vertex layout and Jolt convex-shape APIs on the current `dev` branch. Keep the first commit small and independently testable.
+The following six implementation tasks are the active scope for the 1.0.0
+destruction milestone. Tasks 1–3 establish physics-aware cutting; tasks 4–6 complete
+multi-piece object explosion and its selectable debris simulation.
+
+1. **Physics-body replacement:** extend the existing fracture pipeline so geometry is
+   fully generated and validated before the original physics body is removed. Body
+   creation must be transactional: on failure, remove partial replacements and keep
+   the original source intact.
+2. **All source body types:** support Static, KinematicCustom, Jolt Kinematic, and
+   Dynamic Jolt sources. Preserve source motion where meaningful, including angular
+   velocity contribution at each fragment center for dynamic sources.
+3. **Three result policies, independent of source type:**
+   - **Anchored + detached:** keep a selected segment (such as a tree stump) static
+     while detached segments become dynamic convex rigid bodies.
+   - **All dynamic:** every resulting segment receives its own convex rigid body.
+   - **KinematicCustom:** use the lightweight AABB debris adapter instead of full
+     rigid-body simulation. This is an explicit simulation choice, not a claim of
+     Jolt-equivalent physics.
+4. **Deterministic multi-piece geometry:** extend the two-piece plane slicer into
+   repeatable multi-segment fracture patterns with a seed, fragment budget, minimum
+   volume, and bounded vertex/work limits. Preserve watertightness for supported
+   closed meshes and reject unsupported results safely.
+5. **VM-owned Explode Mesh action:** add a distinct graph node/bytecode/VM host action
+   that targets an entity, fractures its mesh into multiple segments, chooses one of
+   the result policies above, and launches the pieces radially. Return the number of
+   generated fragments. Keep **Volumetric Explosion** as the separate force field
+   that affects already-existing debris.
+6. **Lightweight debris mode:** complete KinematicCustom simulation for generated
+   explosion pieces, including collision against existing blockers, sleep/lifetime,
+   deterministic impulse setup, and Play/Stop/scene teardown cleanup. Native Jolt
+   convex simulation remains available when full rigid-body behavior is selected.
+
+All three result policies must be supported; KinematicCustom is not a replacement for
+the Jolt path. Geometry generation, physics conversion, and debris motion remain
+separate layers. The editor-owned scene and visual-script workflow is the primary
+authoring and acceptance path.
+
+## Partial controlled ragdoll extension
+
+Character ragdolls triggered by the same Volumetric Explosion field are tracked in
+[partial-controlled-ragdoll.md](partial-controlled-ragdoll.md). This is a separate
+character-body workflow: only configured body parts whose bounds overlap the field
+become physics-driven; unaffected parts remain animated/controlled. The first GLB
+milestone is rigid-part node hierarchies because current GLB import does not yet load
+skinning weights or inverse-bind matrices. Do not confuse this with mesh-fragment
+debris or claim general skinned-character support until that importer work is complete.
+
+## Skinned GLB character fracture extension
+
+Skeletal character cutting is tracked in
+[partial-controlled-ragdoll.md](partial-controlled-ragdoll.md). A humanoid cut must
+produce two independently valid character objects, each with a remapped skeleton,
+skin/joint bindings, inverse-bind matrices, and its own animation/physics ownership.
+A mesh-only split that leaves both halves bound to the original skeleton is not a
+complete character cut.
+
+Use the Voodoo Standard Humanoid semantic profile with a Mixamo-compatible default
+mapping, while dynamically discovering and allowing remapping of actual source bones.
+After a cut or impact, expose per-part animation policies: preserve full animation,
+reduce influence, fade influence over time, or release immediately to physics. Physics
+must own transforms for dynamic ragdoll parts so animation cannot overwrite them.
+
+This is a staged extension beyond ordinary rigid-mesh fracture. The current GLB importer
+does not yet load skin weights/joint indices/inverse-bind matrices, so skinned character
+cutting is not implemented or accepted as working until the importer, two-skeleton
+partition, animation playback, and physics handoff all pass dedicated tests.
+
+## Verification gate
+
+Run `cargo test -p voodoo-gltf fracture`, `cargo test -p voodoo-runtime fracture`,
+graph compiler/VM tests, and editor Play-mode acceptance checks. Verify Static,
+KinematicCustom, Jolt Kinematic, and Dynamic Jolt sources; anchored + detached and
+all-dynamic outcomes; multi-piece Explode Mesh; and KinematicCustom/Jolt simulation.
+Record actual results here. Do not mark a task complete until its tests and runtime
+acceptance checks pass.

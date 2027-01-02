@@ -215,6 +215,19 @@ pub enum OpCode {
     ScaleEntity { slot_reg: u16, factor_reg: u16 },
     AddScale { slot_reg: u16, delta_reg: u16 },
     DespawnEntity { slot_reg: u16 },
+    /// Slice an entity using its editor-authored Destruction Mesh component.
+    SliceMesh { slot_reg: u16, dst_sliced: u16 },
+    /// Trigger a spherical force field on dormant KinematicCustom fracture debris.
+    ExplodeDebris { origin_reg: u16, radius_reg: u16, strength_reg: u16, upward_bias_reg: u16, dst_affected: u16 },
+    FireProjectile { slot_reg: u16, dst_fired: u16 },
+    AttachProjectileLauncher {
+        slot_reg: u16,
+        asset_id_reg: u16,
+        interval_reg: u16,
+        muzzle_offset_reg: u16,
+        dst_attached: u16,
+    },
+    DetachProjectileLauncher { slot_reg: u16, dst_detached: u16 },
 
     // Asset Folder, Procedural Mesh, Terrain & Probe Spawning
     AddMesh {

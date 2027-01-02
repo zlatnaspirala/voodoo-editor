@@ -8,6 +8,7 @@ use voodoo_gltf::{
 };
 use voodoo_net::{NetEmitMask, NetTransport, NetworkSession, ReplicationPacket};
 use voodoo_physics::{MotionType, PhysicsWorld, SoftBodyKind, SoftBodySettings};
+use crate::project::{SavedDestructionMesh, SavedProjectileAsset, SavedProjectileLauncher};
 use crate::ui::game_ui::{UiCanvas, UiElementKind, UiTextAlign};
 use crate::assets::{AssetKind, AssetRegistry};
 use voodoo_gltf::{NormalMapType, PbrMaterialTextureSet};
@@ -32,6 +33,7 @@ pub enum PendingSpawnKind {
     Sphere,
     PlanarWater,
     FluidSimulation,
+    Text3D,
 }
 
 fn draw_texture_slot(
@@ -185,6 +187,8 @@ pub struct HierarchyUiState {
     pub pending_terrain_spawn: Option<BlockingVolumesDocument>,
     pub pending_terrain_export: bool,
     pub pending_spawn_object: Option<PendingSpawnKind>,
+    /// Text components edited in the inspector and awaiting mesh regeneration.
+    pub pending_text_3d_updates: Vec<EntityId>,
     pub pending_spawn_geometry: Option<String>,
     pub pending_create_subscript: Option<EntityId>,
     pub pending_open_subscript: Option<EntityId>,
@@ -202,6 +206,14 @@ pub struct HierarchyUiState {
     pub pending_create_material_assets: Vec<(EntityId, MaterialId)>,
     /// XPBD components authored for scene entities.
     pub soft_body_settings: HashMap<EntityId, SoftBodySettings>,
+    /// Projectile launchers are entity components; assets are shared by stable project ID.
+    pub projectile_launchers: HashMap<EntityId, SavedProjectileLauncher>,
+    /// Per-entity Destruction Mesh settings; generated fragments are runtime-only.
+    pub destruction_meshes: HashMap<EntityId, SavedDestructionMesh>,
+    /// Entity whose geometry should be sliced after the inspector pass.
+    pub pending_destruction_slice: Option<EntityId>,
+    /// Remembers the asset selected in the attach picker for each hierarchy entity.
+    pub projectile_asset_selection: HashMap<EntityId, u64>,
     pub pending_soft_body_updates: Vec<EntityId>,
     pub pending_remove_soft_body: Option<EntityId>,
     pub pending_fluid_updates: Vec<EntityId>,
@@ -226,6 +238,7 @@ impl Default for HierarchyUiState {
             pending_terrain_spawn: None,
             pending_terrain_export: false,
             pending_spawn_object: None,
+            pending_text_3d_updates: Vec::new(),
             pending_spawn_geometry: None,
             pending_create_subscript: None,
             pending_open_subscript: None,
@@ -238,6 +251,10 @@ impl Default for HierarchyUiState {
             pending_open_material_graph: None,
             pending_create_material_assets: Vec::new(),
             soft_body_settings: HashMap::new(),
+            projectile_launchers: HashMap::new(),
+            destruction_meshes: HashMap::new(),
+            pending_destruction_slice: None,
+            projectile_asset_selection: HashMap::new(),
             pending_soft_body_updates: Vec::new(),
             pending_remove_soft_body: None,
             pending_fluid_updates: Vec::new(),
@@ -261,6 +278,7 @@ impl HierarchyUiState {
         hidden_entities: &std::collections::HashSet<EntityId>,
         imported_animations: &[(voodoo_gltf::AnimationClip, Vec<EntityId>, bool, f32, f32, f32, bool)],
         fluid_settings: &mut HashMap<EntityId, voodoo_runtime::fluid::FluidSettings>,
+        projectile_assets: &[SavedProjectileAsset],
     ) {
         ui.horizontal(|ui| {
             ui.heading("Scene Hierarchy");
@@ -309,6 +327,7 @@ impl HierarchyUiState {
                         if scene.instances.iter().any(|instance| instance.entity == id) { ui.weak("mesh"); }
                         if scene.splat_instances.iter().any(|splat| splat.entity == id) { ui.weak("splat"); }
                         if fluid_settings.contains_key(&id) { ui.weak("fluid"); }
+                        if self.destruction_meshes.contains_key(&id) { ui.weak("destruction"); }
                         if imported_animations.iter().any(|(_, entities, _, _, _, _, _)| entities.contains(&id)) { ui.weak("animation"); }
                         if let Some(ss) = sub_scripts.get(&id) { ui.weak(if ss.is_controller { "controller" } else { "sub" }); }
                     });
@@ -652,7 +671,7 @@ impl HierarchyUiState {
                     }
                 });
 
-                // Create My Own Sub-Script / Open Sub-Script action
+                // Keep the sub-script action directly under the selected scene object's name.
                 ui.horizontal_wrapped(|ui| {
                     if let Some(ss) = sub_scripts.get(&eid) {
                         let btn_label = if ss.is_controller {
@@ -663,12 +682,153 @@ impl HierarchyUiState {
                         if ui.button(btn_label).clicked() {
                             self.pending_open_subscript = Some(eid);
                         }
-                    } else {
-                        if ui.button("➕ Create My Own Sub-Script").clicked() {
-                            self.pending_create_subscript = Some(eid);
-                        }
+                    } else if ui.button("➕ Create My Own Sub-Script").clicked() {
+                        self.pending_create_subscript = Some(eid);
                     }
                 });
+
+                // This component configures destruction without replacing the source mesh.
+                ui.separator();
+                ui.strong("Destruction Mesh");
+                let mut remove_destruction_mesh = false;
+                if let Some(settings) = self.destruction_meshes.get_mut(&eid) {
+                    let mut changed = false;
+                    changed |= ui.checkbox(&mut settings.enabled, "Component Enabled").changed();
+                    ui.label("Slice Plane (local space)");
+                    ui.horizontal(|ui| {
+                        ui.label("Normal:");
+                        for axis in 0..3 {
+                            changed |= ui.add(egui::DragValue::new(&mut settings.slice_normal[axis]).speed(0.02).range(-1.0..=1.0).prefix(["X ", "Y ", "Z "][axis])).changed();
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("Distance:");
+                        changed |= ui.add(egui::DragValue::new(&mut settings.slice_distance).speed(0.05)).changed();
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("Fragment gap:");
+                        changed |= ui.add(egui::DragValue::new(&mut settings.separation).speed(0.01).range(0.0..=2.0)).changed();
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("Impulse:");
+                        changed |= ui.add(egui::DragValue::new(&mut settings.impulse).speed(0.1).range(0.0..=100.0)).changed();
+                        ui.label("Max fragments:");
+                        changed |= ui.add(egui::DragValue::new(&mut settings.max_fragments).range(2..=512)).changed();
+                    });
+                    ui.small("Settings are saved with this entity. Start Play, then slice; generated fragments are removed on Stop.");
+                    if ui.button("Slice Mesh (Play)").on_hover_text("Split this mesh during Play. Stop restores the original entity.").clicked() {
+                        self.pending_destruction_slice = Some(eid);
+                    }
+                    remove_destruction_mesh = ui.small_button("Remove Destruction Mesh").clicked();
+                    if changed {
+                        self.scene_modified = true;
+                    }
+                } else if ui.button("＋ Attach Destruction Mesh").on_hover_text("Add destruction settings without changing this entity's mesh or transform.").clicked() {
+                    self.destruction_meshes.insert(eid, SavedDestructionMesh::default());
+                    self.scene_modified = true;
+                }
+                if remove_destruction_mesh {
+                    self.destruction_meshes.remove(&eid);
+                    self.scene_modified = true;
+                }
+
+                // Projectile launcher                // Projectile launcher is an optional component on any scene entity.
+                ui.separator();
+                ui.strong("Projectile Launcher");
+                let mut remove_projectile_launcher = false;
+                if let Some(launcher) = self.projectile_launchers.get_mut(&eid) {
+                    let mut launcher_changed = false;
+                    let selected_name = projectile_assets.iter()
+                        .find(|asset| asset.id == launcher.projectile_asset_id)
+                        .map(|asset| asset.name.as_str())
+                        .unwrap_or("Missing projectile asset");
+                    egui::ComboBox::from_id_salt(("projectile_launcher_asset", eid))
+                        .selected_text(selected_name)
+                        .show_ui(ui, |ui| {
+                            for asset in projectile_assets {
+                                launcher_changed |= ui.selectable_value(
+                                    &mut launcher.projectile_asset_id,
+                                    asset.id,
+                                    &asset.name,
+                                ).changed();
+                            }
+                        });
+                    ui.horizontal(|ui| {
+                        ui.label("Muzzle offset");
+                        launcher_changed |= ui.add(egui::DragValue::new(&mut launcher.muzzle_offset[0]).speed(0.05).prefix("X ")).changed();
+                        launcher_changed |= ui.add(egui::DragValue::new(&mut launcher.muzzle_offset[1]).speed(0.05).prefix("Y ")).changed();
+                        launcher_changed |= ui.add(egui::DragValue::new(&mut launcher.muzzle_offset[2]).speed(0.05).prefix("Z ")).changed();
+                    });
+                    launcher_changed |= ui.checkbox(&mut launcher.prevent_fire, "Prevent controller auto-fire")
+                        .on_hover_text("Stops automatic first-person click/touch firing. Visual Script Fire Projectile remains available.")
+                        .changed();
+                    ui.horizontal(|ui| {
+                        ui.label("Fire interval");
+                        launcher_changed |= ui.add(egui::DragValue::new(&mut launcher.fire_interval_sec).range(0.01..=30.0).suffix(" s")).changed();
+                        if ui.small_button("Remove").clicked() {
+                            remove_projectile_launcher = true;
+                        }
+                    });
+                    if launcher_changed {
+                        self.scene_modified = true;
+                    }
+                } else if projectile_assets.is_empty() {
+                    ui.label(egui::RichText::new("No Projectile assets exist yet. Create one in Assets → Projectiles.").weak());
+                } else {
+                    // Choose the reusable asset as part of the attach action, rather than silently taking the first entry.
+                    let mut selected_asset_id = *self.projectile_asset_selection.entry(eid).or_insert(projectile_assets[0].id);
+                    if !projectile_assets.iter().any(|asset| asset.id == selected_asset_id) {
+                        selected_asset_id = projectile_assets[0].id;
+                    }
+                    let mut attach_selected = false;
+                    ui.horizontal(|ui| {
+                        egui::ComboBox::from_id_salt(("attach_projectile_asset", eid))
+                            .selected_text(projectile_assets.iter().find(|asset| asset.id == selected_asset_id).map(|asset| asset.name.as_str()).unwrap_or("Select projectile"))
+                            .show_ui(ui, |ui| {
+                                for asset in projectile_assets {
+                                    ui.selectable_value(&mut selected_asset_id, asset.id, &asset.name);
+                                }
+                            });
+                        attach_selected = ui.button("＋ Attach").clicked();
+                    });
+                    self.projectile_asset_selection.insert(eid, selected_asset_id);
+                    if attach_selected {
+                        self.projectile_launchers.insert(eid, SavedProjectileLauncher {
+                            projectile_asset_id: selected_asset_id,
+                            ..SavedProjectileLauncher::default()
+                        });
+                        self.scene_modified = true;
+                    }
+                }
+                if remove_projectile_launcher {
+                    self.projectile_launchers.remove(&eid);
+                    self.scene_modified = true;
+                }
+
+            }
+
+            if let Some(text) = scene.text_3d.get_mut(eid) {
+                ui.separator();
+                ui.strong("3D Text");
+                let mut changed = ui.add(
+                    egui::TextEdit::multiline(&mut text.text)
+                        .desired_rows(3)
+                        .desired_width(f32::INFINITY),
+                ).changed();
+                ui.horizontal(|ui| {
+                    ui.label("Cell size:");
+                    changed |= ui.add(egui::DragValue::new(&mut text.cell_size).range(0.005..=2.0).speed(0.005)).changed();
+                    ui.label("Depth:");
+                    changed |= ui.add(egui::DragValue::new(&mut text.depth).range(0.005..=4.0).speed(0.005)).changed();
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Letter spacing:");
+                    changed |= ui.add(egui::DragValue::new(&mut text.spacing).range(0.0..=2.0).speed(0.01)).changed();
+                });
+                if changed {
+                    self.pending_text_3d_updates.push(eid);
+                    self.scene_modified = true;
+                }
             }
 
             if let Some(camera) = scene.scene_camera_mut(eid) {

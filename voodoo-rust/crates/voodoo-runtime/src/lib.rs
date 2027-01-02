@@ -11,9 +11,12 @@ extern crate self as voodoo_runtime;
 
 pub mod animation;
 pub mod cinematic;
+pub mod fracture;
+pub mod fracture_debris;
 pub mod networking;
 pub mod orbit_camera;
 pub mod project;
+pub mod projectiles;
 pub mod scripts;
 pub mod softbody;
 pub mod touch_input;
@@ -35,6 +38,8 @@ pub use voodoo_render as render;
 pub use voodoo_rhi as rhi;
 pub use voodoo_ui as ui;
 
+pub use fracture::{FractureFragments, FractureRuntimeError, FractureRuntimeSystem};
+pub use fracture_debris::{FractureDebrisSettings, FractureDebrisSystem};
 pub use networking::apply_replication_packets;
 pub use scripts::{execute_main_script_frame, execute_sub_script_event, execute_sub_script_frame, reset_sub_script_runtime};
 

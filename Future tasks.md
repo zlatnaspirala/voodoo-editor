@@ -102,6 +102,47 @@ These are responsibility boundaries, not a mandate to create one crate per folde
 
 **Exit condition:** a controllable fire effect works in a scene and through VM nodes, using the shared effects infrastructure.
 
+### Fire implementation breakdown
+
+#### Fire Stage 1 — renderer and runtime foundation
+
+- [x] Inspect the existing renderer pass sequence, HDR/depth targets, post-processing boundary, and RHI resource APIs.
+- [x] Inspect the existing GPU particle pass and runtime-owned fluid lifecycle as examples of persistent GPU resources and scene-driven runtime ownership.
+- [x] Identify the initial integration boundary: fire is a dedicated volumetric render pass, not a surface-text/SDF glyph pass.
+- [x] Define a compact, validated `FireVolumeSettings` model for heat, density, emission, turbulence, wind, and spherical local bounds.
+- [x] Define stable create/update/remove ownership for fire instances, with one shared GPU pipeline and persistent per-volume uniform buffers/bind groups.
+- [x] Specify depth-tested additive HDR compositing before tone mapping/post-processing.
+- [x] Define a conservative spherical bound and a fixed 48-step raymarch budget with early rejection outside the volume.
+
+**Stage 1 implementation (dev):**
+
+- Added `voodoo-render::FireVolumePass` and the procedural `fire_volume.wgsl` shader.
+- `VoodooRenderer::set_fire_volume` creates or updates a volume; `clear_fire_volume` releases its resources. The shader/pipeline are shared, while each volume owns a persistent parameter buffer and bind group so updating one instance cannot overwrite another instance's values in the same submitted frame.
+- The pass raymarches a procedural flame density field, adds emission into scene HDR, writes the first emissive sample's depth, and runs immediately before post-processing.
+- Settings validation rejects non-finite values and clamps unsafe ranges. Unit tests cover settings validation and WGSL parsing/validation.
+- Current limitation: the first prototype uses a fullscreen triangle and sphere-ray rejection. Depth testing rejects fire behind opaque geometry, but the ray is not yet clipped against opaque scene depth throughout the volume; intersecting foreground geometry can therefore reveal a later-stage compositing limitation. The Tier 3 compatibility renderer returns an explicit unsupported error.
+- This is renderer infrastructure only: no scene entity or VM spawn/control node is wired yet. Fire remains inactive until the runtime/VM registers a volume.
+
+**Inspection findings (dev):**
+
+- `voodoo-render::RenderGraph` currently records named pass execution; the actual pass order is authored in `VoodooRenderer`.
+- The renderer already owns HDR and scene-depth targets. Fluid particles are drawn into the active HDR target with the scene depth target, after the reflection/splat work and before the post-processing pipeline.
+- `FluidParticlePass` is a useful resource-lifetime reference: it creates its shader, pipeline, parameter buffer, and persistent bind groups once, then updates only small draw parameters and selects the active GPU state while rendering.
+- `FluidRuntimeSystem` demonstrates the intended ownership split: runtime owns per-scene-instance settings and transient GPU simulation resources, while the renderer owns render-pass resources. Attach/remove paths explicitly create and release those resources.
+- The RHI exposes render and compute passes, storage/uniform buffers, textures, and shader/pipeline creation. Backend capability checks will be needed before choosing storage-buffer or compute-dependent techniques.
+- Fire should use a dedicated bounded volumetric pass with depth-aware HDR compositing. It must not be forced into the surface-text renderer or implemented as a large collection of ordinary particle meshes.
+
+**Exit condition:** the fire settings/instance contract, render-pass placement, resource ownership, bounds strategy, and backend fallback are agreed before adding fire shaders or scene/VM APIs.
+
+#### Fire Stage 2 — first visible volumetric prototype
+
+- [ ] Render one bounded fire volume with a deterministic procedural density field and emission.
+- [ ] Integrate scene depth and HDR compositing; verify correct occlusion with ordinary meshes.
+- [ ] Add time-driven motion without per-frame GPU resource creation.
+- [ ] Add a minimal editor-owned test scene and profile desktop GPU cost.
+
+**Exit condition:** one stable, visible fire volume renders alongside normal scene geometry and respects scene depth.
+
 ## Stage 7 — Further effects and advanced composition
 
 - [ ] Investigate smoke, fog, and other volumetric effects.

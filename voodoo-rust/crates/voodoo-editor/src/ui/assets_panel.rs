@@ -1,5 +1,5 @@
 use crate::assets::{AssetEntry, AssetKind, AssetRegistry, PbrMaterialDocument};
-use crate::project::SavedCinematicPath;
+use crate::project::{ProjectileGeometry, ProjectileKind, SavedCinematicPath, SavedProjectileAsset};
 use egui::{Color32, FontId, Pos2, Rect, RichText, Shape, Stroke, Vec2};
 use std::collections::HashMap;
 use std::path::Path;
@@ -15,6 +15,8 @@ pub enum AssetsPanelAction {
     SpawnAsset(String),
     AddScriptNode(String, AssetKind),
     SelectCinematicPath(u64),
+    CreateProjectileAsset,
+    ProjectileAssetsChanged,
 }
 
 #[derive(Debug, Clone)]
@@ -37,10 +39,15 @@ pub enum AssetCategoryFilter {
     AnimBvh,
     Terrains,
     Fonts,
+    Projectiles,
 }
 
 impl AssetCategoryFilter {
     pub fn matches(self, entry: &AssetEntry) -> bool {
+        // Internal generated data is packaged and resolved by reference, never shown as user content.
+        if entry.rel_path.starts_with("internal/") {
+            return false;
+        }
         match self {
             Self::All => true,
             Self::Models => {
@@ -66,6 +73,8 @@ impl AssetCategoryFilter {
                 matches!(entry.kind, AssetKind::Font)
                     || entry.folder().starts_with("fonts")
             }
+            // Projectiles are serialized project assets rather than files in the imported Assets folder.
+            Self::Projectiles => false,
         }
     }
 }
@@ -571,6 +580,7 @@ impl AssetsPanelState {
         ui: &mut egui::Ui,
         assets: &mut AssetRegistry,
         cinematic_paths: &[SavedCinematicPath],
+        projectile_assets: &mut [SavedProjectileAsset],
         active_cinematic_path_id: u64,
     ) -> AssetsPanelAction {
         self.ensure_icon_textures(ui.ctx());
@@ -730,6 +740,85 @@ impl AssetsPanelState {
                     });
                 });
         }
+        // Projectiles are project-owned reusable assets, shown by the Projectiles filter.
+        if matches!(self.category, AssetCategoryFilter::All | AssetCategoryFilter::Projectiles) {
+        ui.horizontal(|ui| {
+            ui.strong("Projectile Assets");
+            ui.label(format!("{} definitions", projectile_assets.len()));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.small_button("＋ New").clicked() {
+                    action = AssetsPanelAction::CreateProjectileAsset;
+                }
+            });
+        });
+        if projectile_assets.is_empty() {
+            ui.label(RichText::new("No projectile assets yet. Create one, then attach its launcher to any scene object.").weak());
+        } else {
+            let mut projectile_changed = false;
+            for projectile in projectile_assets.iter_mut() {
+                egui::CollapsingHeader::new(format!("◉ {}", projectile.name))
+                    .id_salt(("projectile_asset", projectile.id))
+                    .default_open(false)
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label("Name");
+                            projectile_changed |= ui.text_edit_singleline(&mut projectile.name).changed();
+                        });
+                        ui.horizontal(|ui| {
+                            ui.label("Type");
+                            egui::ComboBox::from_id_salt(("projectile_kind", projectile.id))
+                                .selected_text(format!("{:?}", projectile.kind))
+                                .show_ui(ui, |ui| {
+                                    ui.selectable_value(&mut projectile.kind, ProjectileKind::Physical, "Physical");
+                                    ui.selectable_value(&mut projectile.kind, ProjectileKind::Laser, "Laser beam");
+                                });
+                        });
+                        if projectile.kind == ProjectileKind::Physical {
+                            ui.horizontal(|ui| {
+                                ui.label("Geometry");
+                                egui::ComboBox::from_id_salt(("projectile_geometry", projectile.id))
+                                    .selected_text(format!("{:?}", projectile.geometry))
+                                    .show_ui(ui, |ui| {
+                                        ui.selectable_value(&mut projectile.geometry, ProjectileGeometry::Sphere, "Sphere");
+                                        ui.selectable_value(&mut projectile.geometry, ProjectileGeometry::Capsule, "Capsule");
+                                        ui.selectable_value(&mut projectile.geometry, ProjectileGeometry::Box, "Box");
+                                        ui.selectable_value(&mut projectile.geometry, ProjectileGeometry::Cone, "Cone");
+                                        ui.selectable_value(&mut projectile.geometry, ProjectileGeometry::Bullet, "Bullet");
+                                    });
+                            });
+                        }
+                        if projectile.kind == ProjectileKind::Laser {
+                            projectile_changed |= ui.add(egui::Slider::new(&mut projectile.max_range, 1.0..=500.0).text("Beam range")).changed();
+                            projectile_changed |= ui.add(egui::Slider::new(&mut projectile.beam_width, 0.001..=0.25).text("Beam width")).changed();
+                            projectile_changed |= ui.add(egui::Slider::new(&mut projectile.lifetime_sec, 0.03..=2.0).text("Beam duration (s)")).changed();
+                        } else {
+                            projectile_changed |= ui.add(egui::Slider::new(&mut projectile.speed, 0.1..=250.0).text("Speed")).changed();
+                            projectile_changed |= ui.add(egui::Slider::new(&mut projectile.lifetime_sec, 0.05..=60.0).text("Lifetime (s)")).changed();
+                            projectile_changed |= ui.add(egui::Slider::new(&mut projectile.radius, 0.01..=2.0).text("Physics radius")).changed();
+                            projectile_changed |= ui.add(egui::Slider::new(&mut projectile.mass, 0.01..=100.0).text("Mass")).changed();
+                            projectile_changed |= ui.add(egui::Slider::new(&mut projectile.restitution, 0.0..=1.0).text("Restitution")).changed();
+                        }
+                        ui.separator();
+                        projectile_changed |= ui.checkbox(&mut projectile.attach_light, "Attach light to projectile").changed();
+                        ui.separator();
+                        ui.label("Projectile PBR Material");
+                        projectile_changed |= ui.color_edit_button_rgba_unmultiplied(&mut projectile.base_color).changed();
+                        projectile_changed |= ui.add(egui::Slider::new(&mut projectile.metallic, 0.0..=1.0).text("Material metallic")).changed();
+                        projectile_changed |= ui.add(egui::Slider::new(&mut projectile.roughness, 0.02..=1.0).text("Material roughness")).changed();
+                        ui.horizontal(|ui| {
+                            ui.label("Emissive");
+                            projectile_changed |= ui.color_edit_button_rgb(&mut projectile.emissive).changed();
+                        });
+                        if projectile.attach_light {
+                            projectile_changed |= ui.color_edit_button_rgb(&mut projectile.light_color).changed();
+                            projectile_changed |= ui.add(egui::Slider::new(&mut projectile.light_intensity, 0.0..=50.0).text("Light intensity")).changed();
+                            projectile_changed |= ui.add(egui::Slider::new(&mut projectile.light_range, 0.1..=40.0).text("Light range")).changed();
+                        }
+                    });
+            }
+            if projectile_changed { action = AssetsPanelAction::ProjectileAssetsChanged; }
+        }
+        }
         ui.separator();
 
         // Category Filter Chips
@@ -764,6 +853,7 @@ impl AssetsPanelState {
                     .iter()
                     .filter(|e| AssetCategoryFilter::Fonts.matches(e))
                     .count();
+                let count_projectiles = projectile_assets.len();
 
                 let categories = [
                     (AssetCategoryFilter::All, "All", total_all, Color32::from_rgb(180, 195, 215)),
@@ -773,6 +863,7 @@ impl AssetsPanelState {
                     (AssetCategoryFilter::AnimBvh, "BVH / Mocap", count_bvh, Color32::from_rgb(34, 197, 94)),
                     (AssetCategoryFilter::Terrains, "Terrains", count_terrains, Color32::from_rgb(45, 212, 191)),
                     (AssetCategoryFilter::Fonts, "Fonts", count_fonts, Color32::from_rgb(129, 140, 248)),
+                    (AssetCategoryFilter::Projectiles, "Projectiles", count_projectiles, Color32::from_rgb(251, 146, 60)),
                 ];
 
                 ui.horizontal_wrapped(|ui| {
@@ -794,6 +885,11 @@ impl AssetsPanelState {
                         }
                     }
                 });
+
+                // Projectile definitions are shown in their dedicated section above, not as imported files.
+                if self.category == AssetCategoryFilter::Projectiles {
+                    ui.label(RichText::new("Select a projectile above to edit its geometry, PBR material and special parameters.").weak());
+                }
 
                 // Folder Combobox and Search Filter
                 self.folder_index_scratch.clear();
@@ -858,7 +954,7 @@ impl AssetsPanelState {
                 let needle = self.filter.trim();
                 self.matching_index_scratch.clear();
                 for (index, e) in assets.entries.iter().enumerate() {
-                    if !self.category.matches(e) {
+                    if self.category == AssetCategoryFilter::Projectiles || !self.category.matches(e) {
                         continue;
                     }
                     if !self.subfolder_filter.is_empty() {

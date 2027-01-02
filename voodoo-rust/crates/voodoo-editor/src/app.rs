@@ -3,9 +3,10 @@ use crate::egui_rhi::EguiRhiRenderer;
 use crate::input::{ControllerKind, ControllerRuntime, EditorCameraState, KeyboardState};
 use crate::project::{
     ProjectState, SavedAnimationClip, SavedEntity, SavedMaterial, SavedPhysics, SavedPrimitiveKind, SavedProjectFile,
-    SavedRenderSettings, SavedMeshGeometry, SavedMeshMaterial, SavedMeshSlot, SavedGeometryRef, SavedCinematicPath, SavedNetworkSettings, SubScriptData,
+    SavedRenderSettings, SavedMeshGeometry, SavedMeshMaterial, SavedMeshSlot, SavedGeometryRef, SavedCinematicPath, SavedProjectileAsset, SavedProjectileLauncher, SavedNetworkSettings, SubScriptData,
 };
 use crate::ui::ai_node_window::AiNodeWindowState;
+use crate::ui::character_editor::{CharacterEditorState, CharacterRigData};
 use crate::ui::assets_panel::{AssetsPanelAction, AssetsPanelState};
 use crate::ui::game_ui::UiCanvasEditorExt;
 use voodoo_runtime::ui::{UiCanvas, UiElementKind, UiInteractionEvent};
@@ -24,14 +25,14 @@ use voodoo_graph::compile_visual_script;
 use voodoo_core::{
     Aabb, EntityId, KinematicCollider, KinematicRole, LightData, LightId, LightKind, MaterialId,
     MeshId, ProbeId, ProjectionMode, ReflectionProbeData, Scene, SceneCameraData, SplatId, Transform,
-    VertexAnimMode, WaterPlaneData,
+    Text3DData, VertexAnimMode, WaterPlaneData,
 };
 use voodoo_gltf::{
     AnimationClip, BlockingVolumesDocument, GeometryBucket, GltfError, PbrMaterialAsset,
     RgbColorJson, SceneImport, VolumeJson, VolumePhysicsJson, build_blocking_volumes_document,
     build_morph_to_target, create_box, create_capsule, create_cone, create_cylinder,
     create_icosphere, create_named_geometry, create_pbr_sphere, create_plane, create_subdivided_box, create_sprite_quad,
-    create_terrain_grid, create_torus, create_torus_knot, export_blocking_volumes_json,
+    create_terrain_grid, create_torus, create_torus_knot, create_text_3d, export_blocking_volumes_json,
     import_blocking_volumes_json, load_glb_bytes, load_obj_bytes, load_ply_bytes,
     parse_bvh_animation, terrain_entry_to_geometry,
 };
@@ -41,6 +42,8 @@ use voodoo_physics::{BodyDesc, BodyShape, CollisionEvent, MotionType, PhysicsWor
 use voodoo_render::{CullModeKind, VoodooRenderer};
 use voodoo_rhi::RhiDevice;
 use voodoo_runtime::softbody::SoftBodyRuntimeSystem;
+use voodoo_runtime::projectiles::ProjectileRuntime;
+use voodoo_runtime::{FractureDebrisSettings, FractureDebrisSystem, FractureRuntimeSystem};
 use std::collections::{HashMap, HashSet};
 #[cfg(target_os = "emscripten")]
 use std::ffi::{c_char, CStr};
@@ -2311,12 +2314,17 @@ struct AppScriptHost<'a> {
     rhi: &'a mut dyn RhiDevice,
     entity_fluid_settings: &'a mut HashMap<EntityId, voodoo_runtime::fluid::FluidSettings>,
     fluid_runtime: &'a mut voodoo_runtime::FluidRuntimeSystem,
+    projectiles: &'a mut ProjectileRuntime,
+    projectile_launchers: &'a mut HashMap<EntityId, SavedProjectileLauncher>,
     imported_animations: &'a mut Vec<(AnimationClip, Vec<EntityId>, bool, f32, f32, f32, bool)>,
     cinematic_paths: &'a [SavedCinematicPath],
     hierarchy_hidden_entities: &'a mut HashSet<EntityId>,
     imported_asset_cache: &'a mut HashMap<String, CachedModelAsset>,
     mesh_hull_points: &'a mut HashMap<MeshId, Vec<[f32; 3]>>,
     mesh_buckets: &'a mut HashMap<MeshId, GeometryBucket>,
+    destruction_meshes: &'a mut HashMap<EntityId, crate::project::SavedDestructionMesh>,
+    fracture_runtime: &'a mut FractureRuntimeSystem,
+    fracture_debris: &'a mut FractureDebrisSystem,
     mesh_asset_refs: &'a mut HashMap<MeshId, SavedGeometryRef>,
     assets: &'a AssetRegistry,
     net: &'a mut NetworkSession,
@@ -2778,6 +2786,144 @@ impl<'a> EngineScriptHost for AppScriptHost<'a> {
         self.entity_fluid_settings.remove(&eid);
         self.physics.remove_entity(eid);
         self.scene.despawn_entity(eid);
+    }
+
+    /// Convert both rendered slice fragments into convex physics bodies before
+    /// allowing the fracture runtime to retire the source body.
+    fn replace_sliced_physics_body(
+        &mut self,
+        source: EntityId,
+        fragments: &voodoo_runtime::FractureFragments,
+    ) -> bool {
+        self.scene.transforms.propagate();
+        let Some(source_world) = self.scene.transforms.world(source) else { return false; };
+        let source_position = source_world.w_axis.truncate();
+        let Some(positive_world) = self.scene.transforms.world(fragments.positive) else { return false; };
+        let Some(negative_world) = self.scene.transforms.world(fragments.negative) else { return false; };
+        let to_transform = |matrix: glam::Mat4| {
+            let (scale, rotation, translation) = matrix.to_scale_rotation_translation();
+            Transform { translation, rotation, scale }
+        };
+        let replaced = self.physics.replace_body_with_convex_fragments(
+            source,
+            [
+                (fragments.positive, to_transform(positive_world), fragments.positive_convex_points.clone()),
+                (fragments.negative, to_transform(negative_world), fragments.negative_convex_points.clone()),
+            ],
+            source_position,
+            0.02,
+            [fragments.positive_volume, fragments.negative_volume],
+        );
+        if replaced {
+            self.scene.kinematic.remove_by_entity(source);
+        }
+        replaced
+    }
+
+    fn slice_mesh(&mut self, slot: usize) -> bool {
+        if slot >= self.scene.transforms.len() {
+            return false;
+        }
+        let entity = self.scene.transforms.entity_at_slot(slot);
+        let Some(settings) = self.destruction_meshes.get(&entity).cloned() else {
+            return false;
+        };
+        if !settings.enabled {
+            return false;
+        }
+        let Some(instance) = self.scene.instances.iter()
+            .find(|instance| instance.entity == entity)
+            .copied()
+        else {
+            return false;
+        };
+        let Some(geometry) = self.mesh_buckets.get(&instance.mesh) else {
+            return false;
+        };
+
+        // VM and inspector slicing share the same runtime owner and Play cleanup path.
+        let Ok(fragments) = self.fracture_runtime.split_entity_by_plane(
+            self.scene,
+            self.renderer,
+            entity,
+            instance.mesh,
+            geometry,
+            Vec3::from_array(settings.slice_normal),
+            settings.slice_distance,
+            settings.separation,
+        ) else {
+            return false;
+        };
+
+        if self.physics.has_body(entity) {
+            let replaced = self.replace_sliced_physics_body(entity, &fragments);
+            if !replaced {
+                self.fracture_runtime.restore_source(self.scene, entity);
+            }
+            return replaced;
+        }
+
+        // KinematicCustom uses the same sliced geometry but its lightweight mover adapter.
+        self.scene.kinematic.remove_by_entity(entity);
+        self.fracture_debris.attach_pair_dormant(
+            self.scene,
+            fragments,
+            FractureDebrisSettings::default(),
+        )
+    }
+
+    fn explode_debris(&mut self, origin: Vec3, radius: f32, strength: f32, upward_bias: f32) -> usize {
+        let field = voodoo_physics::ForceFieldSettings {
+            radius,
+            strength,
+            upward_bias,
+            ..voodoo_physics::ForceFieldSettings::default()
+        };
+        // One evaluation/settings object drives both full rigid bodies and cheap
+        // KinematicCustom debris, keeping explosion behavior consistent.
+        let rigid_affected = self.physics.apply_force_field(
+            field,
+            origin,
+            &self.scene.transforms,
+        );
+        let custom_affected = self.fracture_debris.apply_force_field(
+            self.scene,
+            origin,
+            field,
+        );
+        rigid_affected + custom_affected
+    }
+
+    fn fire_projectile(&mut self, slot: usize) -> bool {
+        // Entity-attached scripts fire from their own launcher; the main graph uses its slot input.
+        let entity = self.active_script_entity.or_else(|| {
+            (slot < self.scene.transforms.len()).then(|| self.scene.transforms.entity_at_slot(slot))
+        });
+        let Some(entity) = entity else { return false; };
+        let fired = self.projectiles.fire(entity, self.scene, self.physics, self.renderer, self.rhi);
+        let _ = self.projectiles.take_pending_worker_registrations();
+        fired
+    }
+
+    fn attach_projectile_launcher(&mut self, slot: usize, asset_id: u64, interval_sec: f32, muzzle_offset: Vec3) -> bool {
+        let entity = self.active_script_entity.or_else(|| (slot < self.scene.transforms.len()).then(|| self.scene.transforms.entity_at_slot(slot)));
+        let Some(entity) = entity else { return false; };
+        let launcher = SavedProjectileLauncher {
+            projectile_asset_id: asset_id,
+            muzzle_offset: muzzle_offset.to_array(),
+            fire_interval_sec: interval_sec,
+            ..SavedProjectileLauncher::default()
+        };
+        if !self.projectiles.attach_launcher(entity, launcher.clone()) { return false; }
+        self.projectile_launchers.insert(entity, launcher);
+        true
+    }
+
+    fn detach_projectile_launcher(&mut self, slot: usize) -> bool {
+        let entity = self.active_script_entity.or_else(|| (slot < self.scene.transforms.len()).then(|| self.scene.transforms.entity_at_slot(slot)));
+        let Some(entity) = entity else { return false; };
+        self.projectile_launchers.remove(&entity);
+        self.projectiles.detach_launcher(entity)
     }
 
     fn add_mesh(
@@ -4490,9 +4636,20 @@ pub struct VoodooEditorApp {
     pub soft_bodies: SoftBodyRuntimeSystem,
     pub entity_fluid_settings: HashMap<EntityId, voodoo_runtime::fluid::FluidSettings>,
     pub fluid_runtime: voodoo_runtime::FluidRuntimeSystem,
+    /// Owns generated fragment entities and private GPU meshes during editor Play.
+    pub fracture_runtime: FractureRuntimeSystem,
+    /// KinematicCustom movement for generated fracture fragments during Play.
+    pub fracture_debris: FractureDebrisSystem,
+    /// Shared transient projectile state used by editor Play mode and the VM.
+    pub projectile_runtime: ProjectileRuntime,
     pub net: NetworkSession,
     pub imported_animations: Vec<(AnimationClip, Vec<EntityId>, bool, f32, f32, f32, bool)>,
+    /// Imported GLB skeleton metadata used by the dedicated Character Editor workspace.
+    pub character_rigs: Vec<CharacterRigData>,
+    character_editor: CharacterEditorState,
     pub cinematic_paths: Vec<SavedCinematicPath>,
+    /// Reusable projectile definitions shown in the Assets panel and referenced by launchers.
+    pub projectile_assets: Vec<SavedProjectileAsset>,
     pub active_cinematic_path_id: u64,
     next_cinematic_path_id: u64,
     pub hierarchy_hidden_entities: HashSet<EntityId>,
@@ -4914,6 +5071,7 @@ impl VoodooEditorApp {
         self.hierarchy_hidden_entities.remove(&eid);
         self.entity_physics_desc.remove(&eid);
         self.hierarchy.soft_body_settings.remove(&eid);
+        self.hierarchy.destruction_meshes.remove(&eid);
         self.entity_primitives.remove(&eid);
         self.entity_fluid_settings.remove(&eid);
         self.entity_sub_scripts.remove(&eid);
@@ -4938,6 +5096,7 @@ impl VoodooEditorApp {
         if !self.node_canvas.script_running {
             return;
         }
+        self.projectile_runtime.sync_configuration(&self.hierarchy.projectile_launchers, &self.projectile_assets);
         let mut host = AppScriptHost {
             scene: &mut self.scene,
             physics: &mut self.physics,
@@ -4945,12 +5104,17 @@ impl VoodooEditorApp {
             rhi,
             entity_fluid_settings: &mut self.entity_fluid_settings,
             fluid_runtime: &mut self.fluid_runtime,
+            projectiles: &mut self.projectile_runtime,
+            projectile_launchers: &mut self.hierarchy.projectile_launchers,
             imported_animations: &mut self.imported_animations,
             cinematic_paths: &self.cinematic_paths,
             hierarchy_hidden_entities: &mut self.hierarchy_hidden_entities,
             imported_asset_cache: &mut self.imported_asset_cache,
             mesh_hull_points: &mut self.mesh_hull_points,
             mesh_buckets: &mut self.mesh_buckets,
+            destruction_meshes: &mut self.hierarchy.destruction_meshes,
+            fracture_runtime: &mut self.fracture_runtime,
+            fracture_debris: &mut self.fracture_debris,
             mesh_asset_refs: &mut self.mesh_asset_refs,
             assets: &self.assets,
             net: &mut self.net,
@@ -5002,6 +5166,7 @@ impl VoodooEditorApp {
         self.last_ui_event_checked = checked;
         self.last_ui_event_value = value;
         self.last_ui_event_kind = kind;
+        self.projectile_runtime.sync_configuration(&self.hierarchy.projectile_launchers, &self.projectile_assets);
         let mut host = AppScriptHost {
             scene: &mut self.scene,
             physics: &mut self.physics,
@@ -5009,12 +5174,17 @@ impl VoodooEditorApp {
             rhi,
             entity_fluid_settings: &mut self.entity_fluid_settings,
             fluid_runtime: &mut self.fluid_runtime,
+            projectiles: &mut self.projectile_runtime,
+            projectile_launchers: &mut self.hierarchy.projectile_launchers,
             imported_animations: &mut self.imported_animations,
             cinematic_paths: &self.cinematic_paths,
             hierarchy_hidden_entities: &mut self.hierarchy_hidden_entities,
             imported_asset_cache: &mut self.imported_asset_cache,
             mesh_hull_points: &mut self.mesh_hull_points,
             mesh_buckets: &mut self.mesh_buckets,
+            destruction_meshes: &mut self.hierarchy.destruction_meshes,
+            fracture_runtime: &mut self.fracture_runtime,
+            fracture_debris: &mut self.fracture_debris,
             mesh_asset_refs: &mut self.mesh_asset_refs,
             assets: &self.assets,
             net: &mut self.net,
@@ -5540,9 +5710,15 @@ impl VoodooEditorApp {
             soft_bodies: SoftBodyRuntimeSystem::default(),
             entity_fluid_settings: HashMap::new(),
             fluid_runtime: voodoo_runtime::FluidRuntimeSystem::default(),
+            fracture_runtime: FractureRuntimeSystem::default(),
+            fracture_debris: FractureDebrisSystem::default(),
+            projectile_runtime: ProjectileRuntime::default(),
             net: NetworkSession::new(),
             imported_animations: Vec::new(),
+            character_rigs: Vec::new(),
+            character_editor: CharacterEditorState::default(),
             cinematic_paths: Vec::new(),
+            projectile_assets: vec![SavedProjectileAsset::default()],
             active_cinematic_path_id: 0,
             next_cinematic_path_id: 1,
             hierarchy_hidden_entities: HashSet::new(),
@@ -5888,7 +6064,7 @@ impl VoodooEditorApp {
             }
         }
         let resolved_entities: Vec<EntityId> = node_entities
-            .into_iter()
+            .iter()
             .map(|e| e.unwrap_or_default())
             .collect();
         for (idx, l) in imported.lights.into_iter().enumerate() {
@@ -5970,6 +6146,7 @@ impl VoodooEditorApp {
                 &mut self.scene.transforms,
                 &mut self.collision_events_scratch,
             );
+            self.fracture_debris.step(&mut self.scene, dt);
         } else {
             self.collision_events_scratch.clear();
         }
@@ -5995,6 +6172,7 @@ impl VoodooEditorApp {
         }
 
         if self.node_canvas.script_running {
+            self.projectile_runtime.sync_configuration(&self.hierarchy.projectile_launchers, &self.projectile_assets);
             let mut host = AppScriptHost {
                 scene: &mut self.scene,
                 physics: &mut self.physics,
@@ -6002,12 +6180,17 @@ impl VoodooEditorApp {
                 rhi,
                 entity_fluid_settings: &mut self.entity_fluid_settings,
                 fluid_runtime: &mut self.fluid_runtime,
+                projectiles: &mut self.projectile_runtime,
+                projectile_launchers: &mut self.hierarchy.projectile_launchers,
                 imported_animations: &mut self.imported_animations,
                 cinematic_paths: &self.cinematic_paths,
                 hierarchy_hidden_entities: &mut self.hierarchy_hidden_entities,
                 imported_asset_cache: &mut self.imported_asset_cache,
                 mesh_hull_points: &mut self.mesh_hull_points,
                 mesh_buckets: &mut self.mesh_buckets,
+                destruction_meshes: &mut self.hierarchy.destruction_meshes,
+                fracture_runtime: &mut self.fracture_runtime,
+                fracture_debris: &mut self.fracture_debris,
                 mesh_asset_refs: &mut self.mesh_asset_refs,
                 assets: &self.assets,
                 net: &mut self.net,
@@ -6088,6 +6271,12 @@ impl VoodooEditorApp {
         }
         self.scene.update_transforms(dt);
         if self.node_canvas.script_running {
+            let _ = self.projectile_runtime.update(
+                dt,
+                &self.collision_events_scratch,
+                &mut self.scene,
+                &mut self.physics,
+            );
             self.soft_bodies.step(dt, &self.scene, &mut self.renderer, rhi);
         }
 
@@ -6487,6 +6676,10 @@ impl VoodooEditorApp {
 
                     ui.menu_button("Add", |ui| {
                         ui.menu_button("Scene Objects", |ui| {
+                            if ui.button("3D Text").on_hover_text("Create editable extruded 3D text geometry").clicked() {
+                                self.hierarchy.pending_spawn_object = Some(PendingSpawnKind::Text3D);
+                                ui.close_menu();
+                            }
                             if ui.button("Empty Entity (Transform Only)").on_hover_text(
                                 "Create a named scene point with position and rotation, but no mesh, material, collider, or physics body"
                             ).clicked() {
@@ -6498,6 +6691,19 @@ impl VoodooEditorApp {
                             "Create a GPU SPH simulation component. Particle buffers are runtime-only; settings are saved with the entity."
                         ).clicked() {
                             self.hierarchy.pending_spawn_object = Some(PendingSpawnKind::FluidSimulation);
+                            ui.close_menu();
+                        }
+                        if ui.button("Destruction Mesh Component").on_hover_text(
+                            "Attach Destruction Mesh settings to the selected scene entity without replacing its mesh."
+                        ).clicked() {
+                            if let Some(entity) = self.hierarchy.selected_entity {
+                                self.hierarchy.destruction_meshes.entry(entity).or_default();
+                                self.hierarchy.scene_modified = true;
+                                self.project.dirty = true;
+                                self.project.status_message = "Destruction Mesh component attached.".into();
+                            } else {
+                                self.project.status_message = "Select a scene entity before adding Destruction Mesh.".into();
+                            }
                             ui.close_menu();
                         }
                         ui.menu_button("Material", |ui| {
@@ -6812,6 +7018,21 @@ impl VoodooEditorApp {
                     });
 
                     ui.menu_button("Tools", |ui| {
+                        let selected_character_root = self.hierarchy.selected_entity.and_then(|selected| {
+                            self.character_rigs.iter().find(|rig| {
+                                rig.root_entity == selected || rig.node_entities.contains(&selected)
+                            }).map(|rig| rig.root_entity)
+                        });
+                        if ui.add_enabled(selected_character_root.is_some(), egui::Button::new("Character Editor…"))
+                            .on_hover_text("Inspect a GLB character skeleton and map humanoid bones")
+                            .clicked()
+                        {
+                            if let Some(root) = selected_character_root {
+                                self.character_editor.open_for(root);
+                            }
+                            ui.close_menu();
+                        }
+                        ui.separator();
                         if ui.button("Voodoo AI Node…").clicked() {
                             self.ai_node_window.open = true;
                             ui.close_menu();
@@ -7386,6 +7607,15 @@ impl VoodooEditorApp {
 
             self.ai_node_window.show(ctx, &self.assets);
 
+            if self.character_editor.draw(
+                ctx,
+                &mut self.character_rigs,
+                self.hierarchy.selected_entity,
+            ) {
+                self.project.dirty = true;
+                self.has_uncommitted_edit = true;
+            }
+
             let mut node_viewport_rect = None;
             if self.show_panels && !self.node_canvas_fullscreen {
                 if self.show_hierarchy {
@@ -7420,7 +7650,108 @@ impl VoodooEditorApp {
                                         &self.hierarchy_hidden_entities,
                                         &self.imported_animations,
                                         &mut self.entity_fluid_settings,
+                                        &self.projectile_assets,
                                     );
+                                    if let Some(entity) = self.hierarchy.pending_destruction_slice.take() {
+                                        let result = if !self.node_canvas.script_running {
+                                            Err("Start Play before slicing. Fragments are temporary and are removed when you press Stop.".to_string())
+                                        } else if let Some(instance) = self.scene.instances.iter().find(|item| item.entity == entity).copied() {
+                                            if let (Some(settings), Some(geometry)) = (
+                                                self.hierarchy.destruction_meshes.get(&entity),
+                                                self.mesh_buckets.get(&instance.mesh),
+                                            ) {
+                                                if !settings.enabled {
+                                                    Err("Destruction Mesh component is disabled.".to_string())
+                                                } else {
+                                                    self.fracture_runtime.split_entity_by_plane(
+                                                        &mut self.scene,
+                                                        &mut self.renderer,
+                                                        entity,
+                                                        instance.mesh,
+                                                        geometry,
+                                                        Vec3::from_array(settings.slice_normal),
+                                                        settings.slice_distance,
+                                                        settings.separation,
+                                                    ).map_err(|error| error.to_string()).and_then(|fragments| {
+                                                        if self.physics.has_body(entity) {
+                                                            self.scene.transforms.propagate();
+                                                            let source_world = self.scene.transforms.world(entity);
+                                                            let positive_world = self.scene.transforms.world(fragments.positive);
+                                                            let negative_world = self.scene.transforms.world(fragments.negative);
+                                                            if let (Some(source_world), Some(positive_world), Some(negative_world)) =
+                                                                (source_world, positive_world, negative_world)
+                                                            {
+                                                                let to_transform = |matrix: glam::Mat4| {
+                                                                    let (scale, rotation, translation) = matrix.to_scale_rotation_translation();
+                                                                    Transform { translation, rotation, scale }
+                                                                };
+                                                                let replaced = self.physics.replace_body_with_convex_fragments(
+                                                                    entity,
+                                                                    [
+                                                                        (fragments.positive, to_transform(positive_world), fragments.positive_convex_points.clone()),
+                                                                        (fragments.negative, to_transform(negative_world), fragments.negative_convex_points.clone()),
+                                                                    ],
+                                                                    source_world.w_axis.truncate(),
+                                                                    0.02,
+                                                                    [fragments.positive_volume, fragments.negative_volume],
+                                                                );
+                                                                if replaced {
+                                                                    self.scene.kinematic.remove_by_entity(entity);
+                                                                    Ok(())
+                                                                } else {
+                                                                    self.fracture_runtime.restore_source(&mut self.scene, entity);
+                                                                    Err("Could not safely replace the source body with both convex fragments.".to_string())
+                                                                }
+                                                            } else {
+                                                                self.fracture_runtime.restore_source(&mut self.scene, entity);
+                                                                Err("Could not resolve world transforms for physics fragments.".to_string())
+                                                            }
+                                                        } else {
+                                                            // KinematicCustom fragments use the lightweight dormant mover adapter.
+                                                            self.scene.kinematic.remove_by_entity(entity);
+                                                            if self.fracture_debris.attach_pair_dormant(
+                                                                &mut self.scene,
+                                                                fragments,
+                                                                FractureDebrisSettings::default(),
+                                                            ) {
+                                                                Ok(())
+                                                            } else {
+                                                                Err("Could not register both sliced pieces as KinematicCustom debris.".to_string())
+                                                            }
+                                                        }
+                                                    })
+                                                }
+                                            } else {
+                                                Err("Source mesh geometry is not available in the editor mesh cache.".to_string())
+                                            }
+                                        } else {
+                                            Err("Select an entity with a render mesh before slicing.".to_string())
+                                        };
+                                        match result {
+                                            Ok(()) => {
+                                                // Fracture is transient Play state: never dirty or serialize the edit-mode project.
+                                                self.project.status_message = format!("Destruction Mesh: sliced entity {:?} into two temporary fragments.", entity);
+                                            }
+                                            Err(message) => {
+                                                self.project.status_message = format!("Destruction Mesh: {message}");
+                                            }
+                                        }
+                                    }
+                                    for entity in std::mem::take(&mut self.hierarchy.pending_text_3d_updates) {
+                                        if let Some(data) = self.scene.text_3d(entity).cloned() {
+                                            let bucket = create_text_3d(&data.text, data.cell_size, data.depth, data.spacing);
+                                            let mesh = self.renderer.geometry.push_geometry(&bucket);
+                                            self.mesh_hull_points.insert(mesh, bucket.vertices.iter().map(|v| v.position).collect());
+                                            self.mesh_buckets.insert(mesh, bucket.clone());
+                                            if let Some(instance) = self.scene.instances.iter_mut().find(|instance| instance.entity == entity) {
+                                                instance.mesh = mesh;
+                                                instance.local_bounds = bucket.bounds;
+                                            }
+                                            self.scene.instances_dirty = true;
+                                            self.project.dirty = true;
+                                            self.has_uncommitted_edit = true;
+                                        }
+                                    }
                                     for entity in std::mem::take(&mut self.hierarchy.pending_soft_body_updates) {
                                         if let Some(settings) = self.hierarchy.soft_body_settings.get(&entity).cloned() {
                                             self.attach_soft_body_to_entity(entity, settings);
@@ -7740,6 +8071,7 @@ impl VoodooEditorApp {
                                             ui,
                                             &mut self.assets,
                                             &self.cinematic_paths,
+                                            &mut self.projectile_assets,
                                             self.active_cinematic_path_id,
                                         );
                                         #[cfg(target_os = "windows")]
@@ -8794,6 +9126,11 @@ impl VoodooEditorApp {
             }
         }
         if self.node_canvas.stop_requested {
+            // Restore original render instances before the Play-baseline cleanup
+            // despawns every generated fracture fragment entity.
+            self.fracture_runtime.restore_all(&mut self.scene);
+            self.fracture_debris.clear(&mut self.scene);
+            self.projectile_runtime.clear(&mut self.scene, &mut self.physics);
             self.fluid_runtime.clear(rhi, &mut self.renderer);
             self.node_canvas.stop_requested = false;
             self.node_canvas.script_running = false;
@@ -8889,6 +9226,19 @@ impl VoodooEditorApp {
         };
 
         if primary_clicked && pointer_in_viewport {
+            if self.node_canvas.script_running && self.controllers.active == ControllerKind::FirstPerson {
+                let controller_entity = self.entity_sub_scripts.iter()
+                    .find(|(_, sub_script)| sub_script.is_controller)
+                    .map(|(entity, _)| *entity);
+                self.projectile_runtime.fire_controller(
+                    controller_entity,
+                    &mut self.scene,
+                    &mut self.physics,
+                    &mut self.renderer,
+                    rhi,
+                );
+                let _ = self.projectile_runtime.take_pending_worker_registrations();
+            }
             if let Some(hit) = current_hit {
                 if self.node_canvas.script_running {
                     // In Play, a viewport click remains a gameplay On Ray Hit event.
@@ -9219,6 +9569,29 @@ impl VoodooEditorApp {
                         self.entity_physics_desc.insert(eid, desc);
                         self.subscript_window.selected_child = Some(eid);
                     }
+                    PendingSpawnKind::Text3D => {
+                        let name = format!("{root_name}_ChildText_{child_count}");
+                        // Spawn the child first so its mesh and Text3D component share the same entity.
+                        let eid = self.scene.spawn_entity(&name, tr, Some(root_eid));
+                        let data = Text3DData::default();
+                        let bucket = create_text_3d(&data.text, data.cell_size, data.depth, data.spacing);
+                        let mesh = self.renderer.geometry.push_geometry(&bucket);
+                        self.mesh_hull_points.insert(mesh, bucket.vertices.iter().map(|v| v.position).collect());
+                        self.mesh_buckets.insert(mesh, bucket.clone());
+                        let material = self.renderer.push_material(rhi, &PbrMaterialAsset {
+                            name: format!("{name}_Mat"),
+                            base_color: [0.92, 0.78, 0.42, 1.0],
+                            metallic: 0.35,
+                            roughness: 0.28,
+                            emissive: [0.0; 3],
+                            ior: 1.5,
+                            transmission: 0.0,
+                        });
+                        self.scene.attach_mesh(eid, mesh, material, bucket.bounds);
+                        self.scene.attach_text_3d(eid, data);
+                        self.entity_primitives.insert(eid, SavedPrimitiveKind::Text3D);
+                        self.subscript_window.selected_child = Some(eid);
+                    }
                     PendingSpawnKind::FluidSimulation => {
                         let name = format!("{root_name}_ChildFluid_{child_count}");
                         let eid = self.scene.spawn_entity(&name, tr, Some(root_eid));
@@ -9328,6 +9701,24 @@ impl VoodooEditorApp {
 
         match std::mem::replace(&mut self.pending_asset_action, AssetsPanelAction::None) {
             AssetsPanelAction::None => {}
+            AssetsPanelAction::ProjectileAssetsChanged => {
+                self.project.dirty = true;
+                self.has_uncommitted_edit = true;
+            }
+            AssetsPanelAction::CreateProjectileAsset => {
+                let id = self.projectile_assets.iter()
+                    .map(|asset| asset.id)
+                    .max()
+                    .unwrap_or(0)
+                    .saturating_add(1)
+                    .max(1);
+                let mut asset = SavedProjectileAsset::default();
+                asset.id = id;
+                asset.name = format!("Projectile {id}");
+                self.projectile_assets.push(asset);
+                self.project.dirty = true;
+                self.has_uncommitted_edit = true;
+            }
             AssetsPanelAction::SelectCinematicPath(path_id) => {
                 if let Some(current) = self.cinematic_paths.iter_mut()
                     .find(|asset| asset.id == self.active_cinematic_path_id) {
@@ -9531,6 +9922,31 @@ impl VoodooEditorApp {
                 self.hierarchy.selected_entity = Some(entity);
                 self.project.status_message = format!("Created scene camera target '{name}'. Configure its transform and camera settings in the scene.");
             }
+            PendingSpawnKind::Text3D => {
+                let index = self.scene.entities.len();
+                let name = format!("Text3D_{index}");
+                let data = Text3DData::default();
+                let bucket = create_text_3d(&data.text, data.cell_size, data.depth, data.spacing);
+                let mesh = self.renderer.geometry.push_geometry(&bucket);
+                self.mesh_hull_points.insert(mesh, bucket.vertices.iter().map(|v| v.position).collect());
+                self.mesh_buckets.insert(mesh, bucket.clone());
+                let material = self.renderer.push_material(rhi, &PbrMaterialAsset {
+                    name: format!("{name}_Mat"),
+                    base_color: [0.92, 0.78, 0.42, 1.0],
+                    metallic: 0.35,
+                    roughness: 0.28,
+                    emissive: [0.0; 3],
+                    ior: 1.5,
+                    transmission: 0.0,
+                });
+                let transform = Transform::from_position(Vec3::new(0.0, 1.5, 0.0));
+                let entity = self.scene.spawn_entity(&name, transform, None);
+                self.scene.attach_mesh(entity, mesh, material, bucket.bounds);
+                self.scene.attach_text_3d(entity, data);
+                self.entity_primitives.insert(entity, SavedPrimitiveKind::Text3D);
+                self.hierarchy.selected_entity = Some(entity);
+                self.project.status_message = format!("Created editable 3D text '{name}'. Edit its content in the hierarchy inspector.");
+            }
             PendingSpawnKind::FluidSimulation => {
                 let index = self.scene.entities.len();
                 let name = format!("FluidSimulation_{index}");
@@ -9630,11 +10046,13 @@ impl VoodooEditorApp {
         self.scene = Scene::new();
         self.physics.clear();
         self.imported_animations.clear();
+        self.character_rigs.clear();
         self.hierarchy_hidden_entities.clear();
         self.entity_primitives.clear();
         self.entity_fluid_settings.clear();
         self.entity_physics_desc.clear();
         self.hierarchy.soft_body_settings.clear();
+        self.hierarchy.destruction_meshes.clear();
         self.soft_bodies = SoftBodyRuntimeSystem::default();
         self.entity_sub_scripts.clear();
         self.entity_compiled_sub_scripts.clear();
@@ -9807,6 +10225,19 @@ impl VoodooEditorApp {
                 .into_iter()
                 .map(|e| e.unwrap_or_default())
                 .collect();
+            if !cached.imported.skins.is_empty() {
+                let root_index = cached.imported.nodes.iter()
+                    .position(|node| node.parent.is_none()).unwrap_or(0);
+                if let Some(&root_entity) = resolved_entities.get(root_index) {
+                    self.character_rigs.push(CharacterRigData::new(
+                        root_entity,
+                        resolved_entities.clone(),
+                        cached.imported.nodes.clone(),
+                        cached.imported.skins.clone(),
+                        asset_reference_path(rel_path),
+                    ));
+                }
+            }
             for (idx, l) in cached.imported.lights.iter().enumerate() {
                 let eid = self.scene.spawn_light(format!("Light_{idx}"), *l);
                 self.entity_primitives
@@ -9974,6 +10405,15 @@ impl VoodooEditorApp {
                 mesh_index: None,
             });
         }
+        // Character rig data lives in content-addressed internal assets; the project
+        // document stores only a compact reference on the character root.
+        let mut character_profile_assets: HashMap<EntityId, String> = HashMap::new();
+        for rig in &mut self.character_rigs {
+            let profile_path = self.assets.save_character_profile(&rig.to_profile())?;
+            rig.profile_asset = Some(profile_path.clone());
+            character_profile_assets.insert(rig.root_entity, profile_path);
+            wrote_internal_assets = true;
+        }
         if wrote_internal_assets {
             self.assets.rescan();
         }
@@ -10103,6 +10543,12 @@ impl VoodooEditorApp {
                     rate_hz: self.net.entity_sync_rate_hz(slot as u32),
                 })
                 .unwrap_or_default();
+            let character_binding = self.character_rigs.iter().find_map(|rig| {
+                let node_index = rig.node_entities.iter().position(|node_entity| *node_entity == eid)?;
+                let root_index = saved_entity_indices.get(&rig.root_entity).copied()?;
+                Some((node_index, root_index, (eid == rig.root_entity)
+                    .then(|| character_profile_assets.get(&rig.root_entity).cloned()).flatten()))
+            });
             saved_entities.push(SavedEntity {
                 name: meta.name.clone(),
                 active: meta.active,
@@ -10115,10 +10561,16 @@ impl VoodooEditorApp {
                 material_slots,
                 mesh_slots,
                 physics,
+                projectile_launcher: self.hierarchy.projectile_launchers.get(&eid).cloned(),
+                destruction_mesh: self.hierarchy.destruction_meshes.get(&eid).cloned(),
+                character_rig_asset: character_binding.as_ref().and_then(|(_, _, asset)| asset.clone()),
+                character_node_index: character_binding.as_ref().map(|(node_index, _, _)| *node_index),
+                character_root_index: character_binding.as_ref().map(|(_, root_index, _)| *root_index),
                 soft_body: self.hierarchy.soft_body_settings.get(&eid).cloned(),
                 fluid: self.entity_fluid_settings.get(&eid).cloned(),
                 network,
                 scene_camera: self.scene.scene_camera(eid).cloned(),
+                text_3d: self.scene.text_3d(eid).cloned(),
                 vertex_anim: inst_opt.map(|i| i.vertex_anim),
                 sprite: inst_opt.map(|i| i.sprite),
                 parent_name,
@@ -10162,6 +10614,7 @@ impl VoodooEditorApp {
                 ControllerKind::Cinematic => 6,
             },
             cinematic_path: self.controllers.cinematic.path.clone(),
+            projectile_assets: self.projectile_assets.clone(),
             cinematic_paths: {
                 let mut paths = self.cinematic_paths.clone();
                 if let Some(asset) = paths.iter_mut().find(|asset| asset.id == self.active_cinematic_path_id) {
@@ -10482,6 +10935,9 @@ impl VoodooEditorApp {
         for (slot, _) in self.net.tracked_slots() {
             self.net.set_entity_sync(slot, NetEmitMask::NONE, 20.0);
         }
+        // Clear component maps before rebuilding entities; restored attachments are inserted below.
+        self.hierarchy.projectile_launchers.clear();
+        self.hierarchy.destruction_meshes.clear();
         self.scene = Scene::new();
         self.mesh_hull_points.clear();
         self.mesh_buckets.clear();
@@ -10580,6 +11036,9 @@ impl VoodooEditorApp {
             }
             if let Some(camera) = se.scene_camera.clone() {
                 self.scene.attach_scene_camera(eid, camera);
+            }
+            if let Some(text) = se.text_3d.clone() {
+                self.scene.attach_text_3d(eid, text);
             }
             if first_entity.is_none() {
                 first_entity = Some(eid);
@@ -10692,6 +11151,10 @@ impl VoodooEditorApp {
                     SavedPrimitiveKind::Sphere => Some(create_pbr_sphere(1.25, 32, 48)),
                     SavedPrimitiveKind::Box => Some(create_box(Vec3::splat(0.75))),
                     SavedPrimitiveKind::Plane => Some(create_plane(28.0, 16)),
+                    SavedPrimitiveKind::Text3D => {
+                        let text = se.text_3d.clone().unwrap_or_default();
+                        Some(create_text_3d(&text.text, text.cell_size, text.depth, text.spacing))
+                    }
                     SavedPrimitiveKind::Empty
                     | SavedPrimitiveKind::SceneEntity
                     | SavedPrimitiveKind::PlanarWater
@@ -10794,7 +11257,63 @@ impl VoodooEditorApp {
             }
         }
         self.scene.transforms.propagate();
+
+        // Rebuild editor-only rig inspection state from the GLB and its compact profile
+        // reference. No skeleton arrays or bone maps are duplicated in project JSON.
+        for (root_index, saved_root) in doc.entities.iter().enumerate() {
+            let Some(profile_asset) = saved_root.character_rig_asset.as_deref() else { continue; };
+            let profile = match self.assets.load_character_profile(profile_asset) {
+                Ok(Some(profile)) => profile,
+                Ok(None) => {
+                    log::warn!("[CharacterRig] Missing profile asset {profile_asset}");
+                    continue;
+                }
+                Err(error) => {
+                    log::warn!("[CharacterRig] {error}");
+                    continue;
+                }
+            };
+            let Some(model_bytes) = self.assets.read_bytes(&profile.source_model_asset) else {
+                log::warn!("[CharacterRig] Missing source model asset {}", profile.source_model_asset);
+                continue;
+            };
+            let imported = match decode_model_bytes(&profile.source_model_asset, &model_bytes) {
+                Ok(imported) => imported,
+                Err(error) => {
+                    log::warn!("[CharacterRig] Could not restore source rig: {error}");
+                    continue;
+                }
+            };
+            let mut node_entities = vec![EntityId::default(); imported.nodes.len()];
+            for (saved_index, saved_entity) in doc.entities.iter().enumerate() {
+                if saved_entity.character_root_index == Some(root_index) {
+                    if let Some(node_index) = saved_entity.character_node_index {
+                        if let (Some(slot), Some(&entity)) = (node_entities.get_mut(node_index), restored_entity_ids.get(saved_index)) {
+                            *slot = entity;
+                        }
+                    }
+                }
+            }
+            let Some(&root_entity) = restored_entity_ids.get(root_index) else { continue; };
+            let mut rig = CharacterRigData::new(
+                root_entity,
+                node_entities,
+                imported.nodes,
+                imported.skins,
+                profile.source_model_asset.clone(),
+            );
+            rig.apply_profile(&profile);
+            rig.profile_asset = Some(profile_asset.to_string());
+            self.character_rigs.push(rig);
+        }
+
         for (saved_entity, &entity) in doc.entities.iter().zip(restored_entity_ids.iter()) {
+            if let Some(launcher) = saved_entity.projectile_launcher.clone() {
+                self.hierarchy.projectile_launchers.insert(entity, launcher);
+            }
+            if let Some(settings) = saved_entity.destruction_mesh.clone() {
+                self.hierarchy.destruction_meshes.insert(entity, settings);
+            }
             if saved_entity.network.mask != 0 {
                 if let Some(slot) = self.scene.transforms.slot_of(entity) {
                     self.net.set_entity_sync(
@@ -10867,6 +11386,11 @@ impl VoodooEditorApp {
             6 => ControllerKind::Cinematic,
             _ => ControllerKind::Orbit,
         };
+        self.projectile_assets = doc.projectile_assets.clone();
+        // Keep old projects attach-ready even when they predate projectile assets.
+        if self.projectile_assets.is_empty() {
+            self.projectile_assets.push(SavedProjectileAsset::default());
+        }
         self.cinematic_paths = doc.cinematic_paths.clone();
         if self.cinematic_paths.is_empty() && !doc.cinematic_path.keyframes.is_empty() {
             self.cinematic_paths.push(SavedCinematicPath::new(1, "Cinematic Path", doc.cinematic_path.clone()));

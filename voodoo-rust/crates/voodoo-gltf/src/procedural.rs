@@ -266,6 +266,76 @@ pub fn create_cone(radius: f32, height: f32, sectors: u32) -> GeometryBucket {
     create_cylinder(0.0, radius, height, sectors)
 }
 
+/// Creates a classic pointed projectile along local +Z. The rear is slightly tapered,
+/// the central body stays cylindrical, and the nose narrows to a clean tip.
+pub fn create_bullet(radius: f32, length: f32, sectors: u32) -> GeometryBucket {
+    let radius = radius.max(0.005);
+    let length = length.max(radius * 2.0);
+    let sectors = sectors.max(8);
+    let body_back = -length * 0.5;
+    let nose_tip = length * 0.5;
+    let profile = [
+        (body_back, radius * 0.72),
+        (body_back + length * 0.12, radius),
+        (body_back + length * 0.58, radius),
+        (nose_tip - length * 0.025, radius * 0.08),
+    ];
+    let mut vertices = Vec::with_capacity(profile.len() * (sectors as usize + 1) + 1);
+    let mut indices = Vec::with_capacity(profile.len() * sectors as usize * 6);
+    for (ring, (z, ring_radius)) in profile.iter().copied().enumerate() {
+        let (prev_z, prev_r) = if ring == 0 { profile[0] } else { profile[ring - 1] };
+        let (next_z, next_r) = if ring + 1 == profile.len() { profile[ring] } else { profile[ring + 1] };
+        let slope = (prev_r - next_r) / (next_z - prev_z).abs().max(1.0e-4);
+        for sector in 0..=sectors {
+            let u = sector as f32 / sectors as f32;
+            let theta = u * std::f32::consts::TAU;
+            let radial = Vec3::new(theta.cos(), theta.sin(), 0.0);
+            let normal = (radial + Vec3::Z * slope).normalize_or_zero();
+            let tangent = Vec3::new(-theta.sin(), theta.cos(), 0.0);
+            vertices.push(PackedVertex {
+                position: [theta.cos() * ring_radius, theta.sin() * ring_radius, z],
+                normal: normal.to_array(),
+                tangent: [tangent.x, tangent.y, tangent.z, 1.0],
+                uv: [u, ring as f32 / (profile.len() - 1) as f32],
+            });
+        }
+    }
+    let stride = sectors + 1;
+    for ring in 0..profile.len() as u32 - 1 {
+        for sector in 0..sectors {
+            let a = ring * stride + sector;
+            let b = a + 1;
+            let c = (ring + 1) * stride + sector;
+            let d = c + 1;
+            indices.extend_from_slice(&[a, b, c, b, d, c]);
+        }
+    }
+    // Close the rear face; the nose profile finishes close enough to the axis to read as a tip.
+    let center = vertices.len() as u32;
+    vertices.push(PackedVertex {
+        position: [0.0, 0.0, body_back],
+        normal: [0.0, 0.0, -1.0],
+        tangent: [1.0, 0.0, 0.0, 1.0],
+        uv: [0.5, 0.5],
+    });
+    for sector in 0..sectors {
+        indices.extend_from_slice(&[center, sector + 1, sector]);
+    }
+    // Close the nose with a single tip vertex instead of leaving a tiny open ring.
+    let tip = vertices.len() as u32;
+    vertices.push(PackedVertex {
+        position: [0.0, 0.0, nose_tip],
+        normal: [0.0, 0.0, 1.0],
+        tangent: [1.0, 0.0, 0.0, 1.0],
+        uv: [0.5, 1.0],
+    });
+    let last_ring = (profile.len() as u32 - 1) * stride;
+    for sector in 0..sectors {
+        indices.extend_from_slice(&[last_ring + sector, last_ring + sector + 1, tip]);
+    }
+    finalize_bucket(vertices, indices)
+}
+
 pub fn create_capsule(radius: f32, half_height: f32, rings: u32, sectors: u32) -> GeometryBucket {
     let mut vertices = Vec::new();
     let mut indices = Vec::new();
@@ -514,6 +584,139 @@ pub fn create_named_geometry(name: &str) -> GeometryBucket {
         "crystal" => create_named_polygon(6,0.8,1.2,0.0,0.0),
         "crescent" => create_named_polygon(24,1.0,0.2,0.72,0.0),
         _ => create_box(Vec3::splat(0.75)),
+    }
+}
+
+
+/// Build extruded 3D text using Voodoo's portable built-in 5x7 block glyph set.
+/// The output is standard mesh geometry and follows the normal asset/runtime pipeline.
+pub fn create_text_3d(text: &str, cell_size: f32, depth: f32, spacing: f32) -> GeometryBucket {
+    let cell = if cell_size.is_finite() { cell_size.clamp(0.005, 2.0) } else { 0.08 };
+    let extrusion = if depth.is_finite() { depth.clamp(0.005, 4.0) } else { 0.12 };
+    let gap = if spacing.is_finite() { spacing.clamp(0.0, 2.0) } else { 0.18 };
+    if text.trim().is_empty() {
+        return create_box(Vec3::splat(0.001));
+    }
+
+    let lines: Vec<Vec<char>> = text.lines().take(8)
+        .map(|line| line.chars().take(64).collect()).collect();
+    let total_height = lines.len().max(1) as f32 * 8.0 * cell;
+    let mut vertices = Vec::new();
+    let mut indices = Vec::new();
+
+    for (line_index, line) in lines.iter().enumerate() {
+        let line_width = if line.is_empty() { 0.0 }
+            else { (line.len() as f32 * (5.0 + gap) - gap) * cell };
+        let start_x = -line_width * 0.5;
+        let top_y = total_height * 0.5 - cell * 0.5 - line_index as f32 * 8.0 * cell;
+        for (char_index, character) in line.iter().enumerate() {
+            let rows = text_glyph_rows(*character);
+            for (row, bits) in rows.iter().enumerate() {
+                for column in 0..5 {
+                    if *bits & (1u8 << (4 - column)) == 0 { continue; }
+                    let center = Vec3::new(
+                        start_x + (char_index as f32 * (5.0 + gap) + column as f32 + 0.5) * cell,
+                        top_y - row as f32 * cell,
+                        0.0,
+                    );
+                    push_text_pixel_box(&mut vertices, &mut indices, center,
+                        Vec3::new(cell * 0.43, cell * 0.43, extrusion * 0.5));
+                }
+            }
+        }
+    }
+
+    if vertices.is_empty() { return create_box(Vec3::splat(0.001)); }
+    finalize_bucket(vertices, indices)
+}
+
+fn text_glyph_rows(character: char) -> [u8; 7] {
+    match character.to_ascii_uppercase() {
+        'A' => [0b01110,0b10001,0b10001,0b11111,0b10001,0b10001,0b10001],
+        'B' => [0b11110,0b10001,0b10001,0b11110,0b10001,0b10001,0b11110],
+        'C' => [0b01111,0b10000,0b10000,0b10000,0b10000,0b10000,0b01111],
+        'D' => [0b11110,0b10001,0b10001,0b10001,0b10001,0b10001,0b11110],
+        'E' => [0b11111,0b10000,0b10000,0b11110,0b10000,0b10000,0b11111],
+        'F' => [0b11111,0b10000,0b10000,0b11110,0b10000,0b10000,0b10000],
+        'G' => [0b01111,0b10000,0b10000,0b10111,0b10001,0b10001,0b01111],
+        'H' => [0b10001,0b10001,0b10001,0b11111,0b10001,0b10001,0b10001],
+        'I' => [0b11111,0b00100,0b00100,0b00100,0b00100,0b00100,0b11111],
+        'J' => [0b00111,0b00010,0b00010,0b00010,0b10010,0b10010,0b01100],
+        'K' => [0b10001,0b10010,0b10100,0b11000,0b10100,0b10010,0b10001],
+        'L' => [0b10000,0b10000,0b10000,0b10000,0b10000,0b10000,0b11111],
+        'M' => [0b10001,0b11011,0b10101,0b10101,0b10001,0b10001,0b10001],
+        'N' => [0b10001,0b11001,0b10101,0b10011,0b10001,0b10001,0b10001],
+        'O' => [0b01110,0b10001,0b10001,0b10001,0b10001,0b10001,0b01110],
+        'P' => [0b11110,0b10001,0b10001,0b11110,0b10000,0b10000,0b10000],
+        'Q' => [0b01110,0b10001,0b10001,0b10001,0b10101,0b10010,0b01101],
+        'R' => [0b11110,0b10001,0b10001,0b11110,0b10100,0b10010,0b10001],
+        'S' => [0b01111,0b10000,0b10000,0b01110,0b00001,0b00001,0b11110],
+        'T' => [0b11111,0b00100,0b00100,0b00100,0b00100,0b00100,0b00100],
+        'U' => [0b10001,0b10001,0b10001,0b10001,0b10001,0b10001,0b01110],
+        'V' => [0b10001,0b10001,0b10001,0b10001,0b10001,0b01010,0b00100],
+        'W' => [0b10001,0b10001,0b10001,0b10101,0b10101,0b10101,0b01010],
+        'X' => [0b10001,0b10001,0b01010,0b00100,0b01010,0b10001,0b10001],
+        'Y' => [0b10001,0b10001,0b01010,0b00100,0b00100,0b00100,0b00100],
+        'Z' => [0b11111,0b00001,0b00010,0b00100,0b01000,0b10000,0b11111],
+        '0' => [0b01110,0b10001,0b10011,0b10101,0b11001,0b10001,0b01110],
+        '1' => [0b00100,0b01100,0b00100,0b00100,0b00100,0b00100,0b01110],
+        '2' => [0b01110,0b10001,0b00001,0b00010,0b00100,0b01000,0b11111],
+        '3' => [0b11110,0b00001,0b00001,0b01110,0b00001,0b00001,0b11110],
+        '4' => [0b00010,0b00110,0b01010,0b10010,0b11111,0b00010,0b00010],
+        '5' => [0b11111,0b10000,0b10000,0b11110,0b00001,0b00001,0b11110],
+        '6' => [0b01110,0b10000,0b10000,0b11110,0b10001,0b10001,0b01110],
+        '7' => [0b11111,0b00001,0b00010,0b00100,0b01000,0b01000,0b01000],
+        '8' => [0b01110,0b10001,0b10001,0b01110,0b10001,0b10001,0b01110],
+        '9' => [0b01110,0b10001,0b10001,0b01111,0b00001,0b00001,0b01110],
+        '-' => [0b00000,0b00000,0b00000,0b11111,0b00000,0b00000,0b00000],
+        '_' => [0b00000,0b00000,0b00000,0b00000,0b00000,0b00000,0b11111],
+        '.' => [0b00000,0b00000,0b00000,0b00000,0b00000,0b00110,0b00110],
+        ':' => [0b00000,0b00110,0b00110,0b00000,0b00110,0b00110,0b00000],
+        '!' => [0b00100,0b00100,0b00100,0b00100,0b00100,0b00000,0b00100],
+        '?' => [0b01110,0b10001,0b00001,0b00010,0b00100,0b00000,0b00100],
+        ' ' => [0; 7],
+        _ => [0b01110,0b10001,0b00001,0b00010,0b00100,0b00000,0b00100],
+    }
+}
+
+fn push_text_pixel_box(vertices: &mut Vec<PackedVertex>, indices: &mut Vec<u32>, center: Vec3, half: Vec3) {
+    let hx = half.x; let hy = half.y; let hz = half.z;
+    let faces = [
+        ([0.0,0.0,1.0],[1.0,0.0,0.0,1.0],[[-hx,-hy,hz],[hx,-hy,hz],[hx,hy,hz],[-hx,hy,hz]]),
+        ([0.0,0.0,-1.0],[-1.0,0.0,0.0,1.0],[[hx,-hy,-hz],[-hx,-hy,-hz],[-hx,hy,-hz],[hx,hy,-hz]]),
+        ([1.0,0.0,0.0],[0.0,0.0,-1.0,1.0],[[hx,-hy,hz],[hx,-hy,-hz],[hx,hy,-hz],[hx,hy,hz]]),
+        ([-1.0,0.0,0.0],[0.0,0.0,1.0,1.0],[[-hx,-hy,-hz],[-hx,-hy,hz],[-hx,hy,hz],[-hx,hy,-hz]]),
+        ([0.0,1.0,0.0],[1.0,0.0,0.0,1.0],[[-hx,hy,hz],[hx,hy,hz],[hx,hy,-hz],[-hx,hy,-hz]]),
+        ([0.0,-1.0,0.0],[1.0,0.0,0.0,1.0],[[-hx,-hy,-hz],[hx,-hy,-hz],[hx,-hy,hz],[-hx,-hy,hz]]),
+    ];
+    let uvs = [[0.0,1.0],[1.0,1.0],[1.0,0.0],[0.0,0.0]];
+    for (normal, tangent, points) in faces {
+        let base = vertices.len() as u32;
+        for (i, point) in points.into_iter().enumerate() {
+            vertices.push(PackedVertex {
+                position: (center + Vec3::from_array(point)).to_array(),
+                normal, tangent, uv: uvs[i],
+            });
+        }
+        indices.extend_from_slice(&[base,base+1,base+2,base,base+2,base+3]);
+    }
+}
+
+#[cfg(test)]
+mod text_geometry_tests {
+    use super::*;
+    #[test]
+    fn text_geometry_builds_extruded_mesh() {
+        let geometry = create_text_3d("VOODOO RUST", 0.08, 0.16, 0.18);
+        assert!(!geometry.vertices.is_empty());
+        assert!(!geometry.lod_indices[0].is_empty());
+        assert!(geometry.bounds.radius > 0.0);
+    }
+    #[test]
+    fn empty_text_keeps_mesh_data_valid() {
+        let geometry = create_text_3d("", 0.08, 0.16, 0.18);
+        assert!(!geometry.vertices.is_empty());
+        assert!(!geometry.lod_indices[0].is_empty());
     }
 }
 

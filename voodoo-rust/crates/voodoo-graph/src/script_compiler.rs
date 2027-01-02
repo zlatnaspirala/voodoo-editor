@@ -274,6 +274,11 @@ pub enum ScriptNodeKind {
     ScaleEntity,
     AddScale,
     DespawnEntity,
+    SliceMesh,
+    ExplodeDebris,
+    FireProjectile,
+    AttachProjectileLauncher,
+    DetachProjectileLauncher,
 
     // Mesh, Assets (.glb / blocking-volumes-v1), Lights & Probes
     AddMesh,
@@ -415,6 +420,11 @@ pub fn script_node_category(kind: ScriptNodeKind) -> ScriptNodeCategory {
         | ScriptNodeKind::AnimationControl
         | ScriptNodeKind::CinematicPathControl
         | ScriptNodeKind::DespawnEntity
+        | ScriptNodeKind::SliceMesh
+        | ScriptNodeKind::ExplodeDebris
+        | ScriptNodeKind::FireProjectile
+        | ScriptNodeKind::AttachProjectileLauncher
+        | ScriptNodeKind::DetachProjectileLauncher
         | ScriptNodeKind::AddVolumetricLight
         | ScriptNodeKind::AddReflectionProbe => ScriptNodeCategory::SceneAndAssets,
 
@@ -596,6 +606,11 @@ pub fn script_node_catalog() -> &'static [ScriptNodeKind] {
         ScriptNodeKind::AnimationControl,
         ScriptNodeKind::CinematicPathControl,
         ScriptNodeKind::DespawnEntity,
+        ScriptNodeKind::SliceMesh,
+        ScriptNodeKind::ExplodeDebris,
+        ScriptNodeKind::FireProjectile,
+        ScriptNodeKind::AttachProjectileLauncher,
+        ScriptNodeKind::DetachProjectileLauncher,
         ScriptNodeKind::AddVolumetricLight,
         ScriptNodeKind::AddReflectionProbe,
         // Transform (Pos, Rot, Scale)
@@ -1346,6 +1361,52 @@ pub fn script_node_spec(kind: ScriptNodeKind) -> (&'static str, Vec<PinDef>, Vec
                 PinDef::input("slot", PinType::Float, PinDefault::Float(0.0)),
             ],
             vec![PinDef::output("exec", PinType::Exec)],
+        ),
+        ScriptNodeKind::SliceMesh => (
+            "Slice Mesh",
+            vec![
+                PinDef::input_exec("exec"),
+                PinDef::input("entity slot", PinType::Float, PinDefault::Float(0.0)),
+            ],
+            vec![PinDef::output("exec", PinType::Exec), PinDef::output("sliced", PinType::Bool)],
+        ),
+        ScriptNodeKind::ExplodeDebris => (
+            "Volumetric Explosion",
+            vec![
+                PinDef::input_exec("exec"),
+                PinDef::input("origin", PinType::Vec3, PinDefault::Vec3([0.0, 1.0, 0.0])),
+                PinDef::input("radius", PinType::Float, PinDefault::Float(5.0)),
+                PinDef::input("strength", PinType::Float, PinDefault::Float(12.0)),
+                PinDef::input("upward bias", PinType::Float, PinDefault::Float(0.25)),
+            ],
+            vec![PinDef::output("exec", PinType::Exec), PinDef::output("affected", PinType::Float)],
+        ),
+        ScriptNodeKind::FireProjectile => (
+            "Fire Projectile",
+            vec![
+                PinDef::input_exec("exec"),
+                PinDef::input("launcher slot", PinType::Float, PinDefault::Float(0.0)),
+            ],
+            vec![PinDef::output("exec", PinType::Exec), PinDef::output("fired", PinType::Bool)],
+        ),
+        ScriptNodeKind::AttachProjectileLauncher => (
+            "Attach Projectile Launcher",
+            vec![
+                PinDef::input_exec("exec"),
+                PinDef::input("scene object slot", PinType::Float, PinDefault::Float(0.0)),
+                PinDef::input("projectile asset ID", PinType::Float, PinDefault::Float(1.0)),
+                PinDef::input("fire interval (s)", PinType::Float, PinDefault::Float(0.25)),
+                PinDef::input("muzzle offset", PinType::Vec3, PinDefault::Vec3([0.0, 0.0, 0.75])),
+            ],
+            vec![PinDef::output("exec", PinType::Exec), PinDef::output("attached", PinType::Bool)],
+        ),
+        ScriptNodeKind::DetachProjectileLauncher => (
+            "Detach Projectile Launcher",
+            vec![
+                PinDef::input_exec("exec"),
+                PinDef::input("scene object slot", PinType::Float, PinDefault::Float(0.0)),
+            ],
+            vec![PinDef::output("exec", PinType::Exec), PinDef::output("detached", PinType::Bool)],
         ),
         ScriptNodeKind::AddMesh => (
             "Add Mesh / Asset",
@@ -3239,6 +3300,39 @@ fn emit_exec_node(
             let slot_reg = resolve_in(node_id, 1);
             ops.push(OpCode::DespawnEntity { slot_reg });
         }
+        ScriptNodeKind::SliceMesh => {
+            let slot_reg = resolve_in(node_id, 1);
+            let dst_sliced = reg_map.get(&(node_id, 1)).copied().unwrap_or(0);
+            ops.push(OpCode::SliceMesh { slot_reg, dst_sliced });
+        }
+        ScriptNodeKind::ExplodeDebris => {
+            let origin_reg = resolve_in(node_id, 1);
+            let radius_reg = resolve_in(node_id, 2);
+            let strength_reg = resolve_in(node_id, 3);
+            let upward_bias_reg = resolve_in(node_id, 4);
+            let dst_affected = reg_map.get(&(node_id, 1)).copied().unwrap_or(0);
+            ops.push(OpCode::ExplodeDebris { origin_reg, radius_reg, strength_reg, upward_bias_reg, dst_affected });
+        }
+        ScriptNodeKind::FireProjectile => {
+            let slot_reg = resolve_in(node_id, 1);
+            let dst_fired = reg_map.get(&(node_id, 1)).copied().unwrap_or(0);
+            ops.push(OpCode::FireProjectile { slot_reg, dst_fired });
+        }
+        ScriptNodeKind::AttachProjectileLauncher => {
+            let slot_reg = resolve_in(node_id, 1);
+            let asset_id_reg = resolve_in(node_id, 2);
+            let interval_reg = resolve_in(node_id, 3);
+            let muzzle_offset_reg = resolve_in(node_id, 4);
+            let dst_attached = reg_map.get(&(node_id, 1)).copied().unwrap_or(0);
+            ops.push(OpCode::AttachProjectileLauncher {
+                slot_reg, asset_id_reg, interval_reg, muzzle_offset_reg, dst_attached,
+            });
+        }
+        ScriptNodeKind::DetachProjectileLauncher => {
+            let slot_reg = resolve_in(node_id, 1);
+            let dst_detached = reg_map.get(&(node_id, 1)).copied().unwrap_or(0);
+            ops.push(OpCode::DetachProjectileLauncher { slot_reg, dst_detached });
+        }
         ScriptNodeKind::AddMesh => {
             let dst_slot = reg_map.get(&(node_id, 1)).copied().unwrap_or(0);
             let name_reg = resolve_in(node_id, 1);
@@ -4298,5 +4392,28 @@ mod script_variable_compiler_tests {
         let (pin_type, default) = script_variable_pin(&variable);
         assert_eq!(pin_type, PinType::String);
         assert!(matches!(default, PinDefault::String(ref json) if json.contains("\"enabled\":true")));
+    }
+}
+
+
+#[cfg(test)]
+mod projectile_launcher_node_tests {
+    use super::*;
+
+    #[test]
+    fn attach_detach_and_fire_projectile_nodes_compile() {
+        let mut graph = NodeGraph::new();
+        let start = add_script_node(&mut graph, ScriptNodeKind::Event(EventKind::OnStart), [0.0, 0.0]);
+        let attach = add_script_node(&mut graph, ScriptNodeKind::AttachProjectileLauncher, [220.0, 0.0]);
+        let fire = add_script_node(&mut graph, ScriptNodeKind::FireProjectile, [460.0, 0.0]);
+        let detach = add_script_node(&mut graph, ScriptNodeKind::DetachProjectileLauncher, [700.0, 0.0]);
+        graph.connect(start, 0, attach, 0).expect("connect attach");
+        graph.connect(attach, 0, fire, 0).expect("connect fire");
+        graph.connect(fire, 0, detach, 0).expect("connect detach");
+
+        let program = compile_visual_script(&graph).expect("compile projectile launcher flow");
+        assert!(program.on_start.iter().any(|op| matches!(op, OpCode::AttachProjectileLauncher { .. })));
+        assert!(program.on_start.iter().any(|op| matches!(op, OpCode::FireProjectile { .. })));
+        assert!(program.on_start.iter().any(|op| matches!(op, OpCode::DetachProjectileLauncher { .. })));
     }
 }

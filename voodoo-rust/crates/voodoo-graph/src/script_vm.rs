@@ -83,6 +83,17 @@ pub trait EngineScriptHost {
     fn scale_entity(&mut self, _slot: usize, _factor: Vec3) {}
     fn add_scale(&mut self, _slot: usize, _delta: Vec3) {}
     fn despawn_entity(&mut self, _slot: usize) {}
+    /// Slice a scene entity using its attached Destruction Mesh settings.
+    fn slice_mesh(&mut self, _slot: usize) -> bool { false }
+    /// Activate dormant fracture fragments inside a spherical volumetric impulse.
+    fn explode_debris(&mut self, _origin: Vec3, _radius: f32, _strength: f32, _upward_bias: f32) -> usize { 0 }
+    /// Fire the reusable projectile configured on the selected scene entity.
+    /// Hosts return false when the slot has no launcher or its cooldown is active.
+    fn fire_projectile(&mut self, _slot: usize) -> bool { false }
+    /// Attach a reusable projectile asset to an ordinary scene entity.
+    fn attach_projectile_launcher(&mut self, _slot: usize, _asset_id: u64, _interval_sec: f32, _muzzle_offset: Vec3) -> bool { false }
+    /// Detach only the launcher component; already-fired projectiles remain independent.
+    fn detach_projectile_launcher(&mut self, _slot: usize) -> bool { false }
 
     // Mesh, Assets Folder (.glb / blocking-volumes-v1), Lights & Probes
     #[allow(clippy::too_many_arguments)]
@@ -734,6 +745,37 @@ impl ScriptVm {
                 OpCode::DespawnEntity { slot_reg } => {
                     let slot = self.registers[*slot_reg as usize].as_usize();
                     host.despawn_entity(slot);
+                }
+                OpCode::SliceMesh { slot_reg, dst_sliced } => {
+                    let slot = self.registers[*slot_reg as usize].as_usize();
+                    let sliced = host.slice_mesh(slot);
+                    self.registers[*dst_sliced as usize] = Value::Bool(sliced);
+                }
+                OpCode::ExplodeDebris { origin_reg, radius_reg, strength_reg, upward_bias_reg, dst_affected } => {
+                    let origin = self.registers[*origin_reg as usize].as_vec3();
+                    let radius = self.registers[*radius_reg as usize].as_f32();
+                    let strength = self.registers[*strength_reg as usize].as_f32();
+                    let upward_bias = self.registers[*upward_bias_reg as usize].as_f32();
+                    let affected = host.explode_debris(origin, radius, strength, upward_bias);
+                    self.registers[*dst_affected as usize] = Value::Float(affected as f32);
+                }
+                OpCode::FireProjectile { slot_reg, dst_fired } => {
+                    let slot = self.registers[*slot_reg as usize].as_usize();
+                    let fired = host.fire_projectile(slot);
+                    self.registers[*dst_fired as usize] = Value::Bool(fired);
+                }
+                OpCode::AttachProjectileLauncher { slot_reg, asset_id_reg, interval_reg, muzzle_offset_reg, dst_attached } => {
+                    let slot = self.registers[*slot_reg as usize].as_usize();
+                    let asset_id = self.registers[*asset_id_reg as usize].as_usize() as u64;
+                    let interval = self.registers[*interval_reg as usize].as_f32();
+                    let muzzle_offset = self.registers[*muzzle_offset_reg as usize].as_vec3();
+                    let attached = host.attach_projectile_launcher(slot, asset_id, interval, muzzle_offset);
+                    self.registers[*dst_attached as usize] = Value::Bool(attached);
+                }
+                OpCode::DetachProjectileLauncher { slot_reg, dst_detached } => {
+                    let slot = self.registers[*slot_reg as usize].as_usize();
+                    let detached = host.detach_projectile_launcher(slot);
+                    self.registers[*dst_detached as usize] = Value::Bool(detached);
                 }
                 OpCode::AddMesh {
                     dst_slot,

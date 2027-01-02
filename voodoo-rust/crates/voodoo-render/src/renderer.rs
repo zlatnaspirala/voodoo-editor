@@ -373,6 +373,7 @@ struct GpuDrivenPipeline {
     splat_pass: SplatPass,
     fluid_passes: HashMap<u64, FluidParticlePass>,
     fluid_draws: HashMap<u64, FluidParticleDraw>,
+    fire_pass: Option<FireVolumePass>,
     postfx_pass: PostFxPass,
     gpu_instances_scratch: Vec<GpuInstance>,
     gpu_lights_scratch: Vec<GpuLight>,
@@ -603,6 +604,7 @@ impl VoodooRenderer {
                 splat_pass: SplatPass::new(rhi),
                 fluid_passes: HashMap::new(),
                 fluid_draws: HashMap::new(),
+                fire_pass: None,
                 postfx_pass: PostFxPass::new(rhi),
                 gpu_instances_scratch: Vec::with_capacity(256),
                 gpu_lights_scratch: Vec::with_capacity(32),
@@ -716,6 +718,42 @@ impl VoodooRenderer {
             gpu.fluid_draws.remove(&key);
             if let Some(pass) = gpu.fluid_passes.remove(&key) {
                 pass.destroy(rhi);
+            }
+        }
+    }
+
+    /// Register or update one runtime-owned fire volume. The pass and its GPU
+    /// resources are shared across volumes and created only on first use.
+    pub fn set_fire_volume(
+        &mut self,
+        rhi: &mut dyn RhiDevice,
+        key: u64,
+        settings: FireVolumeSettings,
+    ) -> Result<(), RhiError> {
+        let ActiveBackendPath::GpuDriven(gpu) = &mut self.backend_path else {
+            return Err(RhiError::PipelineCreate(
+                "Volumetric fire currently requires the GPU-driven renderer; the Tier 3 compatibility path is not supported yet.".into(),
+            ));
+        };
+        if gpu.fire_pass.is_none() {
+            gpu.fire_pass = Some(FireVolumePass::new(rhi)?);
+        }
+        if let Some(pass) = gpu.fire_pass.as_mut() {
+            pass.set_volume(rhi, gpu.cam_buf, key, settings.validated());
+        }
+        Ok(())
+    }
+
+    /// Remove a fire volume and release the shared pass when no instances remain.
+    pub fn clear_fire_volume(&mut self, rhi: &mut dyn RhiDevice, key: u64) {
+        if let ActiveBackendPath::GpuDriven(gpu) = &mut self.backend_path {
+            if let Some(pass) = gpu.fire_pass.as_mut() {
+                pass.remove_volume(rhi, key);
+                if pass.is_empty() {
+                    if let Some(pass) = gpu.fire_pass.take() {
+                        pass.destroy(rhi);
+                    }
+                }
             }
         }
     }
@@ -1576,6 +1614,12 @@ impl VoodooRenderer {
                             );
                         });
                     }
+                }
+
+                if let Some(pass) = gpu.fire_pass.as_ref() {
+                    self.graph.record("VolumetricFire", encoder, |enc| {
+                        pass.execute(enc, final_hdr_view, targets.depth_view);
+                    });
                 }
 
                 self.graph.record("PostFxPipeline", encoder, |enc| {

@@ -1,4 +1,5 @@
 use glam::{Quat, Vec2, Vec3};
+use crate::force_field::ForceFieldSettings;
 use voodoo_core::{EntityId, Transform, TransformPool};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -427,6 +428,132 @@ impl PhysicsWorld {
         self.entity_physics_scales.insert(entity, physics_scale);
         self.entity_applied_scales.insert(entity, transform.scale);
         bid
+    }
+
+    /// Replace one existing body with two convex fragment bodies.
+    ///
+    /// Both replacements are created before the source is removed. If either
+    /// backend allocation fails, any partial replacement is removed and the
+    /// original body remains registered.
+    pub fn replace_body_with_convex_fragments(
+        &mut self,
+        source: EntityId,
+        fragments: [(EntityId, Transform, Vec<[f32; 3]>); 2],
+        source_world_position: Vec3,
+        max_convex_radius: f32,
+        mass_fractions: [f32; 2],
+    ) -> bool {
+        if !self.capabilities().convex_hull_collision {
+            return false;
+        }
+        let Some(mut source_desc) = self.entity_body_descs.get(&source).cloned() else {
+            return false;
+        };
+        // Use the backend's effective motion type; triangle-mesh bodies are forced static.
+        source_desc.motion = self.motion_type(source).unwrap_or(source_desc.motion);
+        let source_motion = source_desc.motion;
+        if fragments.iter().any(|(_, _, points)| {
+            points.len() < 4 || points.iter().flatten().any(|value| !value.is_finite())
+        }) || !source_world_position.is_finite() || !max_convex_radius.is_finite()
+            || mass_fractions.iter().any(|fraction| !fraction.is_finite() || *fraction < 0.0)
+            || mass_fractions.iter().sum::<f32>() <= 1.0e-8
+        {
+            return false;
+        }
+        if fragments.iter().any(|(entity, _, _)| {
+            *entity == source || self.has_body(*entity)
+        }) {
+            return false;
+        }
+
+        let physics_scale = self.physics_scale(source).unwrap_or(Vec3::ONE);
+        #[cfg(feature = "jolt-cpp")]
+        let source_velocities = {
+            let Some(&body_id) = self.entity_to_body.get(&source) else { return false; };
+            let mut linear = [0.0_f32; 3];
+            let mut angular = [0.0_f32; 3];
+            if source_motion == MotionType::Dynamic {
+                unsafe {
+                    crate::ffi::voodoo_jolt_get_body_velocities(
+                        self.jolt_ptr, body_id, linear.as_mut_ptr(), angular.as_mut_ptr(),
+                    );
+                }
+            }
+            (Vec3::from_array(linear), Vec3::from_array(angular))
+        };
+        #[cfg(not(feature = "jolt-cpp"))]
+        let source_velocities = {
+            let Some(&body_id) = self.entity_to_body.get(&source) else { return false; };
+            let linear = self.fallback_bodies.get(body_id.saturating_sub(1) as usize)
+                .map(|body| body.vel).unwrap_or(Vec3::ZERO);
+            (linear, Vec3::ZERO)
+        };
+
+        let mut created = Vec::with_capacity(2);
+        for (index, (entity, transform, points)) in fragments.into_iter().enumerate() {
+            let mut desc = source_desc.clone();
+            if source_motion == MotionType::Dynamic {
+                let fraction_total = mass_fractions[0] + mass_fractions[1];
+                desc.mass = (source_desc.mass * mass_fractions[index] / fraction_total).max(0.001);
+            }
+            desc.shape = BodyShape::ConvexHull {
+                points,
+                max_convex_radius: max_convex_radius.max(0.0),
+            };
+            let body_id = self.add_body_with_scale(entity, transform, desc, physics_scale);
+            if body_id == 0 {
+                for created_entity in created {
+                    self.remove_entity(created_entity);
+                }
+                self.remove_entity(entity);
+                return false;
+            }
+
+            if source_desc.motion == MotionType::Dynamic {
+                let offset = transform.translation - source_world_position;
+                let linear = source_velocities.0 + source_velocities.1.cross(offset);
+                #[cfg(feature = "jolt-cpp")]
+                unsafe {
+                    crate::ffi::voodoo_jolt_set_body_velocities(
+                        self.jolt_ptr, body_id, linear.to_array().as_ptr(),
+                        source_velocities.1.to_array().as_ptr(),
+                    );
+                }
+                #[cfg(not(feature = "jolt-cpp"))]
+                if let Some(body) = self.fallback_bodies.get_mut(body_id.saturating_sub(1) as usize) {
+                    body.vel = linear;
+                }
+            }
+            created.push(entity);
+        }
+
+        // Commit only after both convex bodies exist and have inherited motion.
+        self.remove_entity(source);
+        true
+    }
+
+    /// Apply one shared force field to every dynamic body using world-space centers.
+    /// The same settings/evaluation are also available to KinematicCustom movers.
+    pub fn apply_force_field(
+        &mut self,
+        field: ForceFieldSettings,
+        origin: Vec3,
+        transforms: &TransformPool,
+    ) -> usize {
+        let entities: Vec<EntityId> = self.entity_to_body.keys().copied()
+            .filter(|entity| self.entity_motions.get(entity) == Some(&MotionType::Dynamic))
+            .collect();
+        let mut affected = 0;
+        for entity in entities {
+            let Some(world) = transforms.world(entity) else { continue; };
+            let impulse = field.impulse_at(origin, world.w_axis.truncate());
+            if impulse.length_squared() <= 1.0e-12 {
+                continue;
+            }
+            self.apply_impulse(entity, impulse);
+            affected += 1;
+        }
+        affected
     }
 
     pub fn remove_entity(&mut self, entity: EntityId) {
@@ -906,3 +1033,78 @@ impl Drop for PhysicsWorld {
         unsafe { crate::ffi::voodoo_jolt_destroy(self.jolt_ptr) };
     }
 }
+
+#[cfg(test)]
+mod force_field_integration_tests {
+    use super::*;
+    use crate::force_field::{ForceFieldFalloff, ForceFieldKind, ForceFieldSettings};
+
+    #[test]
+    fn shared_force_field_impulses_dynamic_bodies_in_world_space() {
+        let mut scene = voodoo_core::Scene::new();
+        let entity = scene.spawn_entity(
+            "force-field-target",
+            Transform::from_position(Vec3::X),
+            None,
+        );
+        scene.transforms.propagate();
+
+        let mut physics = PhysicsWorld::new(Vec3::ZERO);
+        physics.add_body(entity, Transform::from_position(Vec3::X), BodyDesc {
+            shape: BodyShape::Sphere { radius: 0.25 },
+            motion: MotionType::Dynamic,
+            mass: 1.0,
+            restitution: 0.0,
+        });
+        let affected = physics.apply_force_field(ForceFieldSettings {
+            kind: ForceFieldKind::Radial,
+            radius: 5.0,
+            strength: 10.0,
+            upward_bias: 0.0,
+            falloff: ForceFieldFalloff::Constant,
+            direction: Vec3::Y,
+        }, Vec3::ZERO, &scene.transforms);
+
+        assert_eq!(affected, 1);
+        physics.step_and_sync(1.0 / 60.0, &mut scene.transforms);
+        scene.transforms.propagate();
+        let position = scene.transforms.world(entity).unwrap().w_axis.truncate();
+        assert!(position.x > 1.0, "radial force field should push the body outward");
+    }
+}
+
+    #[test]
+    fn unsupported_backend_keeps_source_body_when_convex_replacement_is_requested() {
+        let mut physics = PhysicsWorld::new(Vec3::ZERO);
+        let mut scene = voodoo_core::Scene::new();
+        let source = scene.spawn_entity("source", Transform::from_position(Vec3::ZERO), None);
+        let fragment_a = scene.spawn_entity("fragment-a", Transform::from_position(Vec3::ZERO), None);
+        let fragment_b = scene.spawn_entity("fragment-b", Transform::from_position(Vec3::ZERO), None);
+        let transform = Transform::from_position(Vec3::ZERO);
+        physics.add_body(source, transform, BodyDesc {
+            shape: BodyShape::Box { half_extents: Vec3::ONE },
+            motion: MotionType::Static,
+            mass: 1.0,
+            restitution: 0.0,
+        });
+        if !physics.capabilities().convex_hull_collision {
+            let points = vec![
+                [-1.0, -1.0, -1.0],
+                [1.0, -1.0, -1.0],
+                [0.0, 1.0, -1.0],
+                [0.0, 0.0, 1.0],
+            ];
+            let result = physics.replace_body_with_convex_fragments(
+                source,
+                [
+                    (fragment_a, transform, points.clone()),
+                    (fragment_b, transform, points),
+                ],
+                Vec3::ZERO,
+                0.02,
+                [0.5, 0.5],
+            );
+            assert!(!result);
+            assert!(physics.has_body(source), "failed replacement must retain source body");
+        }
+    }

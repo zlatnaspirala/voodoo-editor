@@ -25,9 +25,10 @@ mod web {
     use voodoo_runtime::cinematic::RuntimeCinematicPlayback;
     use voodoo_runtime::orbit_camera::OrbitCameraController;
     use voodoo_runtime::softbody::SoftBodyRuntimeSystem;
+    use voodoo_runtime::projectiles::ProjectileRuntime;
     use voodoo_runtime::FluidRuntimeSystem;
     use voodoo_net::{NetEmitMask, NetTransport, NetworkEvent, NetworkSession, ReplicationPacket};
-    use voodoo_runtime::project::{SavedCinematicPath, SavedGeometryRef, SavedMaterial, SavedMeshGeometry, SavedPrimitiveKind, SavedProjectFile};
+    use voodoo_runtime::project::{SavedCinematicPath, SavedGeometryRef, SavedMaterial, SavedMeshGeometry, SavedPrimitiveKind, SavedProjectFile, SavedProjectileLauncher};
 
     unsafe extern "C" {
         fn emscripten_set_main_loop_arg(
@@ -379,7 +380,6 @@ mod web {
                     }
                 }
                 Some(_) | None => {}
-                None => {}
             }
         }
         material
@@ -462,7 +462,7 @@ mod web {
     fn load_project(
         rhi: &mut dyn RhiDevice,
         renderer: &mut VoodooRenderer,
-    ) -> Result<(Scene, u8, CompiledProgram, HashMap<EntityId, CompiledProgram>, PhysicsWorld, SoftBodyRuntimeSystem, OrbitCameraController, Vec<RuntimeAnimation>, Vec<SavedCinematicPath>, Vec<(u32, u32, f32)>, Vec<(EntityId, String, serde_json::Value)>, Vec<(voodoo_core::MaterialId, voodoo_gltf::VideoMaterialAsset)>, FluidRuntimeSystem), String> {
+    ) -> Result<(Scene, u8, Option<EntityId>, CompiledProgram, HashMap<EntityId, CompiledProgram>, PhysicsWorld, SoftBodyRuntimeSystem, OrbitCameraController, Vec<RuntimeAnimation>, Vec<SavedCinematicPath>, Vec<(u32, u32, f32)>, Vec<(EntityId, String, serde_json::Value)>, Vec<(voodoo_core::MaterialId, voodoo_gltf::VideoMaterialAsset)>, FluidRuntimeSystem, ProjectileRuntime), String> {
         let json = std::fs::read_to_string(PROJECT_PATH)
             .map_err(|error| format!("Could not read packaged project {PROJECT_PATH}: {error}"))?;
         let doc = SavedProjectFile::from_json(&json)?;
@@ -651,7 +651,7 @@ mod web {
             let Some(&mesh) = uploaded_meshes.get(&slot.geometry_index) else { continue };
             let Some(geometry) = buckets.get(&slot.geometry_index) else { continue };
             let world = scene.transforms.world(entity).unwrap_or(Mat4::IDENTITY);
-            if let Err(error) = soft_bodies.attach(&mut scene, &mut renderer, entity, mesh, geometry, world, settings) {
+            if let Err(error) = soft_bodies.attach(&mut scene, renderer, entity, mesh, geometry, world, settings) {
                 log::warn!("[SoftBody] Could not restore '{}' in Web runtime: {error}", saved.name);
             }
         }
@@ -775,7 +775,9 @@ mod web {
             })
             .collect();
         log::info!("[RuntimeNet] Restored {} entity replication configuration(s)", network_settings.len());
-        Ok((scene, doc.camera_mode, script, entity_sub_scripts, physics, soft_bodies, orbit, runtime_animations, cinematic_paths, network_settings, worker_bodies, video_materials, fluid_runtime))
+        let controller_entity = doc.entities.iter().zip(saved_entity_ids.iter().copied()).find_map(|(saved, entity)| saved.sub_script.as_ref().filter(|sub| sub.is_controller).map(|_| entity));
+        let projectiles = ProjectileRuntime::from_project(&doc.entities, &saved_entity_ids, doc.projectile_assets.clone());
+        Ok((scene, doc.camera_mode, controller_entity, script, entity_sub_scripts, physics, soft_bodies, orbit, runtime_animations, cinematic_paths, network_settings, worker_bodies, video_materials, fluid_runtime, projectiles))
     }
 
     struct RuntimeScriptHost<'a> {
@@ -784,6 +786,7 @@ mod web {
         renderer: &'a mut VoodooRenderer,
         rhi: &'a mut dyn RhiDevice,
         fluid_runtime: &'a mut FluidRuntimeSystem,
+        projectiles: &'a mut ProjectileRuntime,
         net: &'a mut NetworkSession,
         animations: &'a mut Vec<RuntimeAnimation>,
         cinematic_paths: &'a [SavedCinematicPath],
@@ -1206,6 +1209,28 @@ mod web {
             }
         }
 
+        fn fire_projectile(&mut self, slot: usize) -> bool {
+            let entity = self.active_script_entity.or_else(|| self.slot_entity(slot));
+            let Some(entity) = entity else { return false; };
+            self.projectiles.fire(entity, self.scene, self.physics, self.renderer, self.rhi)
+        }
+
+        fn attach_projectile_launcher(&mut self, slot: usize, asset_id: u64, interval_sec: f32, muzzle_offset: Vec3) -> bool {
+            let entity = self.active_script_entity.or_else(|| self.slot_entity(slot));
+            let Some(entity) = entity else { return false; };
+            self.projectiles.attach_launcher(entity, SavedProjectileLauncher {
+                projectile_asset_id: asset_id,
+                muzzle_offset: muzzle_offset.to_array(),
+                fire_interval_sec: interval_sec,
+                ..SavedProjectileLauncher::default()
+            })
+        }
+
+        fn detach_projectile_launcher(&mut self, slot: usize) -> bool {
+            let entity = self.active_script_entity.or_else(|| self.slot_entity(slot));
+            entity.is_some_and(|entity| self.projectiles.detach_launcher(entity))
+        }
+
         fn despawn_entity(&mut self, slot: usize) {
             if let Some(entity) = self.slot_entity(slot) {
                 if self.worker_mode {
@@ -1515,6 +1540,10 @@ mod web {
         let state = unsafe { state_from_arg(arg) };
         let event = unsafe { &*event };
         state.look_dragging = (event.buttons & 0b011) != 0;
+        // Only the first-person controller launcher gets implicit click firing.
+        if state.camera_mode == 1 && state.controller_entity.is_some() && (event.buttons & 0b001) != 0 {
+            state.projectiles.fire_controller(state.controller_entity, &mut state.scene, &mut state.physics, &mut state.renderer, &mut state.rhi);
+        }
         state.cursor_x = event.client_x as f32;
         state.cursor_y = event.client_y as f32;
         state.cursor_initialized = true;
@@ -1655,11 +1684,36 @@ mod web {
         }
     }
 
+    /// Resolve player spawn from the scene object explicitly marked as the controller.
+    /// Editor orbit-camera state is viewport navigation, never a runtime player spawn.
+    fn controller_world_pose(scene: &mut Scene, controller: Option<EntityId>) -> Option<(Vec3, Vec3)> {
+        let entity = controller?;
+        scene.transforms.propagate();
+        let world = scene.transforms.world(entity)?;
+        let (_, rotation, position) = world.to_scale_rotation_translation();
+        Some((position, (rotation * Vec3::Z).normalize_or_zero()))
+    }
+
+    /// Keep the controller scene object attached to the physics-owned player position.
+    fn sync_controller_entity_position(scene: &mut Scene, controller: Option<EntityId>, world_position: Vec3) {
+        let Some(entity) = controller else { return };
+        scene.transforms.propagate();
+        let Some(mut local) = scene.transforms.local(entity) else { return };
+        local.translation = if let Some(parent) = scene.transforms.parent(entity) {
+            scene.transforms.world(parent)
+                .map(|matrix| matrix.inverse().transform_point3(world_position))
+                .filter(|position| position.is_finite())
+                .unwrap_or(world_position)
+        } else { world_position };
+        scene.transforms.set_local(entity, local);
+    }
+
     struct RuntimeState {
         rhi: EmdawnRhiDevice,
         renderer: VoodooRenderer,
         scene: Scene,
         fluid_runtime: FluidRuntimeSystem,
+        projectiles: ProjectileRuntime,
         net: NetworkSession,
         net_entities_scratch: Vec<EntityId>,
         remote_motion_types: HashMap<EntityId, MotionType>,
@@ -1688,6 +1742,7 @@ mod web {
         look_dragging: bool,
         keys: [bool; 8],
         camera_mode: u8,
+        controller_entity: Option<EntityId>,
         script: CompiledProgram,
         script_vm: ScriptVm,
         script_started: bool,
@@ -1704,6 +1759,42 @@ mod web {
         video_frame_header: [u32; 5],
         video_frame_pixels: Vec<u8>,
         video_sequence: u64,
+    }
+
+    #[cfg(feature = "web-physics-worker")]
+    fn register_projectile_worker_body(state: &mut RuntimeState, entity: EntityId) {
+        if !state.worker_mode || state.worker_body_keys.contains_key(&entity) {
+            return;
+        }
+        let Some(desc) = state.physics.body_desc(entity).cloned() else { return; };
+        let Some(world) = state.scene.transforms.world(entity) else { return; };
+        let (scale, rotation, position) = world.to_scale_rotation_translation();
+        let scaled_shape = voodoo_runtime::physics::scaled_body_shape(&desc.shape, scale);
+        let motion = state.physics.motion_type(entity).unwrap_or(desc.motion);
+        let entity_key = format!("projectile-{:?}", entity);
+        let payload = serde_json::json!({
+            "entityKey": entity_key,
+            "shape": worker_shape_payload(&scaled_shape),
+            "motionType": motion as u8,
+            "mass": desc.mass,
+            "transform": {
+                "position": position.to_array(),
+                "rotation": rotation.normalize().to_array()
+            }
+        });
+        state.worker_body_keys.insert(entity, entity_key.clone());
+        state.worker_body_order.push(entity);
+        state.worker_entity_keys.insert(entity_key, entity);
+        physics_worker_enqueue("create_body", &payload);
+    }
+
+    #[cfg(feature = "web-physics-worker")]
+    fn remove_projectile_worker_body(state: &mut RuntimeState, entity: EntityId) {
+        if let Some(entity_key) = state.worker_body_keys.remove(&entity) {
+            physics_worker_enqueue("remove_body", &serde_json::json!({ "entityKey": entity_key }));
+            state.worker_entity_keys.remove(&entity_key);
+        }
+        state.worker_body_order.retain(|candidate| *candidate != entity);
     }
 
     /// # Safety
@@ -2055,6 +2146,11 @@ mod web {
         for collision in &state.physics_collisions { state.collision_entities_scratch.push(collision.entity_a); state.collision_entities_scratch.push(collision.entity_b); }
         state.collision_entities_scratch.sort_unstable();
         state.collision_entities_scratch.dedup();
+        // Sample animated GLB bones before VM fire requests resolve their muzzle transforms.
+        for animation in &mut state.animations {
+            animation.update(state.scene.time_sec, &mut state.scene.transforms);
+        }
+        state.scene.transforms.propagate();
         {
             let mut host = RuntimeScriptHost {
                 scene: &mut state.scene,
@@ -2066,6 +2162,7 @@ mod web {
                 cinematic_paths: &state.cinematic_paths,
                 cinematic_playback: &mut state.cinematic_playback,
                 fluid_runtime: &mut state.fluid_runtime,
+                projectiles: &mut state.projectiles,
                 active_script_entity: None,
                 worker_mode: state.worker_mode,
                 worker_body_keys: &state.worker_body_keys,
@@ -2124,6 +2221,7 @@ mod web {
                 cinematic_paths: &state.cinematic_paths,
                 cinematic_playback: &mut state.cinematic_playback,
                 fluid_runtime: &mut state.fluid_runtime,
+                projectiles: &mut state.projectiles,
                 active_script_entity: None,
                 worker_mode: state.worker_mode,
                 worker_body_keys: &state.worker_body_keys,
@@ -2141,6 +2239,31 @@ mod web {
         }
 
 
+
+        let new_projectiles = state.projectiles.take_pending_worker_registrations();
+        #[cfg(feature = "web-physics-worker")]
+        if state.worker_mode {
+            for entity in new_projectiles {
+                register_projectile_worker_body(state, entity);
+            }
+        }
+        #[cfg(not(feature = "web-physics-worker"))]
+        let _ = new_projectiles;
+
+        let expired_projectiles = state.projectiles.update(
+            dt,
+            &state.physics_collisions,
+            &mut state.scene,
+            &mut state.physics,
+        );
+        #[cfg(feature = "web-physics-worker")]
+        if state.worker_mode {
+            for entity in expired_projectiles {
+                remove_projectile_worker_body(state, entity);
+            }
+        }
+        #[cfg(not(feature = "web-physics-worker"))]
+        let _ = expired_projectiles;
 
         for (slot_u32, _) in state.net.tracked_slots() {
             if !state.net.owns_entity(slot_u32) { continue; }
@@ -2212,6 +2335,7 @@ mod web {
                 }
             }
 
+            sync_controller_entity_position(&mut state.scene, state.controller_entity, state.fps_feet);
             let horizontal_speed = state.fps_velocity.x.hypot(state.fps_velocity.z);
             if state.fps_grounded && horizontal_speed > 0.4 {
                 state.fps_bob_phase += dt * horizontal_speed * 2.1;
@@ -2364,15 +2488,25 @@ mod web {
             EmdawnRhiDevice::new("#canvas", 1280, 720).expect("initialize Voodoo Emscripten RHI");
         let (width, height) = rhi.surface_size();
         let mut renderer = VoodooRenderer::new(&mut rhi);
-        let (scene, camera_mode, script, entity_sub_scripts, mut physics, soft_bodies, orbit, animations, cinematic_paths, network_settings, worker_bodies, video_materials, fluid_runtime) = match load_project(&mut rhi, &mut renderer) {
+        let (mut scene, camera_mode, controller_entity, script, entity_sub_scripts, mut physics, soft_bodies, orbit, animations, cinematic_paths, network_settings, worker_bodies, video_materials, fluid_runtime, mut projectiles) = match load_project(&mut rhi, &mut renderer) {
             Ok(project) => project,
             Err(error) => {
                 panic!("Voodoo Runtime project startup failed: {error}");
             }
         };
         let video_source_id = start_video_materials(&video_materials);
-        let forward = scene.camera.forward.normalize_or_zero();
-        let fps_feet = scene.camera.position - Vec3::Y * 1.72;
+        let (fps_feet, forward) = if camera_mode == 1 {
+            controller_world_pose(&mut scene, controller_entity).unwrap_or_else(|| {
+                log::error!("[RuntimeController] FPS mode has no valid scene object marked as Controller; spawning at world origin.");
+                (Vec3::ZERO, Vec3::Z)
+            })
+        } else {
+            (scene.camera.position - Vec3::Y * 1.72, scene.camera.forward.normalize_or_zero())
+        };
+        if camera_mode == 1 {
+            scene.camera.position = fps_feet + Vec3::Y * 1.72;
+            scene.camera.forward = forward;
+        }
         // Match the native runtime: FPS movement must be resolved by the physics
         // character controller, not by moving the camera through scene geometry.
         let fps_character_controller = if camera_mode == 1 {
@@ -2425,6 +2559,7 @@ mod web {
             renderer,
             scene,
             fluid_runtime,
+            projectiles,
             net: {
                 let mut net = NetworkSession::new();
                 for (slot, mask, rate_hz) in network_settings {
@@ -2466,6 +2601,7 @@ mod web {
             look_dragging: false,
             keys: [false; 8],
             camera_mode,
+            controller_entity,
             fps_feet,
             fps_velocity: Vec3::ZERO,
             fps_grounded: true,

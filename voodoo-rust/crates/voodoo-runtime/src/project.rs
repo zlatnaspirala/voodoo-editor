@@ -1,7 +1,7 @@
 //! Versioned, editor-independent project document format shared by tools and game runtimes.
 
 use serde::{Deserialize, Serialize};
-use voodoo_core::{LightData, ReflectionProbeData, SpriteSheetAnim, Transform, VertexAnimParams, WaterPlaneData};
+use voodoo_core::{LightData, ReflectionProbeData, SpriteSheetAnim, Text3DData, Transform, VertexAnimParams, WaterPlaneData};
 use voodoo_graph::{NodeGraph, ScriptNodeKind, ScriptVariable};
 use voodoo_gltf::geometry::compute_bounds;
 use voodoo_gltf::{AnimationClip, GeometryBucket, Meshlet64, PackedVertex};
@@ -65,6 +65,8 @@ pub enum SavedPrimitiveKind {
     Light,
     /// GPU-driven SPH simulation component; particle data remains transient.
     FluidSimulation,
+    /// Generated extruded text geometry with editable source settings.
+    Text3D,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -259,6 +261,135 @@ impl SubScriptData {
     }
 }
 
+/// Procedural shape used by a reusable projectile asset. Runtime geometry is generated
+/// by voodoo-gltf's Geometry Factory; no imported model is needed for projectile visuals.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum ProjectileGeometry {
+    #[default]
+    Sphere,
+    Capsule,
+    Box,
+    Cone,
+    Bullet,
+    /// Legacy serialized value. New editor projects should use procedural shapes.
+    Mesh,
+}
+
+/// Distinguishes simulated rigid projectiles from instant beam-style shots.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum ProjectileKind {
+    #[default]
+    Physical,
+    Laser,
+}
+
+/// A reusable projectile definition. Launchers reference this by stable project-local ID.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SavedProjectileAsset {
+    pub id: u64,
+    pub name: String,
+    pub kind: ProjectileKind,
+    pub geometry: ProjectileGeometry,
+    /// Legacy imported-mesh reference retained so older project JSON still deserializes.
+    pub mesh_asset: Option<SavedGeometryRef>,
+    pub speed: f32,
+    pub lifetime_sec: f32,
+    pub radius: f32,
+    pub mass: f32,
+    pub restitution: f32,
+    /// Editable PBR appearance shared by every projectile spawned from this asset.
+    pub base_color: [f32; 4],
+    pub metallic: f32,
+    pub roughness: f32,
+    pub emissive: [f32; 3],
+    /// Maximum beam length for laser projectiles.
+    pub max_range: f32,
+    /// Laser beam thickness in world units.
+    pub beam_width: f32,
+    /// Spawn a point light with every projectile instance.
+    pub attach_light: bool,
+    pub light_color: [f32; 3],
+    pub light_intensity: f32,
+    pub light_range: f32,
+}
+
+impl Default for SavedProjectileAsset {
+    fn default() -> Self {
+        Self {
+            id: 1,
+            name: "Projectile".into(),
+            kind: ProjectileKind::Physical,
+            geometry: ProjectileGeometry::Sphere,
+            mesh_asset: None,
+            speed: 28.0,
+            lifetime_sec: 4.0,
+            radius: 0.08,
+            mass: 0.15,
+            restitution: 0.15,
+            base_color: [1.0, 0.72, 0.32, 1.0],
+            metallic: 0.15,
+            roughness: 0.35,
+            emissive: [0.0, 0.0, 0.0],
+            max_range: 60.0,
+            beam_width: 0.025,
+            attach_light: false,
+            light_color: [1.0, 0.72, 0.32],
+            light_intensity: 3.0,
+            light_range: 4.0,
+        }
+    }
+}
+
+/// Per-entity launcher configuration. Any scene object can own this component;
+/// the referenced projectile definition remains reusable across multiple launchers.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SavedProjectileLauncher {
+    pub projectile_asset_id: u64,
+    pub muzzle_offset: [f32; 3],
+    pub fire_interval_sec: f32,
+    /// Suppress automatic first-person click/touch firing without disabling VM Fire Projectile nodes.
+    pub prevent_fire: bool,
+}
+
+impl Default for SavedProjectileLauncher {
+    fn default() -> Self {
+        Self {
+            projectile_asset_id: 1,
+            muzzle_offset: [0.0, 0.0, 0.75],
+            fire_interval_sec: 0.25,
+            prevent_fire: false,
+        }
+    }
+}
+
+/// Authored settings for the optional Destruction Mesh component.
+/// Generated fragment meshes and simulation state are transient and rebuilt during Play.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SavedDestructionMesh {
+    pub enabled: bool,
+    pub slice_normal: [f32; 3],
+    pub slice_distance: f32,
+    pub separation: f32,
+    pub impulse: f32,
+    pub max_fragments: u32,
+}
+
+impl Default for SavedDestructionMesh {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            slice_normal: [1.0, 0.0, 0.0],
+            slice_distance: 0.0,
+            separation: 0.08,
+            impulse: 4.0,
+            max_fragments: 32,
+        }
+    }
+}
+
 /// Small per-entity networking configuration. Runtime counters and ownership leases are transient.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[serde(default)]
@@ -282,6 +413,9 @@ pub struct SavedEntity {
     /// Optional entity-attached scene camera; its framebuffer remains a runtime GPU resource.
     #[serde(default)]
     pub scene_camera: Option<voodoo_core::SceneCameraData>,
+    /// Optional source text settings; absent in projects saved before Text3D support.
+    #[serde(default)]
+    pub text_3d: Option<Text3DData>,
     pub primitive: SavedPrimitiveKind,
     pub water: Option<WaterPlaneData>,
     #[serde(default)]
@@ -297,6 +431,21 @@ pub struct SavedEntity {
     #[serde(default)]
     pub mesh_slots: Vec<SavedMeshSlot>,
     pub physics: Option<SavedPhysics>,
+    /// Optional reusable projectile launcher attached to this scene entity.
+    #[serde(default)]
+    pub projectile_launcher: Option<SavedProjectileLauncher>,
+    /// Optional editor-authored destruction settings; generated fragments are never serialized.
+    #[serde(default)]
+    pub destruction_mesh: Option<SavedDestructionMesh>,
+    /// Small reference to the root character's internal rig profile asset.
+    #[serde(default)]
+    pub character_rig_asset: Option<String>,
+    /// Original GLB node index for rebuilding the character workspace after project load.
+    #[serde(default)]
+    pub character_node_index: Option<usize>,
+    /// Saved entity index of this character's root node.
+    #[serde(default)]
+    pub character_root_index: Option<usize>,
     /// Optional XPBD cloth / volumetric soft-body simulation attached to a mesh slot.
     #[serde(default)]
     pub soft_body: Option<SoftBodySettings>,
@@ -393,6 +542,9 @@ pub struct SavedProjectFile {
     /// Reusable cinematic path assets. VM nodes reference these by stable ID.
     #[serde(default)]
     pub cinematic_paths: Vec<SavedCinematicPath>,
+    /// Reusable projectile definitions referenced by entity launcher components.
+    #[serde(default)]
+    pub projectile_assets: Vec<SavedProjectileAsset>,
     pub camera_yaw: f32,
     pub camera_pitch: f32,
     pub camera_dist: f32,
@@ -454,6 +606,28 @@ mod tests {
     use voodoo_gltf::{AnimationChannel, AnimationValues};
 
     #[test]
+    fn projectile_asset_and_launcher_defaults_round_trip() {
+        let asset = SavedProjectileAsset::default();
+        let launcher = SavedProjectileLauncher::default();
+        let asset_json = serde_json::to_string(&asset).unwrap();
+        let launcher_json = serde_json::to_string(&launcher).unwrap();
+        let decoded_asset: SavedProjectileAsset = serde_json::from_str(&asset_json).unwrap();
+        let decoded_launcher: SavedProjectileLauncher = serde_json::from_str(&launcher_json).unwrap();
+        assert_eq!(decoded_asset.id, asset.id);
+        assert_eq!(decoded_asset.geometry, ProjectileGeometry::Sphere);
+        assert!(!decoded_asset.attach_light);
+        assert_eq!(decoded_launcher.projectile_asset_id, asset.id);
+        assert!(!decoded_launcher.prevent_fire);
+    }
+
+    #[test]
+    fn legacy_projectile_launcher_defaults_controller_fire_to_enabled() {
+        let json = r#"{"projectile_asset_id":7,"muzzle_offset":[0.0,0.0,1.0],"fire_interval_sec":0.5}"#;
+        let launcher: SavedProjectileLauncher = serde_json::from_str(json).unwrap();
+        assert!(!launcher.prevent_fire);
+    }
+
+    #[test]
     fn legacy_saved_material_defaults_video_to_none() {
         let json = r#"{
             "textures":{},
@@ -490,6 +664,34 @@ mod tests {
         let decoded: SavedMaterial = serde_json::from_str(&json).unwrap();
         assert_eq!(decoded.video.unwrap().source,
             Some(voodoo_gltf::VideoMaterialSource::File { asset: "videos/intro.mp4".into() }));
+    }
+
+    #[test]
+    fn destruction_mesh_settings_round_trip_and_legacy_default() {
+        let legacy = r#"{
+            "name":"LegacyCube","active":true,
+            "transform":{"translation":[0.0,0.0,0.0],"rotation":[0.0,0.0,0.0,1.0],"scale":[1.0,1.0,1.0]},
+            "primitive":"Box","water":null,"light":null,"material":null,
+            "physics":null,"vertex_anim":null,"sprite":null
+        }"#;
+        let mut entity: SavedEntity = serde_json::from_str(legacy).unwrap();
+        assert!(entity.destruction_mesh.is_none());
+
+        entity.destruction_mesh = Some(SavedDestructionMesh {
+            enabled: false,
+            slice_normal: [0.0, 1.0, 0.0],
+            slice_distance: 0.25,
+            separation: 0.12,
+            impulse: 6.5,
+            max_fragments: 48,
+        });
+        let encoded = serde_json::to_string(&entity).unwrap();
+        let decoded: SavedEntity = serde_json::from_str(&encoded).unwrap();
+        let settings = decoded.destruction_mesh.unwrap();
+        assert!(!settings.enabled);
+        assert_eq!(settings.slice_normal, [0.0, 1.0, 0.0]);
+        assert!((settings.slice_distance - 0.25).abs() < f32::EPSILON);
+        assert_eq!(settings.max_fragments, 48);
     }
 
     #[test]
