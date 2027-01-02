@@ -9970,6 +9970,7 @@ impl VoodooEditorApp {
         self.scene = Scene::new();
         self.physics.clear();
         self.imported_animations.clear();
+        self.character_rigs.clear();
         self.hierarchy_hidden_entities.clear();
         self.entity_primitives.clear();
         self.entity_fluid_settings.clear();
@@ -10148,6 +10149,19 @@ impl VoodooEditorApp {
                 .into_iter()
                 .map(|e| e.unwrap_or_default())
                 .collect();
+            if !cached.imported.skins.is_empty() {
+                let root_index = cached.imported.nodes.iter()
+                    .position(|node| node.parent.is_none()).unwrap_or(0);
+                if let Some(&root_entity) = resolved_entities.get(root_index) {
+                    self.character_rigs.push(CharacterRigData::new(
+                        root_entity,
+                        resolved_entities.clone(),
+                        cached.imported.nodes.clone(),
+                        cached.imported.skins.clone(),
+                        asset_reference_path(rel_path),
+                    ));
+                }
+            }
             for (idx, l) in cached.imported.lights.iter().enumerate() {
                 let eid = self.scene.spawn_light(format!("Light_{idx}"), *l);
                 self.entity_primitives
@@ -10315,6 +10329,15 @@ impl VoodooEditorApp {
                 mesh_index: None,
             });
         }
+        // Character rig data lives in content-addressed internal assets; the project
+        // document stores only a compact reference on the character root.
+        let mut character_profile_assets: HashMap<EntityId, String> = HashMap::new();
+        for rig in &mut self.character_rigs {
+            let profile_path = self.assets.save_character_profile(&rig.to_profile())?;
+            rig.profile_asset = Some(profile_path.clone());
+            character_profile_assets.insert(rig.root_entity, profile_path);
+            wrote_internal_assets = true;
+        }
         if wrote_internal_assets {
             self.assets.rescan();
         }
@@ -10444,6 +10467,12 @@ impl VoodooEditorApp {
                     rate_hz: self.net.entity_sync_rate_hz(slot as u32),
                 })
                 .unwrap_or_default();
+            let character_binding = self.character_rigs.iter().find_map(|rig| {
+                let node_index = rig.node_entities.iter().position(|node_entity| *node_entity == eid)?;
+                let root_index = saved_entity_indices.get(&rig.root_entity).copied()?;
+                Some((node_index, root_index, (eid == rig.root_entity)
+                    .then(|| character_profile_assets.get(&rig.root_entity).cloned()).flatten()))
+            });
             saved_entities.push(SavedEntity {
                 name: meta.name.clone(),
                 active: meta.active,
@@ -10458,6 +10487,9 @@ impl VoodooEditorApp {
                 physics,
                 projectile_launcher: self.hierarchy.projectile_launchers.get(&eid).cloned(),
                 destruction_mesh: self.hierarchy.destruction_meshes.get(&eid).cloned(),
+                character_rig_asset: character_binding.as_ref().and_then(|(_, _, asset)| asset.clone()),
+                character_node_index: character_binding.as_ref().map(|(node_index, _, _)| *node_index),
+                character_root_index: character_binding.as_ref().map(|(_, root_index, _)| *root_index),
                 soft_body: self.hierarchy.soft_body_settings.get(&eid).cloned(),
                 fluid: self.entity_fluid_settings.get(&eid).cloned(),
                 network,
@@ -11146,6 +11178,56 @@ impl VoodooEditorApp {
             }
         }
         self.scene.transforms.propagate();
+
+        // Rebuild editor-only rig inspection state from the GLB and its compact profile
+        // reference. No skeleton arrays or bone maps are duplicated in project JSON.
+        for (root_index, saved_root) in doc.entities.iter().enumerate() {
+            let Some(profile_asset) = saved_root.character_rig_asset.as_deref() else { continue; };
+            let profile = match self.assets.load_character_profile(profile_asset) {
+                Ok(Some(profile)) => profile,
+                Ok(None) => {
+                    log::warn!("[CharacterRig] Missing profile asset {profile_asset}");
+                    continue;
+                }
+                Err(error) => {
+                    log::warn!("[CharacterRig] {error}");
+                    continue;
+                }
+            };
+            let Some(model_bytes) = self.assets.read_bytes(&profile.source_model_asset) else {
+                log::warn!("[CharacterRig] Missing source model asset {}", profile.source_model_asset);
+                continue;
+            };
+            let imported = match decode_model_bytes(&profile.source_model_asset, &model_bytes) {
+                Ok(imported) => imported,
+                Err(error) => {
+                    log::warn!("[CharacterRig] Could not restore source rig: {error}");
+                    continue;
+                }
+            };
+            let mut node_entities = vec![EntityId::default(); imported.nodes.len()];
+            for (saved_index, saved_entity) in doc.entities.iter().enumerate() {
+                if saved_entity.character_root_index == Some(root_index) {
+                    if let Some(node_index) = saved_entity.character_node_index {
+                        if let (Some(slot), Some(&entity)) = (node_entities.get_mut(node_index), restored_entity_ids.get(saved_index)) {
+                            *slot = entity;
+                        }
+                    }
+                }
+            }
+            let Some(&root_entity) = restored_entity_ids.get(root_index) else { continue; };
+            let mut rig = CharacterRigData::new(
+                root_entity,
+                node_entities,
+                imported.nodes,
+                imported.skins,
+                profile.source_model_asset.clone(),
+            );
+            rig.apply_profile(&profile);
+            rig.profile_asset = Some(profile_asset.to_string());
+            self.character_rigs.push(rig);
+        }
+
         for (saved_entity, &entity) in doc.entities.iter().zip(restored_entity_ids.iter()) {
             if let Some(launcher) = saved_entity.projectile_launcher.clone() {
                 self.hierarchy.projectile_launchers.insert(entity, launcher);
