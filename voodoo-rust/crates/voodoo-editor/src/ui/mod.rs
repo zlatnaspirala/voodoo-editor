@@ -1,3 +1,4 @@
+pub mod character_editor;
 pub mod ai_node_window;
 pub mod assets_panel;
 pub mod game_ui;
