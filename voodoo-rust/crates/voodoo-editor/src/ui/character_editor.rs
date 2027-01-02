@@ -161,7 +161,11 @@ impl CharacterEditorState {
             if let Some(rig) = rigs.iter().find(|rig| {
                 rig.root_entity == selected || rig.node_entities.contains(&selected)
             }) {
-                self.active_root = Some(rig.root_entity);
+                if self.active_root != Some(rig.root_entity) {
+                    self.active_root = Some(rig.root_entity);
+                    self.selected_node = None;
+                    self.selected_skin = 0;
+                }
             }
         }
         let rig_index = self.active_root.and_then(|root| {
@@ -207,7 +211,7 @@ impl CharacterEditorState {
                             let is_joint = rig.skins.iter().any(|skin| skin.joints.contains(&node_index));
                             ui.horizontal(|ui| {
                                 ui.add_space((depth as f32 * 12.0).min(180.0));
-                                let marker = if is_joint { "🦴" } else if !node.mesh_indices.is_empty() { "◈" } else { "◇" };
+                                let marker = if is_joint { "🦴" } else if node.skin_index.is_some() { "◈" } else if !node.mesh_indices.is_empty() { "▣" } else { "◇" };
                                 let selected = self.selected_node == Some(node_index);
                                 if ui.selectable_label(selected, format!("{marker} {}", node.name)).clicked() {
                                     self.selected_node = Some(node_index);
@@ -234,25 +238,25 @@ impl CharacterEditorState {
                         ScrollArea::vertical().id_salt("character_role_mapping").show(&mut columns[1], |ui| {
                             for role in HumanoidBoneRole::ALL {
                                 let mapping = rig.role_mapping.entry(role).or_insert(None);
-                                let selected_name = mapping.and_then(|idx| rig.nodes.get(idx))
+                                let selected_name = (*mapping).and_then(|idx| rig.nodes.get(idx))
                                     .map(|node| node.name.as_str()).unwrap_or("Not mapped");
-                                ComboBox::from_id_salt(("character_role", role))
-                                    .width(190.0)
-                                    .selected_text(selected_name)
-                                    .show_ui(ui, |ui| {
-                                        changed |= ui.selectable_value(mapping, None, "Not mapped").changed();
-                                        for &joint_index in &joint_nodes {
-                                            if let Some(node) = rig.nodes.get(joint_index) {
-                                                changed |= ui.selectable_value(
-                                                    mapping,
-                                                    Some(joint_index),
-                                                    node.name.as_str(),
-                                                ).changed();
-                                            }
-                                        }
-                                    });
                                 ui.horizontal(|ui| {
                                     ui.label(role.label());
+                                    ComboBox::from_id_salt(("character_role", role))
+                                        .width(170.0)
+                                        .selected_text(selected_name)
+                                        .show_ui(ui, |ui| {
+                                            changed |= ui.selectable_value(mapping, None, "Not mapped").changed();
+                                            for &joint_index in &joint_nodes {
+                                                if let Some(node) = rig.nodes.get(joint_index) {
+                                                    changed |= ui.selectable_value(
+                                                        mapping,
+                                                        Some(joint_index),
+                                                        node.name.as_str(),
+                                                    ).changed();
+                                                }
+                                            }
+                                        });
                                 });
                             }
                         });
@@ -269,6 +273,7 @@ impl CharacterEditorState {
                     ui.label("Select a bone or node to inspect it.");
                 }
                 ui.weak("Rig metadata only: skinned vertex deformation and ragdoll simulation are not enabled by this editor stage.");
+                ui.weak("Bone assignments are currently held for this editor session; project profile persistence is the next step.");
             });
         changed
     }
