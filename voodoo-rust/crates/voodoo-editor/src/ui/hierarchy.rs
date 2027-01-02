@@ -671,6 +671,22 @@ impl HierarchyUiState {
                     }
                 });
 
+                // Keep the sub-script action directly under the selected scene object's name.
+                ui.horizontal_wrapped(|ui| {
+                    if let Some(ss) = sub_scripts.get(&eid) {
+                        let btn_label = if ss.is_controller {
+                            "🎮 Open Controller Sub-Script"
+                        } else {
+                            "📜 Open Sub-Script"
+                        };
+                        if ui.button(btn_label).clicked() {
+                            self.pending_open_subscript = Some(eid);
+                        }
+                    } else if ui.button("➕ Create My Own Sub-Script").clicked() {
+                        self.pending_create_subscript = Some(eid);
+                    }
+                });
+
                 // This component configures destruction without replacing the source mesh.
                 ui.separator();
                 ui.strong("Destruction Mesh");
@@ -789,23 +805,6 @@ impl HierarchyUiState {
                     self.scene_modified = true;
                 }
 
-                // Create My Own Sub-Script / Open Sub-Script action
-                ui.horizontal_wrapped(|ui| {
-                    if let Some(ss) = sub_scripts.get(&eid) {
-                        let btn_label = if ss.is_controller {
-                            "🎮 Open Controller Sub-Script"
-                        } else {
-                            "📜 Open Sub-Script"
-                        };
-                        if ui.button(btn_label).clicked() {
-                            self.pending_open_subscript = Some(eid);
-                        }
-                    } else {
-                        if ui.button("➕ Create My Own Sub-Script").clicked() {
-                            self.pending_create_subscript = Some(eid);
-                        }
-                    }
-                });
             }
 
             if let Some(text) = scene.text_3d.get_mut(eid) {
