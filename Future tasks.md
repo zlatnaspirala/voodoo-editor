@@ -109,10 +109,19 @@ These are responsibility boundaries, not a mandate to create one crate per folde
 - [x] Inspect the existing renderer pass sequence, HDR/depth targets, post-processing boundary, and RHI resource APIs.
 - [x] Inspect the existing GPU particle pass and runtime-owned fluid lifecycle as examples of persistent GPU resources and scene-driven runtime ownership.
 - [x] Identify the initial integration boundary: fire is a dedicated volumetric render pass, not a surface-text/SDF glyph pass.
-- [ ] Define a compact, validated `FireSettings` model for heat, density, emission, turbulence, wind, quality, and local bounds.
-- [ ] Define stable create/update/remove ownership for fire instances, with GPU pipelines and bind groups allocated on creation or capacity changes—not per frame.
-- [ ] Specify depth-aware HDR compositing and the pass position before tone mapping/post-processing.
-- [ ] Define conservative bounds and a raymarch step budget so cost is limited to visible fire volumes.
+- [x] Define a compact, validated `FireVolumeSettings` model for heat, density, emission, turbulence, wind, and spherical local bounds.
+- [x] Define stable create/update/remove ownership for fire instances, with one shared GPU pipeline and persistent per-volume uniform buffers/bind groups.
+- [x] Specify depth-tested additive HDR compositing before tone mapping/post-processing.
+- [x] Define a conservative spherical bound and a fixed 48-step raymarch budget with early rejection outside the volume.
+
+**Stage 1 implementation (dev):**
+
+- Added `voodoo-render::FireVolumePass` and the procedural `fire_volume.wgsl` shader.
+- `VoodooRenderer::set_fire_volume` creates or updates a volume; `clear_fire_volume` releases its resources. The shader/pipeline are shared, while each volume owns a persistent parameter buffer and bind group so updating one instance cannot overwrite another instance's values in the same submitted frame.
+- The pass raymarches a procedural flame density field, adds emission into scene HDR, writes the first emissive sample's depth, and runs immediately before post-processing.
+- Settings validation rejects non-finite values and clamps unsafe ranges. Unit tests cover settings validation and WGSL parsing/validation.
+- Current limitation: the first prototype uses a fullscreen triangle and sphere-ray rejection. Depth testing rejects fire behind opaque geometry, but the ray is not yet clipped against opaque scene depth throughout the volume; intersecting foreground geometry can therefore reveal a later-stage compositing limitation. The Tier 3 compatibility renderer returns an explicit unsupported error.
+- This is renderer infrastructure only: no scene entity or VM spawn/control node is wired yet. Fire remains inactive until the runtime/VM registers a volume.
 
 **Inspection findings (dev):**
 
