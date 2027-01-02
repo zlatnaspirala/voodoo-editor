@@ -42,7 +42,7 @@ use voodoo_render::{CullModeKind, VoodooRenderer};
 use voodoo_rhi::RhiDevice;
 use voodoo_runtime::softbody::SoftBodyRuntimeSystem;
 use voodoo_runtime::projectiles::ProjectileRuntime;
-use voodoo_runtime::FractureRuntimeSystem;
+use voodoo_runtime::{FractureDebrisSettings, FractureDebrisSystem, FractureRuntimeSystem};
 use std::collections::{HashMap, HashSet};
 #[cfg(target_os = "emscripten")]
 use std::ffi::{c_char, CStr};
@@ -2323,6 +2323,7 @@ struct AppScriptHost<'a> {
     mesh_buckets: &'a mut HashMap<MeshId, GeometryBucket>,
     destruction_meshes: &'a mut HashMap<EntityId, crate::project::SavedDestructionMesh>,
     fracture_runtime: &'a mut FractureRuntimeSystem,
+    fracture_debris: &'a mut FractureDebrisSystem,
     mesh_asset_refs: &'a mut HashMap<MeshId, SavedGeometryRef>,
     assets: &'a AssetRegistry,
     net: &'a mut NetworkSession,
@@ -2808,7 +2809,7 @@ impl<'a> EngineScriptHost for AppScriptHost<'a> {
         };
 
         // VM and inspector slicing share the same runtime owner and Play cleanup path.
-        self.fracture_runtime.split_entity_by_plane(
+        let Ok(fragments) = self.fracture_runtime.split_entity_by_plane(
             self.scene,
             self.renderer,
             entity,
@@ -2817,7 +2818,17 @@ impl<'a> EngineScriptHost for AppScriptHost<'a> {
             Vec3::from_array(settings.slice_normal),
             settings.slice_distance,
             settings.separation,
-        ).is_ok()
+        ) else {
+            return false;
+        };
+
+        // Remove the hidden source's custom collider before registering its pieces.
+        self.scene.kinematic.remove_by_entity(entity);
+        self.fracture_debris.attach_pair_dormant(
+            self.scene,
+            fragments,
+            FractureDebrisSettings::default(),
+        )
     }
 
     fn fire_projectile(&mut self, slot: usize) -> bool {
@@ -4564,6 +4575,8 @@ pub struct VoodooEditorApp {
     pub fluid_runtime: voodoo_runtime::FluidRuntimeSystem,
     /// Owns generated fragment entities and private GPU meshes during editor Play.
     pub fracture_runtime: FractureRuntimeSystem,
+    /// KinematicCustom movement for generated fracture fragments during Play.
+    pub fracture_debris: FractureDebrisSystem,
     /// Shared transient projectile state used by editor Play mode and the VM.
     pub projectile_runtime: ProjectileRuntime,
     pub net: NetworkSession,
@@ -5035,6 +5048,7 @@ impl VoodooEditorApp {
             mesh_buckets: &mut self.mesh_buckets,
             destruction_meshes: &mut self.hierarchy.destruction_meshes,
             fracture_runtime: &mut self.fracture_runtime,
+            fracture_debris: &mut self.fracture_debris,
             mesh_asset_refs: &mut self.mesh_asset_refs,
             assets: &self.assets,
             net: &mut self.net,
@@ -5104,6 +5118,7 @@ impl VoodooEditorApp {
             mesh_buckets: &mut self.mesh_buckets,
             destruction_meshes: &mut self.hierarchy.destruction_meshes,
             fracture_runtime: &mut self.fracture_runtime,
+            fracture_debris: &mut self.fracture_debris,
             mesh_asset_refs: &mut self.mesh_asset_refs,
             assets: &self.assets,
             net: &mut self.net,
@@ -5630,6 +5645,7 @@ impl VoodooEditorApp {
             entity_fluid_settings: HashMap::new(),
             fluid_runtime: voodoo_runtime::FluidRuntimeSystem::default(),
             fracture_runtime: FractureRuntimeSystem::default(),
+            fracture_debris: FractureDebrisSystem::default(),
             projectile_runtime: ProjectileRuntime::default(),
             net: NetworkSession::new(),
             imported_animations: Vec::new(),
@@ -6062,6 +6078,7 @@ impl VoodooEditorApp {
                 &mut self.scene.transforms,
                 &mut self.collision_events_scratch,
             );
+            self.fracture_debris.step(&mut self.scene, dt);
         } else {
             self.collision_events_scratch.clear();
         }
@@ -6105,6 +6122,7 @@ impl VoodooEditorApp {
                 mesh_buckets: &mut self.mesh_buckets,
                 destruction_meshes: &mut self.hierarchy.destruction_meshes,
                 fracture_runtime: &mut self.fracture_runtime,
+                fracture_debris: &mut self.fracture_debris,
                 mesh_asset_refs: &mut self.mesh_asset_refs,
                 assets: &self.assets,
                 net: &mut self.net,
@@ -8974,6 +8992,7 @@ impl VoodooEditorApp {
             // Restore original render instances before the Play-baseline cleanup
             // despawns every generated fracture fragment entity.
             self.fracture_runtime.restore_all(&mut self.scene);
+            self.fracture_debris.clear(&mut self.scene);
             self.projectile_runtime.clear(&mut self.scene, &mut self.physics);
             self.fluid_runtime.clear(rhi, &mut self.renderer);
             self.node_canvas.stop_requested = false;
