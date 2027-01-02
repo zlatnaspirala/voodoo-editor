@@ -533,9 +533,9 @@ impl AssetRegistry {
         extension: &str,
         bytes: &[u8],
     ) -> Result<String, String> {
-        let valid_pair = matches!((category, extension), ("meshes", "vmesh") | ("colliders", "vcol"));
+        let valid_pair = matches!((category, extension), ("meshes", "vmesh") | ("colliders", "vcol") | ("characters", "vchar"));
         if !valid_pair {
-            return Err("Internal assets must use meshes/.vmesh or colliders/.vcol".into());
+            return Err("Internal assets must use meshes/.vmesh, colliders/.vcol, or characters/.vchar".into());
         }
         let root = self.root_dir.as_ref()
             .ok_or_else(|| "Assets folder is unavailable; cannot persist generated geometry".to_string())?;
@@ -559,6 +559,27 @@ impl AssetRegistry {
         }
 
         Ok(rel_path)
+    }
+
+    /// Load a versioned character profile stored as an internal asset.
+    pub fn load_character_profile(
+        &self,
+        rel_path: &str,
+    ) -> Result<Option<crate::ui::character_editor::CharacterRigProfile>, String> {
+        let Some(bytes) = self.read_bytes(rel_path) else { return Ok(None); };
+        let profile = serde_json::from_slice(&bytes)
+            .map_err(|error| format!("Invalid character profile {rel_path}: {error}"))?;
+        Ok(Some(profile))
+    }
+
+    /// Persist a character profile as a content-addressed internal asset.
+    pub fn save_character_profile(
+        &mut self,
+        profile: &crate::ui::character_editor::CharacterRigProfile,
+    ) -> Result<String, String> {
+        let bytes = serde_json::to_vec_pretty(profile)
+            .map_err(|error| format!("Could not serialize character profile: {error}"))?;
+        self.save_internal_asset("characters", "vchar", &bytes)
     }
 
     /// Reads and decodes a project texture. Missing paths return None; corrupt or unsupported
