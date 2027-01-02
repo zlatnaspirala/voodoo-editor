@@ -7638,8 +7638,6 @@ impl VoodooEditorApp {
                                     if let Some(entity) = self.hierarchy.pending_destruction_slice.take() {
                                         let result = if !self.node_canvas.script_running {
                                             Err("Start Play before slicing. Fragments are temporary and are removed when you press Stop.".to_string())
-                                        } else if self.physics.has_body(entity) {
-                                            Err("Jolt/rigid-body slicing is not enabled yet. KinematicCustom and render-only meshes are supported.".to_string())
                                         } else if let Some(instance) = self.scene.instances.iter().find(|item| item.entity == entity).copied() {
                                             if let (Some(settings), Some(geometry)) = (
                                                 self.hierarchy.destruction_meshes.get(&entity),
@@ -7658,17 +7656,49 @@ impl VoodooEditorApp {
                                                         settings.slice_distance,
                                                         settings.separation,
                                                     ).map_err(|error| error.to_string()).and_then(|fragments| {
-                                                        // The source is hidden now; replace its custom collider with
-                                                        // dormant colliders on the two visible fragment entities.
-                                                        self.scene.kinematic.remove_by_entity(entity);
-                                                        if self.fracture_debris.attach_pair_dormant(
-                                                            &mut self.scene,
-                                                            fragments,
-                                                            FractureDebrisSettings::default(),
-                                                        ) {
-                                                            Ok(())
+                                                        if self.physics.has_body(entity) {
+                                                            self.scene.transforms.propagate();
+                                                            let source_world = self.scene.transforms.world(entity);
+                                                            let positive_world = self.scene.transforms.world(fragments.positive);
+                                                            let negative_world = self.scene.transforms.world(fragments.negative);
+                                                            if let (Some(source_world), Some(positive_world), Some(negative_world)) =
+                                                                (source_world, positive_world, negative_world)
+                                                            {
+                                                                let to_transform = |matrix: glam::Mat4| {
+                                                                    let (scale, rotation, translation) = matrix.to_scale_rotation_translation();
+                                                                    Transform { translation, rotation, scale }
+                                                                };
+                                                                let replaced = self.physics.replace_body_with_convex_fragments(
+                                                                    entity,
+                                                                    [
+                                                                        (fragments.positive, to_transform(positive_world), fragments.positive_convex_points.clone()),
+                                                                        (fragments.negative, to_transform(negative_world), fragments.negative_convex_points.clone()),
+                                                                    ],
+                                                                    source_world.w_axis.truncate(),
+                                                                    0.02,
+                                                                );
+                                                                if replaced {
+                                                                    Ok(())
+                                                                } else {
+                                                                    self.fracture_runtime.restore_source(&mut self.scene, entity);
+                                                                    Err("Could not safely replace the source body with both convex fragments.".to_string())
+                                                                }
+                                                            } else {
+                                                                self.fracture_runtime.restore_source(&mut self.scene, entity);
+                                                                Err("Could not resolve world transforms for physics fragments.".to_string())
+                                                            }
                                                         } else {
-                                                            Err("Could not register both sliced pieces as KinematicCustom debris.".to_string())
+                                                            // KinematicCustom fragments use the lightweight dormant mover adapter.
+                                                            self.scene.kinematic.remove_by_entity(entity);
+                                                            if self.fracture_debris.attach_pair_dormant(
+                                                                &mut self.scene,
+                                                                fragments,
+                                                                FractureDebrisSettings::default(),
+                                                            ) {
+                                                                Ok(())
+                                                            } else {
+                                                                Err("Could not register both sliced pieces as KinematicCustom debris.".to_string())
+                                                            }
                                                         }
                                                     })
                                                 }
