@@ -13,10 +13,8 @@ integration, persistence, or lifecycle cleanup into a post-1.0 follow-up.
 
 The release must provide:
 
-- A runtime-only example that builds without `voodoo-editor` and constructs its scene
-  entirely from Rust code.
-- A synthetic graph built in Rust, compiled by the production visual-script compiler,
-  and dispatched through the production `OnStart` lifecycle.
+- An editor-owned acceptance scene and visual-script graph that exercise the production
+  fracture VM nodes through the normal editor Play lifecycle.
 - A production VM fracture operation that invokes the same runtime fracture services
   used by native and Web runtime hosts and editor Play mode.
 - Fixed-step debris integration, safe Play/Stop and scene teardown, and resource cleanup.
@@ -35,7 +33,23 @@ checks pass. Authored code or a successful compile alone is not sufficient.
 
 Allow an arbitrary renderable mesh to be fractured into smaller mesh fragments at runtime. A slice or explosion produces independent chunk instances. Each chunk can then be animated cheaply by the non-physics kinematic system or promoted to a real rigid body through `voodoo-physics` / Jolt when natural collisions and rotation are required.
 
-The first milestone is deliberately small: prove the complete pipeline with a cube, one plane cut, two renderable pieces, and a reliable fallback movement mode. Do not attempt arbitrary production meshes, complex fracture patterns, or a large editor UI in the first implementation.
+The first milestone is deliberately small: prove the complete pipeline in the editor with a cube, one plane cut, two renderable pieces, and a reliable fallback movement mode. Do not attempt arbitrary production meshes or complex fracture patterns in the first implementation.
+
+## Explosion authoring and execution contract
+
+Explosion creation and execution are owned by the visual-script VM. The existing
+**Volumetric Explosion** node remains the single trigger and keeps its Manual inputs:
+Origin, Radius, Strength, and Upward Bias. Reaching this node during VM execution is
+what applies the explosion to eligible fragments.
+
+Any scene-hierarchy entry, volume outline, or gizmo added to help authors position and
+size an explosion is editor-side visualization/configuration only. It must not create
+an independently executing gameplay object, apply forces, or trigger an explosion when
+selected, moved, resized, or loaded. The visualization supplies or previews parameters
+for the VM node; the VM node remains responsible for triggering the action.
+
+Do not add a second scene-triggered explosion node or an automatic scene explosion
+component. Preserve the principle: **explosions are created and triggered from VM**.
 
 ## Existing foundation discovered
 
@@ -222,20 +236,18 @@ A cube sliced into two convex pieces is the first Jolt acceptance test. Each pie
 
 ## Next implementation sequence
 
-1. Replace the current editor-backed example with a runtime-owned example target. It must
-   not import or link `voodoo-editor`; create the window, renderer, scene, floor, target,
-   and camera through runtime APIs.
-2. Build the example's synthetic `OnStart` graph with `NodeGraph` /
-   `ScriptNodeKind`, compile it using `compile_visual_script`, and execute it through
-   `execute_main_script_frame`. Do not hand-call fracture from the example callback.
-3. Add the production fracture request to the graph node, bytecode, VM host contract, and
-   native/Web/editor runtime hosts. Keep geometry work in the shared runtime service.
-4. Move debris advancement into the production fixed-step lifecycle and implement
+1. Keep the editor-owned scene and visual-script workflow as the primary authoring and
+   acceptance path.
+2. Add/maintain production fracture requests in the graph node, bytecode, VM host
+   contract, and the editor Play lifecycle. Keep geometry work in the shared fracture
+   service rather than inside UI code.
+3. Move debris advancement into the production fixed-step lifecycle and implement
    fracture-group reset, scene unload, Play/Stop cleanup, and renderer resource reclamation.
-5. Complete Jolt convex-body creation/synchronization/removal, deterministic multi-piece
+4. Complete Jolt convex-body creation/synchronization/removal, deterministic multi-piece
    explosion generation, and robust closed-manifold mesh handling.
-6. Run `cargo test -p voodoo-gltf fracture`, `cargo test -p voodoo-runtime fracture`,
-   graph compiler/VM tests, native runtime example smoke tests, and Web/native acceptance
-   checks. Record actual results here; do not mark verification complete before they pass.
+5. Run `cargo test -p voodoo-gltf fracture`, `cargo test -p voodoo-runtime fracture`,
+   graph compiler/VM tests, and editor Play-mode acceptance checks. Record actual results
+   here; do not mark verification complete before they pass.
 
-All six items are required for 1.0.0. The editor package must not own runtime examples.
+All five items are required for 1.0.0. The editor owns the authoring workflow and
+acceptance examples; VM nodes remain the gameplay trigger for fracture actions.
